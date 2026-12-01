@@ -331,7 +331,7 @@ def dream_copy(
         )
     else:
         source = replayed_source(layout.run_log)
-    with nullcontext(cut.l0) if cut else _l0(None, corpus, owner, source.as_of) as l0:
+    with nullcontext(cut.l0) if cut else _l0(None, corpus, owner, time_zone, source.as_of) as l0:
         repository = GitWikiRepository.open(layout.tree, layout.git_dir)
         files = project_files(project)
         with _runner(l0, layout.tree, owner, config, files) as runner:
@@ -452,7 +452,7 @@ def replay(
             f"{target} isn't empty; a replay runs into a fresh wiki (or give --resume to carry "
             "on with the replay in it)"
         )
-    with _l0(data_root, corpus, owner, as_of or now()) as l0:
+    with _l0(data_root, corpus, owner, time_zone, as_of or now()) as l0:
         repository = GitWikiRepository.open(layout.tree, layout.git_dir)
         files = project_files(project)
         with _runner(l0, layout.tree, owner, config, files) as runner:
@@ -501,7 +501,11 @@ def seed(
 
 @contextmanager
 def _l0(
-    data_root: DataRoot | None, corpus: Sequence[Path], owner: Owner, captured_at: datetime
+    data_root: DataRoot | None,
+    corpus: Sequence[Path],
+    owner: Owner,
+    time_zone: ZoneInfo,
+    captured_at: datetime,
 ) -> Iterator[Path]:
     """The data root's L0, or the corpus ingested into a throwaway one."""
     if not corpus:
@@ -514,7 +518,9 @@ def _l0(
         _copy_into_inbox(corpus, throwaway.inbox)
         store = FilesystemL0(throwaway.l0)
         with open_catalog(throwaway.catalog, store) as catalog:
-            ingest(throwaway.inbox, store, catalog, owner, now=lambda: captured_at)
+            ingest(
+                throwaway.inbox, store, catalog, owner, time_zone=time_zone, now=lambda: captured_at
+            )
         yield throwaway.l0
 
 

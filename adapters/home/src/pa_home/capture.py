@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel
 
@@ -70,6 +71,7 @@ def capture_cycle(
     collectors: Sequence[Collector],
     owner: Owner,
     cadences: Mapping[Source, timedelta],
+    time_zone: ZoneInfo,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     window_start: datetime | None = None,
     reconcile: bool = False,
@@ -83,6 +85,7 @@ def capture_cycle(
                 collectors=collectors,
                 owner=owner,
                 cadences=cadences,
+                time_zone=time_zone,
                 now=now,
                 window_start=window_start,
                 reconcile=reconcile,
@@ -97,16 +100,18 @@ def run_capture_cycle(
     collectors: Sequence[Collector],
     owner: Owner,
     cadences: Mapping[Source, timedelta],
+    time_zone: ZoneInfo,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     window_start: datetime | None = None,
     reconcile: bool = False,
 ) -> CycleOutcome:
     """Run one capture cycle over `data_root`, whose lock the caller holds (the nightly job).
 
-    `cadences` gives each collected source's expected cadence, for the status. With
-    `window_start`, the cycle is a backfill: each collector captures its source's history from
-    then on instead of collecting what's new. With `reconcile` (the nightly job's), each
-    collector that reconciles does so instead of collecting; the others collect.
+    `cadences` gives each collected source's expected cadence, for the status. What lands is
+    ingested for `owner`, whose days are `time_zone`'s. With `window_start`, the cycle is a
+    backfill: each collector captures its source's history from then on instead of collecting
+    what's new. With `reconcile` (the nightly job's), each collector that reconciles does so
+    instead of collecting; the others collect.
     """
     if window_start is not None and reconcile:
         raise ValueError("a backfill doesn't reconcile")
@@ -150,7 +155,7 @@ def run_capture_cycle(
         data_root.inbox.mkdir(parents=True, exist_ok=True)
         store = FilesystemL0(data_root.l0)
         with open_catalog(data_root.catalog, store) as catalog:
-            summary = ingest(data_root.inbox, store, catalog, owner, now=now)
+            summary = ingest(data_root.inbox, store, catalog, owner, time_zone=time_zone, now=now)
     except Exception as error:
         outcome.ingest_failure = failure_reason(error)
         ingest_status = ingest_status.model_copy(

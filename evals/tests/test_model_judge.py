@@ -6,6 +6,7 @@ import textwrap
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -21,7 +22,7 @@ OWNER = Owner(name="Argus McNevans", email_addresses=("argus@example.com",))
 
 def episode(path: str):
     raw = (CORPUS / path).read_bytes()
-    normalize = inbox_normalizer(PurePosixPath(path), OWNER)
+    normalize = inbox_normalizer(PurePosixPath(path), OWNER, ZoneInfo("America/Chicago"))
     return normalize(raw, captured_at=datetime(2026, 10, 6, tzinfo=UTC))
 
 

@@ -101,7 +101,7 @@ def episode_ids() -> dict[str, str]:
     by its name."""
     ids: dict[str, str] = {}
     for payload, inbox_name in _payloads():
-        normalize = inbox_normalizer(inbox_name, OWNER)
+        normalize = inbox_normalizer(inbox_name, OWNER, TIME_ZONE)
         envelope = normalize(payload.read_bytes(), captured_at=SEED_CAPTURED_AT)
         ids[payload.stem] = envelope.episode_id
     for name, (message, _) in EXCHANGES.items():
@@ -161,7 +161,9 @@ def _ingest(root: Path, captured_at: datetime) -> None:
     store = FilesystemL0(data_root.l0)
     data_root.catalog.parent.mkdir(parents=True, exist_ok=True)
     with open_catalog(data_root.catalog, store) as catalog:
-        summary = ingest(data_root.inbox, store, catalog, OWNER, now=lambda: captured_at)
+        summary = ingest(
+            data_root.inbox, store, catalog, OWNER, time_zone=TIME_ZONE, now=lambda: captured_at
+        )
     assert summary.quarantined == 0, "the fixture has a malformed payload"
 
 

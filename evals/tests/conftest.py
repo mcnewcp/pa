@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -118,7 +119,14 @@ def cut(data_root: DataRoot, also_in_the_case: AlsoInTheCase) -> Cut:
     store = FilesystemL0(data_root.l0)
     captured = as_of - timedelta(days=1)
     with open_catalog(data_root.catalog, store) as catalog:
-        ingest(data_root.inbox, store, catalog, _OWNER, now=lambda: captured)
+        ingest(
+            data_root.inbox,
+            store,
+            catalog,
+            _OWNER,
+            time_zone=ZoneInfo("America/Chicago"),
+            now=lambda: captured,
+        )
     repository = GitWikiRepository.open(data_root.wiki, data_root.wiki_git)
     shutil.copytree(_FIXTURES / "eval-wiki" / "wiki", data_root.wiki, dirs_exist_ok=True)
     for name, text in also_in_the_case.wiki.items():

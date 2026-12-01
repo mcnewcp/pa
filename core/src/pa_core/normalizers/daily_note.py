@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 from pathlib import PurePosixPath
 
 from pa_core.envelope import Envelope, Kind, Participant, Role, Source, TimeSpan, episode_id
@@ -16,11 +16,19 @@ from pa_core.owner import Owner
 EXTENSION = ".md"
 
 
-def normalize_daily_note(raw: bytes, *, captured_at: datetime, owner: Owner) -> Envelope:
+def normalize_daily_note(
+    raw: bytes, *, captured_at: datetime, owner: Owner, time_zone: tzinfo
+) -> Envelope:
     """The note's envelope. Its `captured_at` is the capture header's `Captured-At`, not the
-    `captured_at` given, because ingest may land a day's versions out of order (ADR-0002)."""
+    `captured_at` given, because ingest may land a day's versions out of order (ADR-0002).
+
+    Its `occurred_at` is the day it is named for in `time_zone`, the owner's: the owner writes
+    a note on their own calendar day, and neither the note nor the vault records a time zone."""
     path, captured_at, note = _split_capture(raw)
-    start = datetime.combine(_day(path), time(), tzinfo=UTC)
+    day = _day(path)
+    # A midnight to the next, so the span is 23 or 25 hours on a day the clocks change.
+    start = datetime.combine(day, time(), tzinfo=time_zone)
+    end = datetime.combine(day + timedelta(days=1), time(), tzinfo=time_zone)
     # Each distinct text of a note is its own version, so a correction is a new episode.
     eid = episode_id(Source.OBSIDIAN, path, hashlib.sha256(note).hexdigest())
     return Envelope.seal(
@@ -28,7 +36,7 @@ def normalize_daily_note(raw: bytes, *, captured_at: datetime, owner: Owner) -> 
         source=Source.OBSIDIAN,
         kind=Kind.NOTE,
         native_id=path,
-        occurred_at=TimeSpan(start=start, end=start + timedelta(days=1)),
+        occurred_at=TimeSpan(start=start, end=end),
         captured_at=captured_at,
         participants=[Participant(identifier=owner.identifier, name=owner.name, role=Role.AUTHOR)],
         thread_ref=path,

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -313,7 +314,14 @@ def land(tmp_path: Path, inbox_name: str, payload: bytes) -> Path:
     (inbox / inbox_name).write_bytes(payload)
     owner = Owner(name=NAME, email_addresses=(ADDRESS,))
     with SqliteCatalog(tmp_path / "catalog.sqlite") as catalog:
-        ingest(inbox, FilesystemL0(l0), catalog, owner, now=lambda: CAPTURED_AT)
+        ingest(
+            inbox,
+            FilesystemL0(l0),
+            catalog,
+            owner,
+            time_zone=ZoneInfo("America/Chicago"),
+            now=lambda: CAPTURED_AT,
+        )
     return l0
 
 

@@ -60,6 +60,7 @@ def ingest_corpus(corpus: Path, spec: StorylineSpec, data_root: Path) -> IngestS
             store,
             catalog,
             spec.owner_identity,
+            time_zone=spec.zone,
             now=lambda: datetime(2026, 11, 1, tzinfo=UTC),
         )
 
@@ -180,9 +181,10 @@ def test_a_daily_note_has_one_heading_per_topic_for_its_day(episodes: list[Envel
     [note] = notes_for(episodes, "Daily/2026-10-01.md")
 
     assert headings(note) == ["## Swim lessons"]
+    # The owner's day, in the spec's time zone.
     assert (note.occurred_at.start, note.occurred_at.end) == (
-        datetime(2026, 10, 1, tzinfo=UTC),
-        datetime(2026, 10, 2, tzinfo=UTC),
+        datetime(2026, 10, 1, tzinfo=CHICAGO),
+        datetime(2026, 10, 2, tzinfo=CHICAGO),
     )
     assert people(note) == [("author", "argus@example.com", "Argus McNevans")]
 

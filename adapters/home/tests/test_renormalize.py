@@ -58,6 +58,7 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PA_DATA_DIR", str(root))
     monkeypatch.setenv("PA_OWNER_NAME", "Argus McNevans")
     monkeypatch.setenv("PA_OWNER_EMAILS", "argus@example.com")
+    monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
     return root
 
 
@@ -308,6 +309,54 @@ def test_after_the_owner_changes_name_renormalize_lets_a_recaptured_note_ingest_
     assert capsys.readouterr().out == "ingested 0, unchanged 1, quarantined 0\n"
 
 
+def test_a_note_ingested_on_utcs_day_takes_the_owners_day_and_a_recapture_is_then_unchanged(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    # Before #157 every note's day ran from midnight UTC, as an owner's in UTC still does.
+    monkeypatch.setenv("PA_TIME_ZONE", "UTC")
+    ingest(data_root, {"obsidian/2026-10-05.md": daily_note()})
+    [before] = envelopes(data_root).values()
+    assert before["occurred_at"] == {"start": "2026-10-05T00:00:00Z", "end": "2026-10-06T00:00:00Z"}
+    monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
+
+    assert main(["renormalize"]) == 0
+
+    [after] = envelopes(data_root).values()
+    assert after["episode_id"] == before["episode_id"]
+    assert after["occurred_at"] == {
+        "start": "2026-10-05T00:00:00-05:00",
+        "end": "2026-10-06T00:00:00-05:00",
+    }
+    assert after["raw_ref"] == before["raw_ref"]
+    [entry] = catalog_entries(data_root)
+    assert entry.occurred_at.start == datetime(2026, 10, 5, 5, tzinfo=UTC)
+    capsys.readouterr()
+    ingest(data_root, {"obsidian/2026-10-05.md": daily_note()})
+    assert capsys.readouterr().out == "ingested 0, unchanged 1, quarantined 0\n"
+
+
+def test_east_of_utc_the_note_for_the_first_of_a_month_is_filed_under_the_month_before(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    first_of_october = daily_note().replace(b"Daily/2026-10-05.md", b"Daily/2026-10-01.md")
+    monkeypatch.setenv("PA_TIME_ZONE", "UTC")
+    ingest(data_root, {"obsidian/2026-10-01.md": first_of_october})
+    [before] = envelopes(data_root).values()
+    # Midnight on 1 October in Berlin is 22:00 on 30 September in UTC.
+    monkeypatch.setenv("PA_TIME_ZONE", "Europe/Berlin")
+
+    assert main(["renormalize"]) == 0
+
+    episode_id = before["episode_id"]
+    assert files_under(data_root / "l0") == [
+        Path("episodes/obsidian/2026-09") / f"{episode_id}.json",
+        Path("raw/obsidian/2026-10") / f"{episode_id}.md",
+    ]
+    [after] = envelopes(data_root).values()
+    assert after["occurred_at"]["start"] == "2026-10-01T00:00:00+02:00"
+    assert (data_root / "l0" / after["raw_ref"]).read_bytes() == first_of_october
+
+
 def test_a_note_ingested_before_capture_times_were_read_takes_its_capture_header_time(
     data_root: Path,
 ):
@@ -374,6 +423,19 @@ def test_renormalize_refuses_to_start_without_the_owner_configured(
     assert main(["renormalize"]) == 1
 
     assert "Owner configuration is missing" in capsys.readouterr().err
+    assert snapshot(data_root / "l0") == l0_before
+
+
+def test_renormalize_refuses_to_start_without_the_owners_time_zone(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    ingest(data_root, {"obsidian/2026-10-05.md": daily_note()})
+    l0_before = snapshot(data_root / "l0")
+    monkeypatch.delenv("PA_TIME_ZONE")
+
+    assert main(["renormalize"]) == 1
+
+    assert "PA_TIME_ZONE" in capsys.readouterr().err
     assert snapshot(data_root / "l0") == l0_before
 
 

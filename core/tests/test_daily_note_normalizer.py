@@ -1,5 +1,6 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -18,8 +19,11 @@ OWNER = Owner(
 )
 
 
-def normalize(raw: bytes = NOTE):
-    return normalize_daily_note(raw, captured_at=CAPTURED_AT, owner=OWNER)
+CHICAGO = ZoneInfo("America/Chicago")
+
+
+def normalize(raw: bytes = NOTE, time_zone: tzinfo = CHICAGO):
+    return normalize_daily_note(raw, captured_at=CAPTURED_AT, owner=OWNER, time_zone=time_zone)
 
 
 def test_a_daily_note_is_a_note_from_obsidian_authored_by_the_owner():
@@ -32,13 +36,33 @@ def test_a_daily_note_is_a_note_from_obsidian_authored_by_the_owner():
     ]
 
 
-def test_occurred_at_is_the_notes_day():
+def test_occurred_at_is_the_notes_day_in_the_owners_time_zone():
     envelope = normalize()
 
     assert envelope.occurred_at.model_dump(mode="json") == {
-        "start": "2026-10-05T00:00:00Z",
-        "end": "2026-10-06T00:00:00Z",
+        "start": "2026-10-05T00:00:00-05:00",
+        "end": "2026-10-06T00:00:00-05:00",
     }
+
+
+def test_a_note_for_the_day_the_clocks_go_back_spans_its_25_hours():
+    envelope = normalize(NOTE.replace(b"Daily/2026-10-05.md", b"Daily/2026-11-01.md"))
+
+    assert envelope.occurred_at.model_dump(mode="json") == {
+        "start": "2026-11-01T00:00:00-05:00",
+        "end": "2026-11-02T00:00:00-06:00",
+    }
+
+
+def test_the_same_note_is_the_same_episode_in_any_time_zone():
+    in_chicago = normalize()
+    in_tokyo = normalize(time_zone=ZoneInfo("Asia/Tokyo"))
+
+    assert in_tokyo.occurred_at.model_dump(mode="json") == {
+        "start": "2026-10-05T00:00:00+09:00",
+        "end": "2026-10-06T00:00:00+09:00",
+    }
+    assert in_tokyo.episode_id == in_chicago.episode_id
 
 
 def test_the_body_is_the_note_with_its_topic_headings():

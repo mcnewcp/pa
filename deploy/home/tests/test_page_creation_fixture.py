@@ -94,7 +94,7 @@ def episode_ids() -> dict[str, str]:
     ids: dict[str, str] = {}
     for stage in STAGES:
         for payload, inbox_name in _payloads(stage):
-            normalize = inbox_normalizer(inbox_name, OWNER)
+            normalize = inbox_normalizer(inbox_name, OWNER, TIME_ZONE)
             envelope = normalize(payload.read_bytes(), captured_at=CAPTURED_AT[stage])
             ids[payload.stem] = envelope.episode_id
     return ids
@@ -129,7 +129,14 @@ def deliver_stage(root: Path, stage: str) -> None:
     store = FilesystemL0(data_root.l0)
     data_root.catalog.parent.mkdir(parents=True, exist_ok=True)
     with open_catalog(data_root.catalog, store) as catalog:
-        summary = ingest(data_root.inbox, store, catalog, OWNER, now=lambda: CAPTURED_AT[stage])
+        summary = ingest(
+            data_root.inbox,
+            store,
+            catalog,
+            OWNER,
+            time_zone=TIME_ZONE,
+            now=lambda: CAPTURED_AT[stage],
+        )
     assert summary.quarantined == 0, f"the {stage} stage has a malformed payload"
 
 

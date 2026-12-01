@@ -147,7 +147,7 @@ def episode_ids() -> dict[str, str]:
     """Every fixture payload's episode id, by its file stem."""
     ids: dict[str, str] = {}
     for payload, inbox_name in _payloads():
-        normalize = inbox_normalizer(inbox_name, OWNER)
+        normalize = inbox_normalizer(inbox_name, OWNER, TIME_ZONE)
         envelope = normalize(payload.read_bytes(), captured_at=CAPTURED_AT)
         ids[payload.stem] = envelope.episode_id
     return ids
@@ -166,7 +166,9 @@ def seed_dreaming_fixture(root: Path) -> dict[str, str]:
     store = FilesystemL0(data_root.l0)
     data_root.catalog.parent.mkdir(parents=True, exist_ok=True)
     with open_catalog(data_root.catalog, store) as catalog:
-        summary = ingest(data_root.inbox, store, catalog, OWNER, now=lambda: CAPTURED_AT)
+        summary = ingest(
+            data_root.inbox, store, catalog, OWNER, time_zone=TIME_ZONE, now=lambda: CAPTURED_AT
+        )
     assert summary.quarantined == 0, "the fixture has a malformed payload"
     with tempfile.TemporaryDirectory(prefix="pa-dreaming-") as directory:
         # Laid out as an eval wiki is, with the citations filled in, then seeded as one.

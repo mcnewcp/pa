@@ -97,7 +97,14 @@ def run_eval(
             store = FilesystemL0(data_root.l0)
             with open_catalog(data_root.catalog, store) as catalog:
                 # Captured "at" the as-of time, so nothing in L0 shows the real date to the agent.
-                summary = ingest(data_root.inbox, store, catalog, owner, now=lambda: eval_set.as_of)
+                summary = ingest(
+                    data_root.inbox,
+                    store,
+                    catalog,
+                    owner,
+                    time_zone=eval_set.zone,
+                    now=lambda: eval_set.as_of,
+                )
                 known = {entry.episode_id for entry in catalog.entries()}
             counts = IngestCounts(
                 ingested=summary.ingested,

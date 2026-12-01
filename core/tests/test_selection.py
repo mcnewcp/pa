@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -24,7 +25,9 @@ def note(captured: str, text: bytes = b"weekday evenings work best") -> Envelope
     raw = NOTE.replace(b"2026-10-06T01:00:00-05:00", captured.encode()).replace(
         b"weekday evenings work best", text
     )
-    return normalize_daily_note(raw, captured_at=CAPTURED_AT, owner=OWNER)
+    return normalize_daily_note(
+        raw, captured_at=CAPTURED_AT, owner=OWNER, time_zone=ZoneInfo("America/Chicago")
+    )
 
 
 @pytest.mark.parametrize(

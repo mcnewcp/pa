@@ -367,7 +367,8 @@ def load_owner(environ: Mapping[str, str] = os.environ) -> Owner:
 
 
 def load_time_zone(environ: Mapping[str, str] = os.environ) -> ZoneInfo:
-    """The owner's time zone, which decides each episode's day in the wiki."""
+    """The owner's time zone, which decides each episode's day in the wiki, and the day a
+    daily note spans in L0."""
     name = environ.get(TIME_ZONE_VAR, "").strip()
     if not name:
         raise ConfigError(

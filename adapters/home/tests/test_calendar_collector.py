@@ -218,6 +218,7 @@ def run_cycle(
         collectors=[CalendarCollector(lambda: server, calendars, CHICAGO)],
         owner=OWNER,
         cadences=CADENCES,
+        time_zone=CHICAGO,
         now=clock,
         window_start=window_start,
         reconcile=reconcile,

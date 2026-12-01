@@ -8,7 +8,7 @@ import stat
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
 from pathlib import Path, PurePath, PurePosixPath
 
@@ -52,9 +52,13 @@ def ingest(
     catalog: Catalog,
     owner: Owner,
     *,
+    time_zone: tzinfo,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> IngestSummary:
     """Ingest every raw payload in `inbox`, deleting each one once it has landed.
+
+    Payloads are normalized for `owner`, whose days are `time_zone`'s: a daily note is its
+    owner's, on the day it is named for there.
 
     The inbox has one directory per source, and a payload's source is the directory it sits in,
     never anything in the payload (ADR-0004). A payload lands as an episode in L0, or in
@@ -80,7 +84,7 @@ def ingest(
         except MalformedPayloadError as error:
             outcome = _quarantine(store, inbox_name, b"", str(error), now())
         else:
-            outcome = _land(inbox_name, raw, store, catalog, owner, now())
+            outcome = _land(inbox_name, raw, store, catalog, owner, time_zone, now())
         summary.add(outcome)
         if outcome is Outcome.QUARANTINED:
             directory = PurePosixPath(inbox_name).parent.as_posix()
@@ -130,11 +134,18 @@ def _read_payload(path: Path) -> bytes:
 
 
 def _land(
-    inbox_name: str, raw: bytes, store: L0Store, catalog: Catalog, owner: Owner, at: datetime
+    inbox_name: str,
+    raw: bytes,
+    store: L0Store,
+    catalog: Catalog,
+    owner: Owner,
+    time_zone: tzinfo,
+    at: datetime,
 ) -> Outcome:
     """Write one raw payload to L0 or quarantine, never touching an existing episode."""
     try:
-        envelope = inbox_normalizer(PurePosixPath(inbox_name), owner)(raw, captured_at=at)
+        normalize = inbox_normalizer(PurePosixPath(inbox_name), owner, time_zone)
+        envelope = normalize(raw, captured_at=at)
     except Exception as error:
         # A normalizer is a pure function of the payload, so any failure means the payload
         # cannot become an episode; keeping it beats stopping the rest of the inbox.
@@ -146,7 +157,7 @@ def _land(
         except EpisodeConflictError as error:
             # A file left in L0 by an interrupted ingest holds other bytes for this episode.
             # When they say the same thing, they are the episode's raw payload: finish it.
-            leftover = _leftover_episode(store, envelope, owner, at)
+            leftover = _leftover_episode(store, envelope, owner, time_zone, at)
             if leftover is None:
                 reason = f"episode {envelope.episode_id}: {error}"
                 return _quarantine(store, inbox_name, raw, reason, at)
@@ -164,7 +175,7 @@ def _land(
 
 
 def _leftover_episode(
-    store: L0Store, envelope: Envelope, owner: Owner, at: datetime
+    store: L0Store, envelope: Envelope, owner: Owner, time_zone: tzinfo, at: datetime
 ) -> tuple[Envelope, bytes] | None:
     """The envelope and raw payload an interrupted ingest left at `envelope.raw_ref`, if any.
 
@@ -176,7 +187,7 @@ def _leftover_episode(
     if raw is None:
         return None
     try:
-        leftover = normalizer_for(envelope.source, owner)(raw, captured_at=at)
+        leftover = normalizer_for(envelope.source, owner, time_zone)(raw, captured_at=at)
     except Exception:
         return None
     if leftover.episode_id != envelope.episode_id:
@@ -197,8 +208,9 @@ def _quarantine(store: L0Store, inbox_name: str, raw: bytes, reason: str, at: da
     return Outcome.QUARANTINED
 
 
-def inbox_normalizer(inbox_name: PurePosixPath, owner: Owner) -> Normalizer:
-    """The normalizer for the payload at `inbox_name`, a path within the inbox.
+def inbox_normalizer(inbox_name: PurePosixPath, owner: Owner, time_zone: tzinfo) -> Normalizer:
+    """The normalizer for the payload at `inbox_name`, a path within the inbox, for `owner`,
+    whose days are `time_zone`'s.
 
     The payload's directory names its source, and the payload must be in that source's one
     format. Raises MalformedPayloadError for a payload at the inbox root, in a directory that
@@ -221,7 +233,7 @@ def inbox_normalizer(inbox_name: PurePosixPath, owner: Owner) -> Normalizer:
         raise MalformedPayloadError(
             f"{inbox_name}: inbox/{source}/ takes '{expected}' payloads, not '{found}'"
         )
-    return normalizer_for(source, owner)
+    return normalizer_for(source, owner, time_zone)
 
 
 def is_hidden(inbox_name: PurePath) -> bool:

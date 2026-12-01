@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, tzinfo
 from functools import partial
 from typing import Protocol
 
@@ -16,19 +16,25 @@ class Normalizer(Protocol):
     def __call__(self, raw: bytes, *, captured_at: datetime) -> Envelope: ...
 
 
-_FORMATS: dict[Source, tuple[str, Callable[[Owner], Normalizer]]] = {
-    Source.GMAIL: (email.EXTENSION, lambda _: email.normalize_email),
-    Source.ICLOUD_CALENDAR: (calendar.EXTENSION, lambda _: calendar.normalize_calendar_event),
+_FORMATS: dict[Source, tuple[str, Callable[[Owner, tzinfo], Normalizer]]] = {
+    Source.GMAIL: (email.EXTENSION, lambda _owner, _time_zone: email.normalize_email),
+    Source.ICLOUD_CALENDAR: (
+        calendar.EXTENSION,
+        lambda _owner, _time_zone: calendar.normalize_calendar_event,
+    ),
     Source.OBSIDIAN: (
         daily_note.EXTENSION,
-        lambda owner: partial(daily_note.normalize_daily_note, owner=owner),
+        lambda owner, time_zone: partial(
+            daily_note.normalize_daily_note, owner=owner, time_zone=time_zone
+        ),
     ),
     Source.ASSISTANT_CHAT: (
         assistant_chat.EXTENSION,
-        lambda owner: partial(assistant_chat.normalize_assistant_chat, owner=owner),
+        lambda owner, _time_zone: partial(assistant_chat.normalize_assistant_chat, owner=owner),
     ),
 }
-"""Each source's one payload format: its native extension, and its normalizer for an owner."""
+"""Each source's one payload format: its native extension, and its normalizer for an owner and
+the owner's time zone."""
 
 
 _ID_PINS_CONTENT: dict[Source, Callable[[bytes], bool]] = {
@@ -54,7 +60,12 @@ def payload_extension(source: Source) -> str:
     return extension
 
 
-def normalizer_for(source: Source, owner: Owner) -> Normalizer:
-    """The normalizer for `source`'s payloads. The source is never read from the payload."""
+def normalizer_for(source: Source, owner: Owner, time_zone: tzinfo) -> Normalizer:
+    """The normalizer for `source`'s payloads, for `owner`, whose days are `time_zone`'s. The
+    source is never read from the payload.
+
+    The owner and their time zone are instance configuration, so an envelope that depends on
+    either (a daily note's does, on both) changes when they do: renormalize after changing one.
+    """
     _, normalizer = _FORMATS[source]
-    return normalizer(owner)
+    return normalizer(owner, time_zone)
