@@ -37,6 +37,7 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PA_DATA_DIR", str(root))
     monkeypatch.setenv("PA_OWNER_NAME", "Argus McNevans")
     monkeypatch.setenv("PA_OWNER_EMAILS", "argus@example.com")
+    monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
     return root
 
 
@@ -230,7 +231,7 @@ def test_looking_up_a_time_range_finds_the_episodes_that_overlap_it(data_root: P
             datetime(2026, 10, 1, tzinfo=UTC), datetime(2026, 10, 1, 2, 30, tzinfo=UTC)
         )
 
-    note_day = datetime(2026, 10, 5, tzinfo=UTC)
+    note_day = datetime(2026, 10, 5, tzinfo=CHICAGO)
     assert when_and_what(lunchtime_on_the_notes_day) == [
         (note_day, Kind.NOTE, None),
         (note_day, Kind.NOTE, None),
@@ -240,6 +241,24 @@ def test_looking_up_a_time_range_finds_the_episodes_that_overlap_it(data_root: P
     ]
     assert [entry.episode_id for entry in the_minute_the_email_was_sent] == [EMAIL_ID]
     assert up_to_the_email == []
+
+
+def test_a_daily_note_is_found_on_its_day_in_the_owners_time_zone_not_the_evening_before(
+    data_root: Path,
+):
+    drop_in_inbox(data_root, "obsidian/2026-10-05.md", daily_note())
+    assert main(["ingest"]) == 0
+
+    with open_catalog(data_root) as catalog:
+        the_evening_before = catalog.between(
+            datetime(2026, 10, 4, 19, 0, tzinfo=CHICAGO), datetime(2026, 10, 5, tzinfo=CHICAGO)
+        )
+        the_last_hour_of_its_day = catalog.between(
+            datetime(2026, 10, 5, 23, 0, tzinfo=CHICAGO), datetime(2026, 10, 6, tzinfo=CHICAGO)
+        )
+
+    assert the_evening_before == []
+    assert [entry.kind for entry in the_last_hour_of_its_day] == [Kind.NOTE]
 
 
 def test_looking_up_a_source_finds_its_episodes_in_time_order(data_root: Path):

@@ -11,7 +11,7 @@ import pytest
 from pa_core.catalog import SqliteCatalog
 from pa_core.ingest import ingest
 from pa_home.cli import main
-from pa_home.config import load_owner
+from pa_home.config import load_owner, load_time_zone
 from pa_home.filesystem_l0 import FilesystemL0
 
 # Sent late on 30 Sep in Chicago, which is already October in UTC.
@@ -45,6 +45,7 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PA_OWNER_NAME", "Argus McNevans")
     monkeypatch.setenv("PA_OWNER_EMAILS", "argus@example.com, Argus.McNevans@example.org")
     monkeypatch.setenv("PA_OWNER_OTHER_NAMES", "Gus")
+    monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
     return root
 
 
@@ -333,7 +334,12 @@ def ingest_at(data_root: Path, moment: datetime):
     inbox.mkdir(parents=True, exist_ok=True)
     with SqliteCatalog(data_root / "catalog" / "catalog.sqlite") as catalog:
         return ingest(
-            inbox, FilesystemL0(data_root / "l0"), catalog, load_owner(), now=lambda: moment
+            inbox,
+            FilesystemL0(data_root / "l0"),
+            catalog,
+            load_owner(),
+            time_zone=load_time_zone(),
+            now=lambda: moment,
         )
 
 
@@ -501,7 +507,7 @@ def note_episodes(data_root: Path) -> list[dict[str, Any]]:
     return [json.loads(path.read_bytes()) for path in sorted(episodes.rglob("*.json"))]
 
 
-def test_a_daily_note_ingests_authored_by_the_configured_owner_on_the_notes_day(
+def test_a_daily_note_ingests_authored_by_the_configured_owner_on_the_notes_day_in_their_time_zone(
     data_root: Path, capsys: pytest.CaptureFixture[str]
 ):
     drop_in_inbox(data_root, "obsidian/2026-10-05.md", daily_note())
@@ -514,8 +520,8 @@ def test_a_daily_note_ingests_authored_by_the_configured_owner_on_the_notes_day(
         {"identifier": "argus@example.com", "name": "Argus McNevans", "role": "author"}
     ]
     assert episode["occurred_at"] == {
-        "start": "2026-10-05T00:00:00Z",
-        "end": "2026-10-06T00:00:00Z",
+        "start": "2026-10-05T00:00:00-05:00",
+        "end": "2026-10-06T00:00:00-05:00",
     }
     assert episode["body"] == "## Swim lessons\n\nMara prefers weekday evenings."
     assert (data_root / "l0" / episode["raw_ref"]).read_bytes() == daily_note()
@@ -569,6 +575,19 @@ def test_ingest_refuses_to_start_without_the_owner_configured(
     assert "Owner configuration is missing" in error
     assert unset in error
     assert (data_root / "inbox" / "gmail" / "hotel.eml").read_bytes() == email()
+    assert not (data_root / "l0").exists()
+
+
+def test_ingest_refuses_to_start_without_the_owners_time_zone(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("PA_TIME_ZONE")
+    drop_in_inbox(data_root, "obsidian/2026-10-05.md", daily_note())
+
+    assert main(["ingest"]) != 0
+
+    assert "PA_TIME_ZONE" in capsys.readouterr().err
+    assert (data_root / "inbox" / "obsidian" / "2026-10-05.md").read_bytes() == daily_note()
     assert not (data_root / "l0").exists()
 
 

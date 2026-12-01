@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import tzinfo
+
 from pa_core.envelope import Envelope
 from pa_core.errors import PaError
 from pa_core.l0 import L0Store
@@ -20,8 +22,9 @@ class RenormalizeError(PaError):
 _PAYLOAD_ERRORS = (PaError, ValueError, LookupError)
 
 
-def renormalize(store: L0Store, owner: Owner) -> int:
-    """Rebuild the envelope of every raw payload in L0 with the current normalizers.
+def renormalize(store: L0Store, owner: Owner, *, time_zone: tzinfo) -> int:
+    """Rebuild the envelope of every raw payload in L0 with the current normalizers, for
+    `owner`, whose days are `time_zone`'s.
 
     The whole new envelope tree is built from the raw payloads before anything changes, and
     then swapped in at once. Raw payloads are never touched. Nothing is swapped if any raw
@@ -43,7 +46,7 @@ def renormalize(store: L0Store, owner: Owner) -> int:
             )
             continue
         try:
-            rebuilt.append(_rebuild(store, owner, old))
+            rebuilt.append(_rebuild(store, owner, time_zone, old))
         except _PAYLOAD_ERRORS as error:
             if isinstance(error, KeyError | IndexError):
                 raise  # lookup errors from code, not from reading a payload
@@ -60,13 +63,13 @@ def renormalize(store: L0Store, owner: Owner) -> int:
     return len(rebuilt)
 
 
-def _rebuild(store: L0Store, owner: Owner, old: Envelope) -> Envelope:
+def _rebuild(store: L0Store, owner: Owner, time_zone: tzinfo, old: Envelope) -> Envelope:
     raw = store.get_raw(old.raw_ref)
     if raw is None:
         raise RenormalizeError(f"raw payload {old.raw_ref} is missing")
     # Most raw payloads don't record their capture time, so it carries over from the old
     # envelope. A daily note's capture header does (ADR-0002), and the normalizer reads it.
-    new = normalizer_for(old.source, owner)(raw, captured_at=old.captured_at)
+    new = normalizer_for(old.source, owner, time_zone)(raw, captured_at=old.captured_at)
     if new.episode_id != old.episode_id:
         raise RenormalizeError(f"raw payload {old.raw_ref} now normalizes to {new.episode_id}")
     # Raw payloads never move, so the envelope keeps pointing at where its raw payload is,

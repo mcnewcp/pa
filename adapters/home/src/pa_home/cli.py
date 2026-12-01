@@ -449,11 +449,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _ingest(data_root: DataRoot) -> None:
-    owner = load_owner()
+    owner, time_zone = load_owner(), load_time_zone()
     data_root.inbox.mkdir(parents=True, exist_ok=True)
     store = FilesystemL0(data_root.l0)
     with open_catalog(data_root.catalog, store) as catalog:
-        summary = ingest(data_root.inbox, store, catalog, owner)
+        summary = ingest(data_root.inbox, store, catalog, owner, time_zone=time_zone)
     left = f", left {len(summary.left)}" if summary.left else ""
     print(
         f"ingested {summary.ingested}, unchanged {summary.unchanged}, "
@@ -519,6 +519,7 @@ def _capture(
         collectors=build_collectors(config, time_zone),
         owner=owner,
         cadences=config.cadences,
+        time_zone=time_zone,
         window_start=None if window_start is None else _in_time_zone(window_start, time_zone),
         reconcile=reconcile,
     )
@@ -755,7 +756,7 @@ def _backup(data_root: DataRoot) -> None:
 
 def _renormalize(data_root: DataRoot) -> None:
     store = FilesystemL0(data_root.l0)
-    count = renormalize(store, load_owner())
+    count = renormalize(store, load_owner(), time_zone=load_time_zone())
     # The catalog indexes the old envelopes until it is rebuilt from the new ones.
     rebuild_catalog(data_root.catalog, store)
     print(f"renormalized {count} episodes; catalog rebuilt")

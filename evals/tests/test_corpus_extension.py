@@ -84,6 +84,7 @@ def ingest_corpora(corpora: list[Path], spec: StorylineSpec, data_root: Path) ->
             FilesystemL0(data_root / "l0"),
             catalog,
             spec.owner_identity,
+            time_zone=spec.zone,
             now=lambda: datetime(2026, 11, 1, tzinfo=UTC),
         )
 

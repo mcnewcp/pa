@@ -257,7 +257,7 @@ def test_the_batch_follows_the_selection_rules_and_lists_each_episodes_day(data_
     assert listed["Appointment reminder"]["judge_relevance"] is True
 
     note = listed["note"]
-    assert note["day"] == "2026-10-05"  # the note's own date, whatever the time zone
+    assert note["day"] == "2026-10-05"  # the day it is named for
     first = json.loads(Path(note["path"]).read_text())
     assert first["body"] == "Swim: Saturdays."
     assert len(note["supersedes"]) == 1
@@ -477,12 +477,87 @@ def test_the_owners_time_zone_decides_each_episodes_day(
     assert list(wiki_files(data_root)) == ["days/2026-10-01.md", "index.md"]
 
 
+def observed_days(data_root: Path) -> list[str]:
+    return [episode["day"] for episode in sessions(data_root, "observation")[0]["episodes"]]
+
+
+def test_a_note_for_a_day_the_clocks_change_is_observed_on_its_own_day(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # In Berlin 25 October 2026 is 25 hours long and 29 March is 23, and both start on the
+    # day before in UTC.
+    monkeypatch.setenv("PA_TIME_ZONE", "Europe/Berlin")
+    ingest(
+        data_root,
+        {
+            "obsidian/autumn.md": daily_note(
+                "2026-10-26T01:00:00+01:00", "Raked the leaves.", path="Daily/2026-10-25.md"
+            ),
+            "obsidian/spring.md": daily_note(
+                "2026-03-30T01:00:00+02:00", "Planted the peas.", path="Daily/2026-03-29.md"
+            ),
+        },
+    )
+
+    assert run_librarian() == 0
+
+    assert observed_days(data_root) == ["2026-03-29", "2026-10-25"]
+
+
+def test_a_note_keeps_its_own_day_when_the_owners_time_zone_has_changed_since_it_was_ingested(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Ingested as a UTC day, as every note was before #157, and not renormalized since.
+    monkeypatch.setenv("PA_TIME_ZONE", "UTC")
+    ingest(data_root, {"obsidian/note.md": daily_note("2026-10-06T06:00:00Z", "Swim: weekdays.")})
+    # Ingested in Berlin, for a day that is 25 hours long there.
+    monkeypatch.setenv("PA_TIME_ZONE", "Europe/Berlin")
+    ingest(
+        data_root,
+        {
+            "obsidian/autumn.md": daily_note(
+                "2026-10-26T01:00:00+01:00", "Raked the leaves.", path="Daily/2026-10-25.md"
+            )
+        },
+    )
+    monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
+
+    assert run_librarian() == 0
+
+    assert observed_days(data_root) == ["2026-10-05", "2026-10-25"]
+
+
+def test_an_all_day_event_on_a_day_the_clocks_change_is_observed_on_its_own_day(data_root: Path):
+    # On a calendar kept in Berlin, where 25 October 2026 is 25 hours long and starts at
+    # 5 p.m. on the 24th in Chicago.
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "X-WR-TIMEZONE:Europe/Berlin",
+        "BEGIN:VEVENT",
+        "UID:flea-market@example.com",
+        "DTSTAMP:20261001T120000Z",
+        "DTSTART;VALUE=DATE:20261025",
+        "DTEND;VALUE=DATE:20261026",
+        "SUMMARY:Flea market",
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ]
+    header = "Calendar: Family\nCaptured-At: 2026-10-01T07:00:00-05:00\n\n"
+    resource = header.encode() + "".join(f"{line}\r\n" for line in lines).encode()
+    ingest(data_root, {"icloud_calendar/flea-market.ics": resource})
+
+    assert run_librarian() == 0
+
+    assert observed_days(data_root) == ["2026-10-25"]
+
+
 @pytest.mark.parametrize("value", ["", "Mars/Olympus_Mons"])
 def test_a_run_needs_the_owners_time_zone(
     data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys, value: str
 ):
-    monkeypatch.setenv("PA_TIME_ZONE", value)
     ingest(data_root, {"gmail/hotel.eml": email()})
+    monkeypatch.setenv("PA_TIME_ZONE", value)
 
     assert run_librarian() != 0
 

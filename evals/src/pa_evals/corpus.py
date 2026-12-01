@@ -184,7 +184,7 @@ def evidence_ids(spec: StorylineSpec, *corpus_dirs: Path) -> dict[str, str]:
             searched = ", ".join(str(corpus) for corpus in corpus_dirs)
             raise GeneratedCorpusError(f"event {event.id}: its payload {path} is not in {searched}")
         raw = found[0].read_bytes()
-        normalize = inbox_normalizer(PurePosixPath(path), spec.owner_identity)
+        normalize = inbox_normalizer(PurePosixPath(path), spec.owner_identity, spec.zone)
         ids[event.id] = normalize(raw, captured_at=captured_at).episode_id
     return ids
 

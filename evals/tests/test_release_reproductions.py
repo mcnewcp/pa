@@ -22,6 +22,7 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -253,7 +254,9 @@ def ingested(payloads: Path, tmp_path: Path) -> dict[str, str]:
     store = FilesystemL0(data_root.l0)
     owner = Owner(name=OWNER["name"], email_addresses=tuple(OWNER["email_addresses"]))
     with open_catalog(data_root.catalog, store) as catalog:
-        summary = ingest(data_root.inbox, store, catalog, owner)
+        summary = ingest(
+            data_root.inbox, store, catalog, owner, time_zone=ZoneInfo("America/Chicago")
+        )
     assert (summary.quarantined, summary.left) == (0, [])
     return {
         envelope.subject or envelope.body.splitlines()[0]: envelope.episode_id

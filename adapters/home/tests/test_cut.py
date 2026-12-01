@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -47,7 +48,14 @@ def capture(data_root: DataRoot, at: datetime, **payloads: bytes) -> list[str]:
     store = FilesystemL0(data_root.l0)
     before = {e.episode_id for e in store.envelopes()}
     with open_catalog(data_root.catalog, store) as catalog:
-        ingest(data_root.inbox, store, catalog, OWNER, now=lambda: at)
+        ingest(
+            data_root.inbox,
+            store,
+            catalog,
+            OWNER,
+            time_zone=ZoneInfo("America/Chicago"),
+            now=lambda: at,
+        )
     return sorted({e.episode_id for e in store.envelopes()} - before)
 
 

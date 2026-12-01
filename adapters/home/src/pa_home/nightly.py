@@ -134,6 +134,7 @@ def _night(
             collectors=collectors,
             owner=owner,
             cadences=cadences,
+            time_zone=time_zone,
             now=now,
             reconcile=True,
         )

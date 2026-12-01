@@ -58,6 +58,7 @@ def run_cycle(data_root: DataRoot, vault: Path, clock: Clock) -> CycleOutcome:
         data_root,
         collectors=[VaultCollector(vault, "Daily", CHICAGO)],
         owner=OWNER,
+        time_zone=CHICAGO,
         cadences=CADENCES,
         now=clock,
     )
@@ -91,6 +92,17 @@ def test_a_finished_note_lands_in_l0_captured_when_the_collector_read_it(
     assert note.captured_at == datetime(2026, 10, 6, 6, 0, tzinfo=UTC)
     assert "Signed up for Tuesdays." in note.body
     assert files_under(data_root.inbox) == []
+
+
+def test_a_captured_note_spans_its_day_in_the_owners_time_zone(data_root: DataRoot, vault: Path):
+    write_note(vault, "2026-10-05", "## Swim lessons\nSigned up for Tuesdays.\n")
+
+    run_cycle(data_root, vault, Clock(datetime(2026, 10, 6, 1, 0, tzinfo=CHICAGO)))
+
+    [note] = notes_in_l0(data_root)
+    # Midnight to midnight in Chicago, which is 05:00 UTC while daylight saving lasts.
+    assert note.occurred_at.start == datetime(2026, 10, 5, 5, 0, tzinfo=UTC)
+    assert note.occurred_at.end == datetime(2026, 10, 6, 5, 0, tzinfo=UTC)
 
 
 def test_todays_note_is_not_captured_until_its_day_is_over(data_root: DataRoot, vault: Path):
@@ -172,6 +184,7 @@ def test_a_backfill_captures_the_finished_notes_inside_its_window_and_no_earlier
         data_root,
         collectors=[VaultCollector(vault, "Daily", CHICAGO)],
         owner=OWNER,
+        time_zone=CHICAGO,
         cadences=CADENCES,
         now=clock,
         window_start=window_start,
@@ -244,6 +257,7 @@ def test_one_failing_collector_stops_neither_the_others_nor_ingest(
         data_root,
         collectors=[FailingCollector(Source.GMAIL), VaultCollector(vault, "Daily", CHICAGO)],
         owner=OWNER,
+        time_zone=CHICAGO,
         cadences={**CADENCES, Source.GMAIL: timedelta(minutes=15)},
         now=Clock(start),
     )

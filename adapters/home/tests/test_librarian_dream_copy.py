@@ -703,7 +703,7 @@ def cut_of_a_live_wiki(data_root: Path) -> Cut:
     store = FilesystemL0(root.l0)
     root.catalog.parent.mkdir(parents=True, exist_ok=True)
     with open_catalog(root.catalog, store) as catalog:
-        ingest(root.inbox, store, catalog, load_owner(), now=lambda: CAPTURED_AT)
+        ingest(root.inbox, store, catalog, load_owner(), time_zone=CHICAGO, now=lambda: CAPTURED_AT)
     script(
         data_root,
         observation=[{"observe": True, "links": LINKS}],

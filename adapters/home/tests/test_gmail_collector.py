@@ -165,6 +165,7 @@ def run_cycle(
         collectors=[GmailCollector(gmail)],
         owner=OWNER,
         cadences=CADENCES,
+        time_zone=CHICAGO,
         now=clock,
         window_start=window_start,
     )
@@ -358,7 +359,12 @@ def test_a_client_failure_leaves_the_watermark_stale_while_the_vault_carries_on(
     gmail.down = True
     later = START + timedelta(minutes=15)
     outcome = capture_cycle(
-        data_root, collectors=collectors, owner=OWNER, cadences=CADENCES, now=Clock(later)
+        data_root,
+        collectors=collectors,
+        owner=OWNER,
+        cadences=CADENCES,
+        time_zone=CHICAGO,
+        now=Clock(later),
     )
 
     assert set(outcome.failures) == {Source.GMAIL}

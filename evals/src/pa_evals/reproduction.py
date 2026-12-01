@@ -72,8 +72,9 @@ import stat
 import tempfile
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path, PurePosixPath
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -131,6 +132,9 @@ FICTIONAL_OWNER = Owner(
 )
 """The synthetic corpus's fictional owner (`evals/corpus/owner.env`), whose every reproduction
 is: nothing in one is the real owner's."""
+FICTIONAL_TIME_ZONE = ZoneInfo("America/Chicago")
+"""The fictional owner's time zone (`evals/corpus/owner.env`), which a reproduction's payloads
+are tried out in unless its questions state another."""
 
 MOST_PAYLOADS = 40
 """The most raw payloads a reproduction may hold."""
@@ -551,7 +555,8 @@ def try_out(reproduction: Reproduction) -> Trial:
     asked, unread = _questions(reproduction)
     form_problems += unread
     as_of = datetime.now(UTC) if asked is None else asked.as_of
-    envelopes = _envelopes(reproduction.payloads, owner, as_of)
+    time_zone = FICTIONAL_TIME_ZONE if asked is None else asked.zone
+    envelopes = _envelopes(reproduction.payloads, owner, time_zone, as_of)
     ids = {name: envelope.episode_id for name, envelope in envelopes.items()}
     wiki, uncited = _cited(reproduction, ids)
     form_problems += uncited
@@ -563,7 +568,9 @@ def try_out(reproduction: Reproduction) -> Trial:
             (data_root.inbox / name).write_bytes(raw)
         store = FilesystemL0(data_root.l0)
         with open_catalog(data_root.catalog, store) as catalog:
-            summary = ingest(data_root.inbox, store, catalog, owner, now=lambda: as_of)
+            summary = ingest(
+                data_root.inbox, store, catalog, owner, time_zone=time_zone, now=lambda: as_of
+            )
         refused = _quarantined(data_root.l0)
         ingest_problems = [
             *(
@@ -632,13 +639,17 @@ def try_out(reproduction: Reproduction) -> Trial:
     )
 
 
-def _envelopes(payloads: Mapping[str, bytes], owner: Owner, as_of: datetime) -> dict[str, Envelope]:
-    """Each payload that can be an episode, as the envelope ingest makes of it for `owner`.
-    A payload's episode id is its envelope's, whenever it is captured."""
+def _envelopes(
+    payloads: Mapping[str, bytes], owner: Owner, time_zone: tzinfo, as_of: datetime
+) -> dict[str, Envelope]:
+    """Each payload that can be an episode, as the envelope ingest makes of it for `owner`,
+    whose days are `time_zone`'s. A payload's episode id is its envelope's, whenever and in
+    whatever time zone it is captured."""
     envelopes: dict[str, Envelope] = {}
     for name, raw in payloads.items():
         try:
-            envelopes[name] = inbox_normalizer(PurePosixPath(name), owner)(raw, captured_at=as_of)
+            normalize = inbox_normalizer(PurePosixPath(name), owner, time_zone)
+            envelopes[name] = normalize(raw, captured_at=as_of)
         except Exception:
             # Whatever a normalizer raises, the payload can't be an episode: that is ingest's
             # own rule (`pa_core.ingest`), and ingest says why when it quarantines it. A
@@ -981,7 +992,9 @@ def _payloads_by_episode(payloads: Path, was: ReproductionRecord) -> dict[str, s
         **{episode: name for name, episode in was.episodes.items() if name in now},
         **{
             envelope.episode_id: name
-            for name, envelope in _envelopes(now, FICTIONAL_OWNER, datetime.now(UTC)).items()
+            for name, envelope in _envelopes(
+                now, FICTIONAL_OWNER, FICTIONAL_TIME_ZONE, datetime.now(UTC)
+            ).items()
         },
     }
 

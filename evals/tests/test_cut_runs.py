@@ -53,7 +53,14 @@ def make_cut(
     store = FilesystemL0(data_root.l0)
     captured = eval_set.as_of - timedelta(days=1)
     with open_catalog(data_root.catalog, store) as catalog:
-        ingest(data_root.inbox, store, catalog, eval_set.owner.to_owner(), now=lambda: captured)
+        ingest(
+            data_root.inbox,
+            store,
+            catalog,
+            eval_set.owner.to_owner(),
+            time_zone=eval_set.zone,
+            now=lambda: captured,
+        )
     if wiki:
         repository = GitWikiRepository.open(data_root.wiki, data_root.wiki_git)
         shutil.copytree(EVAL_WIKI / "wiki", data_root.wiki, dirs_exist_ok=True)

@@ -336,6 +336,7 @@ def test_ingest_lands_a_sessions_exchanges_as_episodes_in_its_thread(
     monkeypatch.setenv("PA_DATA_DIR", str(data_root))
     monkeypatch.setenv("PA_OWNER_NAME", "Argus McNevans")
     monkeypatch.setenv("PA_OWNER_EMAILS", "argus@example.com")
+    monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
     transcript = tmp_path / f"{SESSION_ID}.jsonl"
     for prompt_id, prompt in (
         ("44444444-0000-4000-8000-000000000001", "What did Rick quote?"),

@@ -30,7 +30,7 @@ collection and its ingest.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, tzinfo
 
 from pa_core.envelope import Envelope, Kind, Participant, Source
 from pa_core.errors import PaError
@@ -205,8 +205,10 @@ def episode_day(envelope: Envelope, time_zone: tzinfo) -> date:
     """The day `envelope` occurred on, in `time_zone`.
 
     Something that spans whole days from a midnight (a daily note, an all-day event) occurred
-    on its own date, whatever the time zone: a note for 5 Oct starts at midnight UTC, which is
-    still 4 Oct in Chicago.
+    on its own date, whatever the time zone: an all-day event on 5 Oct on a calendar kept in
+    UTC starts at midnight UTC, which is still 4 Oct in Chicago. So does a daily note ingested
+    for another time zone than `time_zone` and not renormalized since: before #157 every note
+    was, for UTC. A span is read by its own clock, so a day the clocks change on counts.
     """
     span = envelope.occurred_at
     if span.end is not None and _whole_days(span.start, span.end):
@@ -231,12 +233,9 @@ def _still_going(envelope: Envelope, moment: datetime) -> bool:
 
 
 def _whole_days(start: datetime, end: datetime) -> bool:
-    length = end - start
-    return (
-        start.time() == time()
-        and length >= timedelta(days=1)
-        and length % timedelta(days=1) == timedelta()
-    )
+    """Whether a span runs from a midnight to a later one, each by its own clock: a day the
+    clocks change on is 23 or 25 hours long, and is a whole day all the same."""
+    return start.time() == end.time() == time() and end.date() > start.date()
 
 
 def _offered(

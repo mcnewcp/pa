@@ -138,7 +138,7 @@ The data root stays on the devbox, at `~/.local/share/pa-home/` (`lib.sh`'s `PA_
 The wizard's owner stages create it (`setup-wizard.sh --owner`, and the first two stages of a plain run or of `--go-live`):
 
 - `create-data-root.sh` makes it, empty: `inbox/` with the VM's `inbox/assistant_chat/`, `l0/`, `catalog/`, `state/` and `status/`.
-- The owner gives their name, every email address they send mail as (comma-separated), any other names people call them, and their time zone: the devbox's unless they give another, checked as an IANA zone such as `America/Chicago`. The wizard shows the values back, and writes `owner.env`, mode 0600, only once the owner confirms them. Ingest tells the owner's own mail and events from everyone else's by them.
+- The owner gives their name, every email address they send mail as (comma-separated), any other names people call them, and their time zone: the devbox's unless they give another, checked as an IANA zone such as `America/Chicago`. The wizard shows the values back, and writes `owner.env`, mode 0600, only once the owner confirms them. Ingest tells the owner's own mail and events from everyone else's by them. A daily note spans its day in that time zone and is authored by that name and first address, so after changing any of the three, run `pa renormalize` ([ADR-0002](../../docs/adr/0002-daily-note-capture-header.md)).
 - Re-run, it keeps `owner.env` unless the owner asks to rewrite it. `update.sh` carries a rewrite into the VM.
 
 It fills from the owner's sources: the go-live's backfill first ([Going live](#going-live)), then each capture cycle. Ingest runs on the devbox: in each capture cycle once the schedules are on ([The live schedule](#the-live-schedule)), and by hand with `ingest.sh`.

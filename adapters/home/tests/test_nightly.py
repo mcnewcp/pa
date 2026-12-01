@@ -191,6 +191,7 @@ def test_a_note_collected_before_a_run_is_offered_by_that_run(
         collectors=[collector],
         owner=OWNER,
         cadences=CADENCES,
+        time_zone=CHICAGO,
         now=lambda: datetime(2026, 10, 6, 1, 0, tzinfo=CHICAGO),
     )
 

@@ -59,6 +59,7 @@ def populate(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An L0 with an episode and a quarantined payload, and a catalog beside it."""
     monkeypatch.setenv("PA_OWNER_NAME", "Argus McNevans")
     monkeypatch.setenv("PA_OWNER_EMAILS", "argus@example.com")
+    monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
     inbox = data_root / "inbox"
     (inbox / "gmail").mkdir(parents=True)
     (inbox / "gmail" / "hotel.eml").write_bytes(

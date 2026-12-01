@@ -11,6 +11,7 @@ import stat
 import sys
 from datetime import UTC, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -59,7 +60,14 @@ def cut(data_root: DataRoot) -> Cut:
     store = FilesystemL0(data_root.l0)
     captured = as_of - timedelta(days=1)
     with open_catalog(data_root.catalog, store) as catalog:
-        ingest(data_root.inbox, store, catalog, OWNER, now=lambda: captured)
+        ingest(
+            data_root.inbox,
+            store,
+            catalog,
+            OWNER,
+            time_zone=ZoneInfo("America/Chicago"),
+            now=lambda: captured,
+        )
     repository = GitWikiRepository.open(data_root.wiki, data_root.wiki_git)
     shutil.copytree(EVAL_WIKI / "wiki", data_root.wiki, dirs_exist_ok=True)
     repository.commit("Observe a batch\n\nLibrarian-Version: fedcba987654\n")
