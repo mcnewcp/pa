@@ -383,19 +383,24 @@ def test_the_nightly_job_runs_with_its_own_sandbox_and_backup_repository(
     assert "RESTIC_REPOSITORY_FILE" not in env
 
 
-@pytest.mark.parametrize("environment", [{}, {"PA_LIBRARIAN_DREAMING_INTERVAL_DAYS": "7"}])
-def test_the_nightly_job_doesnt_dream_until_the_home_deployment_turns_dreaming_on(
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {},
+        {"PA_LIBRARIAN_DREAMING_INTERVAL_DAYS": "0"},
+        {"PA_LIBRARIAN_DREAMING_INTERVAL_DAYS": "30"},
+    ],
+)
+def test_the_nightly_job_dreams_weekly_whatever_the_environment_says(
     home: Path, instance: dict[str, str], environment: dict[str, str]
 ):
-    """The home deployment's interval is lib.sh's PA_DREAMING_INTERVAL_DAYS, 0 until dreaming
-    goes live (#153), whatever the environment says. Without it the job would run on the
-    configuration's default, which is weekly."""
+    """The home deployment's interval is lib.sh's PA_DREAMING_INTERVAL_DAYS: 7 since dreaming
+    went live (#153), and never the environment's, where a 0 would turn the step off."""
     call = run_job("nightly.sh", home, {**instance, **environment})
 
-    assert value("PA_DREAMING_INTERVAL_DAYS", home) == "0"
-    # As the nightly job reads it: an interval of 0 is the step turned off.
-    assert load_librarian_config(call["env"]).dreaming_interval_days == 0
-    assert load_librarian_config({}).dreaming_interval_days > 0
+    assert value("PA_DREAMING_INTERVAL_DAYS", home) == "7"
+    # As the nightly job reads it.
+    assert load_librarian_config(call["env"]).dreaming_interval_days == 7
 
 
 def test_the_nightly_job_finds_restic_installed_in_the_owners_bin_directory(
