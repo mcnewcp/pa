@@ -19,6 +19,8 @@ from typing import Any
 
 import pytest
 
+from pa_home.config import load_librarian_config
+
 DEPLOY = Path(__file__).resolve().parents[1]
 LIB = DEPLOY / "lib.sh"
 UNITS = ("pa-capture.service", "pa-capture.timer", "pa-nightly.service", "pa-nightly.timer")
@@ -379,6 +381,26 @@ def test_the_nightly_job_runs_with_its_own_sandbox_and_backup_repository(
     for name in ("PA_LIBRARIAN_COMMAND", "RESTIC_PASSWORD", "RESTIC_PASSWORD_COMMAND"):
         assert name not in env
     assert "RESTIC_REPOSITORY_FILE" not in env
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {},
+        {"PA_LIBRARIAN_DREAMING_INTERVAL_DAYS": "0"},
+        {"PA_LIBRARIAN_DREAMING_INTERVAL_DAYS": "30"},
+    ],
+)
+def test_the_nightly_job_dreams_weekly_whatever_the_environment_says(
+    home: Path, instance: dict[str, str], environment: dict[str, str]
+):
+    """The home deployment's interval is lib.sh's PA_DREAMING_INTERVAL_DAYS: 7 since dreaming
+    went live (#153), and never the environment's, where a 0 would turn the step off."""
+    call = run_job("nightly.sh", home, {**instance, **environment})
+
+    assert value("PA_DREAMING_INTERVAL_DAYS", home) == "7"
+    # As the nightly job reads it.
+    assert load_librarian_config(call["env"]).dreaming_interval_days == 7
 
 
 def test_the_nightly_job_finds_restic_installed_in_the_owners_bin_directory(
