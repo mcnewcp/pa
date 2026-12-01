@@ -170,6 +170,8 @@ def test_the_public_verdict_holds_numbers_only(tmp_path: Path, scale: dict[str, 
     assert "| Evidence recall | 1.00 (1.00 to 1.00) | 1.00 (1.00 to 1.00) |" in public
     assert "| Citation validity | 1.00 (1.00 to 1.00) | 1.00 (1.00 to 1.00) |" in public
     assert "| Total cost | $0.60 | $0.60 |" in public
+    # How much of the index the sessions read, where a run recorded it (#173).
+    assert "| Index read whole | n/a | n/a |" in public
     assert "1616 episodes" in public
 
 

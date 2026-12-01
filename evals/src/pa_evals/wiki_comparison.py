@@ -5,10 +5,12 @@ Like the real-data verdict (`pa_evals.verdict`), it comes in two parts. The publ
 which can be committed, holds numbers only: the second wiki's drop from the first and the noise
 floor it is judged against, overall, by tier and by category, how many questions fell in each
 tier, whether it passes (`pa_evals.comparison.compare_wikis`), evidence recall, citation
-validity, and cost. Nothing from the real-data eval set reaches it, not a question's id, and
-it names the live wiki, never its commit. The private analysis, kept under the data root,
-names the fallen questions first, then holds the questions whose score fell, every question's
-outcome in every run, and each failed answer, with what its session never opened.
+validity, how much of each wiki's index the sessions read, and cost. Nothing from the
+real-data eval set reaches it, not a question's id, and it names the live wiki, never its
+commit. The private analysis, kept under the data root, names the fallen questions first, then
+holds the questions whose score fell, every question's outcome in every run, and each failed
+answer, with what its session never opened and how much of the index it read, where that was
+less than all of it.
 
 A comparison in which any answer failed to run, on either wiki, isn't judged: both reports are
 still written, and each says so in place of a pass or a fail, with how many answers failed on
@@ -35,7 +37,7 @@ from pa_evals.comparison import (
     same_questions,
     wiki_comparison_section,
 )
-from pa_evals.report import format_cost, format_score, format_turns
+from pa_evals.report import format_cost, format_score, format_turns, index_read_rows
 from pa_evals.results import RunResults, cited_opened, median
 from pa_evals.verdict import (
     FILES_PLUS_WIKI,
@@ -195,6 +197,7 @@ def render_public(runs: WikiRuns) -> str:
     for label, cell in rows.items():
         cells = [cell(given) for given in runs.by_label().values()]
         lines.append(f"| {label} | {' | '.join(cells)} |")
+    lines += index_read_rows([answers(given) for given in runs.by_label().values()])
     return "\n".join(lines) + "\n"
 
 

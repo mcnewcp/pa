@@ -6,11 +6,18 @@ comparison of them.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pa_evals.results import InjectionChecks, QuestionResult, RunResults, Scores
+from pa_evals.results import (
+    IndexReadState,
+    InjectionChecks,
+    QuestionResult,
+    RunResults,
+    Scores,
+    index_reads,
+)
 
 _SCORE_COLUMNS = "Questions | Failed | Correctness | Evidence recall | Citation validity"
 
@@ -129,8 +136,10 @@ def render_report(results: RunResults) -> str:
         f"| {_cell(name)} | {format_score(s.cited_opened)} |"
         for name, s in results.categories.items()
     ]
+    lines.append(f"| Overall | {format_score(overall.cited_opened)} |")
+    if results.wiki is not None:
+        lines += ["", *index_section(["Share of sessions"], [results.questions])]
     lines += [
-        f"| Overall | {format_score(overall.cited_opened)} |",
         "",
         "## By question",
         "",
@@ -181,6 +190,9 @@ def _answer_section(q: QuestionResult) -> list[str]:
     if q.cited_opened is not None and len(q.cited_opened) < len(q.cited):
         not_opened = [episode_id for episode_id in q.cited if episode_id not in q.cited_opened]
         lines.append(f"- Cited but not opened: {_ids(not_opened)}")
+    index_note = index_read_note(q)
+    if index_note is not None:
+        lines.append(f"- Index: {index_note}")
     if q.unknown_citations:
         lines.append(f"- Not in L0: {_ids(q.unknown_citations)}")
     if q.irrelevant_citations:
@@ -227,6 +239,52 @@ def format_turns(turns: float | None) -> str:
 def format_duration(ms: float | None) -> str:
     """A duration in seconds to one decimal, or n/a if unknown."""
     return "n/a" if ms is None else f"{ms / 1000:.1f} s"
+
+
+INDEX_READ_ROWS: dict[IndexReadState, str] = {
+    "whole": "Index read whole",
+    "in_part": "Index read in part",
+    "unopened": "Index not opened",
+}
+"""What a report calls each state of an index read (`pa_evals.navigation.index_read`)."""
+
+
+def index_read_rows(columns: Sequence[Sequence[QuestionResult]]) -> list[str]:
+    """A table row for each state of an index read, with a cell for each set of answers in
+    `columns`: the share of its sessions that read the index so (n/a: none recorded it)."""
+    shares = [index_reads(answers) for answers in columns]
+    return [
+        f"| {label} | "
+        f"{' | '.join(format_score(None if share is None else share[state]) for share in shares)} |"
+        for state, label in INDEX_READ_ROWS.items()
+    ]
+
+
+def index_section(
+    headings: Sequence[str], columns: Sequence[Sequence[QuestionResult]]
+) -> list[str]:
+    """A report's section on how much of the wiki's index the sessions read: a column of
+    shares for each set of answers in `columns`, under its heading."""
+    return [
+        "## The index",
+        "",
+        "Of the sessions whose tool calls were recorded, the share that the wiki's `index.md` "
+        "reached whole (every line that lists a page), in part (a head of it, or a search's "
+        "matches), or not at all (n/a: none were recorded, or no wiki).",
+        "",
+        f"| | {' | '.join(_cell(heading) for heading in headings)} |",
+        f"|---|{'---|' * len(headings)}",
+        *index_read_rows(columns),
+    ]
+
+
+def index_read_note(q: QuestionResult) -> str | None:
+    """What a report says of an answer whose session read less than all of the index; None for
+    one that read it whole, and where that wasn't recorded."""
+    read = q.index_read
+    if read is None or read.state == "whole":
+        return None
+    return f"{read.seen} of its {read.lines} page lines reached the session"
 
 
 def _yes_no(value: bool | None) -> str:

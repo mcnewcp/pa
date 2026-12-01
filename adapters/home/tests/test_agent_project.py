@@ -154,6 +154,18 @@ def test_with_a_wiki_the_rendered_claude_md_says_how_to_navigate_with_it(tmp_pat
     assert "${" not in text, "a placeholder was left unfilled"
 
 
+def test_with_a_wiki_the_rendered_claude_md_says_to_read_the_index_whole(tmp_path: Path, instance):
+    """A session that read only the head of the index missed a page listed below it (#173)."""
+    text = (_render(instance, wiki=tmp_path / "data" / "wiki") / "CLAUDE.md").read_text()
+    claude_md = " ".join(text.split())  # phrases may wrap across lines
+
+    for value in (
+        "Read `index.md` whole, to its last line",
+        "the page a question needs can be on any line",
+    ):
+        assert value in claude_md, value
+
+
 def test_with_a_wiki_the_rendered_claude_md_says_how_to_ask_and_answer_the_proposals(
     tmp_path: Path, instance
 ):

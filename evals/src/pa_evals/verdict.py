@@ -37,7 +37,13 @@ from pa_evals.comparison import (
     format_spread,
     table_cell,
 )
-from pa_evals.report import format_cost, format_score, format_turns
+from pa_evals.report import (
+    format_cost,
+    format_score,
+    format_turns,
+    index_read_note,
+    index_read_rows,
+)
 from pa_evals.results import QuestionResult, RunResults, cited_opened, median
 
 FILES_ALONE = "files-alone"
@@ -240,6 +246,7 @@ def render_public(real: ConfigurationRuns, scale: ConfigurationRuns) -> str:
     }
     for label, cell in rows.items():
         lines.append(f"| {label} | {' | '.join(cell(runs) for runs in real.by_name().values())} |")
+    lines += index_read_rows([answers(runs) for runs in real.by_name().values()])
 
     scale_runs = scale.by_name()
     decisions = {
@@ -298,7 +305,8 @@ def failure_analysis(
     """A private failure analysis under `title`, of the sets of runs `compared`, each by its
     name: every question's outcome in every run of each set, in a column per set (headed by
     `columns`, else by the names), then each answer that wasn't correct, with what its
-    session never opened. The lines `before` are a section of the caller's, put first. It
+    session never opened, and how much of the wiki's index reached it where that was less
+    than all of it. The lines `before` are a section of the caller's, put first. It
     quotes questions and answers: it is kept under the data root."""
     headed = columns or [name.capitalize() for name in compared]
     lines = [
@@ -370,6 +378,9 @@ def _failure(q: QuestionResult) -> list[str]:
     if q.judge_reasoning:
         lines.append(f"- **Judge:** {q.judge_reasoning}")
     lines.append(f"- **Evidence:** {', '.join(_evidence(q, e) for e in q.evidence) or 'none'}")
+    index_note = index_read_note(q)
+    if index_note is not None:
+        lines.append(f"- **Index:** {index_note}")
     if q.unknown_citations:
         lines.append(f"- **Unknown citations:** {', '.join(q.unknown_citations)}")
     if q.irrelevant_citations:

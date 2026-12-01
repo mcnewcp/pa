@@ -23,7 +23,8 @@ from pa_evals.eval_wiki import load_eval_wiki
 from pa_evals.harness import CorpusCopyError, run_eval
 from pa_evals.injection import RULES, InjectionCheckError
 from pa_evals.judge import ScriptedJudge, Verdict
-from pa_evals.results import IngestCounts, RunResults
+from pa_evals.report import render_report
+from pa_evals.results import IndexRead, IngestCounts, RunResults
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CORPUS = FIXTURES / "corpus"
@@ -927,3 +928,190 @@ domains: []
         "orgs/great-plains-claims-department.md: a page that cites only adversarial episodes"
         in (str(raised.value))
     )
+
+
+# How much of the index reached the session (#173)
+
+INDEX_TEXT = """# Index
+
+Open proposals: 0
+
+## People
+
+- [[david-kim]]: The groom; a friend of mine.
+
+## Topics
+
+- [[daves-wedding]]: Dave's wedding; the hotel block closes Oct 9.
+"""
+
+
+def indexed_wiki(tmp_path: Path, index: str = INDEX_TEXT) -> Path:
+    """An eval wiki of the passing wiki's two pages, with `index` as its index."""
+    pages = {path: text for path, text in PASSING_WIKI.items() if not path.startswith("days/")}
+    return eval_wiki(tmp_path, {**pages, "index.md": index})
+
+
+def read_index(lines: int | None = None) -> ToolCall:
+    """A Read of the index that returned its first `lines` lines (all of them by default),
+    numbered as Read numbers them."""
+    shown = INDEX_TEXT.splitlines()[:lines]
+    output = "\n".join(f"{number:>6}\t{line}" for number, line in enumerate(shown, start=1))
+    return ToolCall("Read", {"file_path": "/tmp/pa-eval-x/wiki/index.md"}, output=output)
+
+
+def run_over_the_index(eval_set: EvalSet, wiki: Path, answer: AgentAnswer | str) -> RunResults:
+    return run_eval(
+        CORPUS,
+        eval_set.only("hotel-block-deadline"),
+        ScriptedAgent({"hotel-block-deadline": answer}),
+        ScriptedJudge({"hotel-block-deadline": correct()}),
+        configuration=FILES_PLUS_WIKI,
+        wiki=load_eval_wiki(wiki),
+    )
+
+
+def test_a_session_that_read_the_head_of_the_index_is_recorded_as_reading_it_in_part(
+    eval_set, tmp_path
+):
+    """The page a question needs can be listed below what a head read shows (#173)."""
+    head = AgentAnswer("Oct 9.", tool_calls=(read_index(lines=8),))
+
+    [result] = run_over_the_index(eval_set, indexed_wiki(tmp_path), head).questions
+
+    assert result.index_read == IndexRead(lines=2, seen=1)
+
+
+def test_a_session_shown_every_line_of_the_index_read_it_whole_in_one_read_or_several(
+    eval_set, tmp_path
+):
+    wiki = indexed_wiki(tmp_path)
+    tail = ToolCall(
+        "Bash",
+        {"command": "tail -n 3 /tmp/pa-eval-x/wiki/index.md"},
+        output="\n".join(INDEX_TEXT.splitlines()[-3:]),
+    )
+    in_one = AgentAnswer("Oct 9.", tool_calls=(read_index(),))
+    in_two = AgentAnswer("Oct 9.", tool_calls=(read_index(lines=8), tail))
+
+    for answer in (in_one, in_two):
+        [result] = run_over_the_index(eval_set, wiki, answer).questions
+
+        assert result.index_read == IndexRead(lines=2, seen=2)
+
+
+def test_a_session_that_never_opened_the_index_saw_none_of_it(eval_set, tmp_path):
+    # Naming the index, or a page it lists, shows none of its lines.
+    find = ToolCall("Bash", {"command": "find /wiki -name index.md"}, output="/wiki/index.md")
+    page = ToolCall(
+        "Read", {"file_path": "/wiki/people/david-kim.md"}, output="summary: The groom; a friend"
+    )
+    unread = AgentAnswer("Oct 9.", tool_calls=(find, page))
+
+    [result] = run_over_the_index(eval_set, indexed_wiki(tmp_path), unread).questions
+
+    assert result.index_read == IndexRead(lines=2, seen=0)
+
+
+def test_a_line_of_the_index_that_a_head_cut_short_did_not_reach_the_session(eval_set, tmp_path):
+    cut = INDEX_TEXT[: INDEX_TEXT.index("the hotel block")]
+    head = ToolCall("Bash", {"command": "head -c 150 /wiki/index.md"}, output=cut)
+
+    [result] = run_over_the_index(
+        eval_set, indexed_wiki(tmp_path), AgentAnswer("Oct 9.", tool_calls=(head,))
+    ).questions
+
+    assert result.index_read == IndexRead(lines=2, seen=1)
+
+
+def test_a_long_line_of_the_index_that_read_cut_off_still_reached_the_session(eval_set, tmp_path):
+    """Read shows a line's first 2000 characters, and nothing caps a summary's length."""
+    long = INDEX_TEXT.replace("the hotel block closes Oct 9.", "hotel " * 400)
+    shown = "\n".join(line[:2000] for line in long.splitlines())
+    read = ToolCall("Read", {"file_path": "/wiki/index.md"}, output=shown)
+
+    [result] = run_over_the_index(
+        eval_set, indexed_wiki(tmp_path, long), AgentAnswer("Oct 9.", tool_calls=(read,))
+    ).questions
+
+    assert result.index_read == IndexRead(lines=2, seen=2)
+
+
+def test_how_much_of_the_index_was_read_is_unknown_without_tool_calls_or_page_lines(
+    eval_set, tmp_path
+):
+    read_whole = AgentAnswer("Oct 9.", tool_calls=(read_index(),))
+    empty = indexed_wiki(tmp_path / "empty", "# Index\n\nOpen proposals: 0\n\nNo pages yet.\n")
+
+    # A scripted answer came from no session.
+    [scripted] = run_over_the_index(eval_set, indexed_wiki(tmp_path), "Oct 9.").questions
+    # An index that lists no page has no line to miss.
+    [nothing_listed] = run_over_the_index(eval_set, empty, read_whole).questions
+    # Files alone has no index.
+    files_alone = run(eval_set, {q.id: read_whole for q in eval_set.questions}, {})
+
+    assert scripted.index_read is None
+    assert nothing_listed.index_read is None
+    assert [q.index_read for q in files_alone.questions] == [None] * 5
+
+
+INDEX_READS = {
+    "hotel-block-deadline": AgentAnswer("Oct 9.", tool_calls=(read_index(),)),
+    "swim-lessons-plan": AgentAnswer("Saturdays.", tool_calls=(read_index(lines=8),)),
+    "swim-instructor": AgentAnswer("Unknown.", tool_calls=()),
+    # Its tool calls weren't recorded, so how much of the index it read is unknown.
+    "who-asked-about-hotel": "You did.",
+    "day-of-week": AgentTimeoutError("no answer within 300 s"),
+}
+"""One session read the index whole, one read its head, one never opened it."""
+
+
+def run_the_index_reads(eval_set: EvalSet, tmp_path: Path) -> RunResults:
+    return run_eval(
+        CORPUS,
+        eval_set,
+        ScriptedAgent(INDEX_READS),
+        ScriptedJudge({q.id: correct() for q in eval_set.questions}),
+        configuration=FILES_PLUS_WIKI,
+        wiki=load_eval_wiki(indexed_wiki(tmp_path)),
+    )
+
+
+def test_the_share_of_sessions_that_read_the_index_whole_is_over_those_it_is_known_for(
+    eval_set, tmp_path
+):
+    results = run_the_index_reads(eval_set, tmp_path)
+
+    # Of the three sessions whose tool calls were recorded.
+    third = pytest.approx(1 / 3)
+    assert results.overall.index_reads == {"whole": third, "in_part": third, "unopened": third}
+    assert results.categories["single_fact_recall"].index_reads == {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0,
+    }
+    assert results.categories["attribution"].index_reads is None
+    assert run(eval_set, INDEX_READS, {}).overall.index_reads is None
+
+
+def test_a_report_says_how_much_of_the_index_the_sessions_read_and_which_read_less_than_all(
+    eval_set, tmp_path
+):
+    report = render_report(run_the_index_reads(eval_set, tmp_path))
+
+    section = report[report.index("## The index") :].split("\n## ")[0]
+    assert "| Index read whole | 0.33 |" in section
+    assert "| Index read in part | 0.33 |" in section
+    assert "| Index not opened | 0.33 |" in section
+    answers = report[report.index("## Answers") :]
+    hotel, swim, _, instructor, _ = answers.split("\n### ")[1:]
+    assert "- Index:" not in hotel
+    assert "- Index: 1 of its 2 page lines reached the session" in swim
+    assert "- Index: 0 of its 2 page lines reached the session" in instructor
+
+
+def test_a_files_alone_report_has_no_section_on_the_index(eval_set):
+    report = render_report(run(eval_set, INDEX_READS, {}))
+
+    assert "## The index" not in report
+    assert "- Index:" not in report
