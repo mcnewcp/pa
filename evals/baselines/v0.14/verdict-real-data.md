@@ -153,9 +153,9 @@ Three of them were asked alone 9 more times with each wiki, since three runs can
 - **A second reproduction, nearer the real page's shape, didn't fail either.** Dreamed 5 times, it was dismissed and the loop left open 5 times of 5. So of 10 sessions that judged this evidence, real or reproduced, one closed the loop, and it was one of the two on the real wiki.
 - **It isn't fixed here.** The follow-up's suggestion is a host check on what closes a loop, which would also refuse some closures that are right. That trade is in #175, outside this spec, and whether the lapse holds up going live is the owner's to say.
 
-### The one-answer allowance is the owner's to keep or drop
+### The one-answer allowance stays
 
-#171 added the allowance after the graded comparison failed a tier on one answer of 18. It loosens the rule the owner approved on #156. The third copy doesn't need it. The second copy passes tier 1 only by it, on a miss the diagnosis traced to the assistant and the index, not to dreaming. Dropping it would leave the third copy's result as it is.
+#171 added the allowance after the graded comparison failed a tier on one answer of 18. It loosens the rule the owner approved on #156, and the owner approved it on 2026-11-30 (#152). The third copy doesn't need it. The second copy passes tier 1 only by it, on a miss the diagnosis traced to the assistant and the index, not to dreaming.
 
 ## The graded comparison, before the fixes
 
@@ -283,11 +283,11 @@ Each of these is a count over the run files of every run above, made without pri
 - **The judge's reasoning mentions a proposal or the librarian in 1 of the copy's 13 wrong answers.**
 - **The open proposals do reach answers.** In the two full sets on the copy, 125 of 156 sessions read `proposals.md`, and 15 answers name a proposal by its id. On the where-things-stand question, answers that name one were right 2 times of 4, and answers that don't 8 times of 10. That is too few to call.
 
-## What is left for the owner
+## What the owner decided, and where the private material is
+
+The owner reviewed the third copy and approved on 2026-11-30, in a comment on #152: dreaming goes live (#153), the one-answer allowance stays, and the loop closed without a record of the act (#175) doesn't hold up going live.
 
 - **The private analyses** are under the data root in `evals/`. `v0.14-rerun-private.md` is the third copy's comparison: it opens with the questions whose score fell, and has every question run by run and each failed answer. `v0.14-rerun-second-copy-private.md` is the second copy's, and `v0.14-graded-private.md` the graded comparison's before the fixes. `v0.14-dreaming-private.md`, `v0.14-dreaming-again-private.md` and `v0.14-dreaming-two-questions-private.md` are the first comparison's.
 - **The diagnoses' private analyses** are under the data root in `diagnoses/`, one directory each, in `output/analysis.md`: `rerun-drop` for the second copy and `third-copy` for the third.
 - **The copies** are in `replays/` under the data root: `v0.14-cut-dreamed-3/` is the third, `v0.14-cut-dreamed-2/` the second, and `v0.14-cut-dreamed/` the first. Each has its `proposals.md` and `retired.md`, and its history in `wiki.git/` beside it.
-- **Whether the one-answer allowance stays** is the owner's decision, above.
-- **Whether the loop closed without a record of the act holds up going live** is the owner's too (#175). Nothing reproduces it, so nothing was changed for it, and the librarian's instructions that were compared are the ones at the branch's head.
-- **Going live (#153) waits on the owner's approval** in a comment on #152.
+- **The loop closed without a record of the act** stays open as #175. Nothing reproduces it, so nothing was changed for it, and the librarian's instructions that were compared are the ones that went live.
