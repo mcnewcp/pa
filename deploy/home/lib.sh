@@ -271,6 +271,12 @@ PA_VM_QUIET_UNITS=(
 PA_VM_APT_NO_PERIODIC=/etc/apt/apt.conf.d/99-pa-no-periodic
 # How far the VM's clock may drift from the devbox's before the nightly job steps it (#135): 1 s.
 PA_VM_CLOCK_SLACK_NS=1000000000
+# What unpacks, in the VM, an archive the devbox pushed, inside the command line a push runs
+# there. The VM's clock can be up to PA_VM_CLOCK_SLACK_NS behind the devbox's, so a file the
+# devbox made just before the push is stamped in the VM's future, and tar would warn of it, file
+# by file (#179). This turns off tar's time-stamp warnings and no others: the files keep their
+# time stamps, and an archive that can't be unpacked fails as it did.
+PA_VM_UNTAR="tar --warning=no-timestamp"
 # Claude Code in the VM: a pinned release, downloaded and verified on the devbox like the
 # librarian's and pushed in by update.sh, root's. Bump it deliberately: a new release can add tools
 # (the isolation check fails on any it doesn't expect). 2.1.308 is the release #81's spike proved
@@ -440,7 +446,8 @@ push_cut() {
     partial=$PA_VM_EVAL_CUTS/.$name.partial
     tar -C "$1" -cf - . |
       incus exec "$PA_VM" -- runuser -l "$PA_USER" -c \
-        "rm -rf $partial && mkdir -p $partial && tar -C $partial -xf - && mv -T $partial $vm_cut"
+        "rm -rf $partial && mkdir -p $partial && $PA_VM_UNTAR -C $partial -xf - &&
+          mv -T $partial $vm_cut"
     log "pushed the cut $name to $vm_cut"
   fi
 }
@@ -453,7 +460,7 @@ push_tree() {
   shift 2
   tar -C "$from" -cf - "$@" |
     incus exec "$PA_VM" -- runuser -l "$PA_USER" -c \
-      "rm -rf $vm_dir && mkdir -p $vm_dir && tar -C $vm_dir -xf -"
+      "rm -rf $vm_dir && mkdir -p $vm_dir && $PA_VM_UNTAR -C $vm_dir -xf -"
 }
 
 # push_file FILE VM_PATH writes FILE's contents to VM_PATH in the VM, as the assistant.

@@ -66,9 +66,9 @@ log "deploying $commit ($ref)"
 incus exec "$PA_VM" -- install -d -m 0700 "$(dirname "$PA_VM_BUNDLE")" </dev/null
 incus file push --quiet --uid 0 --gid 0 --mode 0755 "$(command -v uv)" "$PA_VM$PA_VM_UV"
 incus file push --quiet --uid 0 --gid 0 --mode 0600 "$work/pa.bundle" "$PA_VM$PA_VM_BUNDLE"
-# shellcheck disable=SC2016 # expanded by the shell in the VM
 tar -C "$work/wheelhouse" -cf - . | incus exec "$PA_VM" -- sh -c \
-  'rm -rf "$1" && mkdir -m 0700 "$1" && tar -C "$1" --no-same-owner -xf -' sh "$PA_VM_WHEELHOUSE"
+  "rm -rf $PA_VM_WHEELHOUSE && mkdir -m 0700 $PA_VM_WHEELHOUSE &&
+    $PA_VM_UNTAR -C $PA_VM_WHEELHOUSE --no-same-owner -xf -"
 incus exec "$PA_VM" -- bash -s -- "$PA_REPO_DIR" "$PA_VM_BUNDLE" "$commit" "$PA_VM_UV" \
   "$PA_VM_WHEELHOUSE" "$PA_VM_SYSTEM_PYTHON" <"$DEPLOY_DIR/install-code.sh"
 

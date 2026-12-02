@@ -79,7 +79,8 @@ push_tree() {
   local source=$1 target=$2
   shift 2
   tar -C "$source" -cf - "$@" |
-    incus exec "$PA_VM" -- runuser -l "$PA_USER" -c "mkdir -p $target && tar -C $target -xf -"
+    incus exec "$PA_VM" -- runuser -l "$PA_USER" -c \
+      "mkdir -p $target && $PA_VM_UNTAR -C $target -xf -"
 }
 
 referral=""

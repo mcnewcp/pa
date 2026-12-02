@@ -1,13 +1,22 @@
 """Stand-ins for the commands the deploy scripts run on the devbox (`incus`, `sudo`, `getent`,
 `curl`, ...), for the tests that run a script whole. Each stand-in records how it was called, what
-was piped to it, and what a `file push` pushed; it answers by the first rule that matches."""
+was piped to it, and what a `file push` pushed; it answers by the first rule that matches.
+
+No stand-in unpacks what a script pushes into a VM. `vm_side` does, for the tests of what the VM's
+tar prints and how it fails."""
 
 from __future__ import annotations
 
+import io
 import json
+import shlex
+import shutil
 import stat
 import subprocess
 import sys
+import tarfile
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,6 +58,7 @@ for index, rule in enumerate(json.load(open(os.environ["RULES"]))):
             with open(path, "w") as out:
                 out.write(content)
         sys.stdout.write(rule["stdout"])
+        sys.stderr.write(rule["stderr"])
         sys.exit(rule["exit"])
 """
 
@@ -92,13 +102,16 @@ class StandIns:
         prog: str,
         *match: str,
         stdout: str = "",
+        stderr: str = "",
         exit: int = 0,
         writes: dict[str, str] | None = None,
         times: int | None = None,
     ) -> None:
-        """Calls of `prog` whose arguments hold every `match` print `stdout` and exit `exit`, for
-        the first `times` such calls if given. Rules added first win."""
+        """Calls of `prog` whose arguments hold every `match` print `stdout`, and `stderr` to
+        theirs, and exit `exit`, for the first `times` such calls if given. Rules added first
+        win."""
         rule: dict[str, Any] = {"prog": prog, "match": list(match), "stdout": stdout, "exit": exit}
+        rule["stderr"] = stderr
         rule["writes"] = writes or {}
         rule["times"] = times
         self._rules.append(rule)
@@ -141,3 +154,88 @@ class StandIns:
 @pytest.fixture
 def stand_ins(tmp_path: Path) -> StandIns:
     return StandIns(tmp_path, ("incus", "sudo"))
+
+
+class VmSide:
+    """The VM's side of a push, played on the devbox: it runs a command a script ran in the VM
+    to unpack an archive, whole, on the devbox's own tar, with every path the command names
+    moved under a directory here.
+
+    Such a command is steps joined by `&&`, each of them `rm`, `mkdir`, `tar` or `mv`. Anything
+    else in one (a redirect, a `||`, a path that can't be moved) stops the test: it could hide
+    what tar says, or reach the devbox's own files."""
+
+    PROGRAMS = ("rm", "mkdir", "tar", "mv")
+
+    def __init__(self, tmp_path: Path):
+        self.root = tmp_path / "vm-root"
+
+    def unpacking(self, commands: Iterable[str]) -> list[str]:
+        """Those of `commands`, which a script ran in the VM, that unpack an archive there."""
+        return [command for command in commands if "tar" in command.split()]
+
+    def says_nothing_of_newer_files(self, command: str) -> bool:
+        """`command` unpacks an archive whose one file is stamped an hour ahead of this clock,
+        as the devbox's are to a VM whose clock runs behind, and prints nothing."""
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w") as archive:
+            member = tarfile.TarInfo("made-just-now")
+            member.mtime = time.time() + 3600
+            archive.addfile(member)
+        code, said = self._play(command, packed.getvalue())
+        unpacked = [path.name for path in self.root.rglob("*") if path.is_file()]
+        return (code, said, unpacked) == (0, "", ["made-just-now"])
+
+    def fails_on_a_bad_archive(self, command: str) -> bool:
+        """`command` fails on what isn't an archive, with tar saying why."""
+        code, said = self._play(command, b"not an archive")
+        return code != 0 and "tar: " in said
+
+    def _play(self, command: str, archive: bytes) -> tuple[int, str]:
+        """Runs `command`'s steps until one fails, each with `archive` to read: the code it
+        ends with, and everything it printed."""
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir()
+        said = ""
+        for program, *arguments in self._steps(command):
+            step = subprocess.run(
+                [program, *map(self._moved, arguments)],
+                input=archive,
+                capture_output=True,
+                cwd=self.root,
+                check=False,
+            )
+            said += (step.stdout + step.stderr).decode()
+            if step.returncode:
+                return step.returncode, said
+        return 0, said
+
+    def _steps(self, command: str) -> list[list[str]]:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        steps: list[list[str]] = [[]]
+        for word in lexer:
+            if word == "&&":
+                steps.append([])
+            elif set(word) <= set(lexer.punctuation_chars):
+                raise ValueError(f"{word} in a command that unpacks in the VM: {command}")
+            else:
+                steps[-1].append(word)
+        if not all(step and step[0] in self.PROGRAMS for step in steps):
+            raise ValueError(f"a step that isn't one of {self.PROGRAMS}: {command}")
+        return steps
+
+    def _moved(self, word: str) -> str:
+        """`word` of a step, with the path it names, if any, moved under the root."""
+        if ".." in word or ("/" in word and not word.startswith("/")):
+            raise ValueError(f"{word} may name a path outside {self.root}")
+        if not word.startswith("/"):
+            return word
+        moved = self.root / word.lstrip("/")
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        return str(moved)
+
+
+@pytest.fixture
+def vm_side(tmp_path: Path) -> VmSide:
+    return VmSide(tmp_path)

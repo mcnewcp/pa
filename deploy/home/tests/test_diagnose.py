@@ -80,6 +80,10 @@ command = argv[-1] if argv[0] == "exec" else ""
 words = shlex.split(command)
 if words[:2] == ["test", "-d"]:
     sys.exit(0 if words[2] in known else 1)
+if "tar" in words and "UNPACK_SAYS" in os.environ:
+    # The VM's tar fails to unpack what was pushed, saying so.
+    sys.stderr.write(os.environ["UNPACK_SAYS"])
+    sys.exit(2)
 if "-T" in words and words[words.index("-T") - 1] == "mv":
     with open(vm_dirs, "a") as listed:
         listed.write(words[-1] + "\\n")
@@ -497,9 +501,7 @@ def test_a_second_diagnosis_reuses_the_vms_cut_and_pushes_its_own_referral(
 
 def unpacked_into(calls: Path, vm_directory: str) -> list[str]:
     """The files of the one push unpacked into `vm_directory`."""
-    [push] = [
-        call for call in recorded(calls) if in_vm(call).endswith(f"tar -C {vm_directory} -xf -")
-    ]
+    [push] = [call for call in recorded(calls) if in_vm(call).endswith(f" -C {vm_directory} -xf -")]
     return pushed(push)
 
 
@@ -597,8 +599,8 @@ def test_the_rest_of_the_case_is_pushed_each_time_with_each_wikis_history_export
     earlier = parts["earlier"].name
     assert unpacked_into(calls, f"{VM_CASE}/earlier/{earlier}") == ["output/analysis.md"]
     # The cut's own wiki is in the VM already, in the cut.
-    assert not [call for call in made if in_vm(call).endswith(f"tar -C {VM_CASE}/wikis/own -xf -")]
-    assert all(call["at"] < session["at"] for call in made if "tar -C" in in_vm(call))
+    assert not [call for call in made if in_vm(call).endswith(f" -C {VM_CASE}/wikis/own -xf -")]
+    assert all(call["at"] < session["at"] for call in made if in_vm(call).endswith(" -xf -"))
 
     # The session is given the VM's copies.
     assert options_of(session)[8:] == [
@@ -638,6 +640,37 @@ def test_the_rest_of_the_case_is_pushed_each_time_with_each_wikis_history_export
         earlier,
         name,
     ]
+
+
+def test_the_vms_unpack_of_a_case_says_nothing_of_newer_files_and_fails_on_a_bad_archive(
+    tmp_path: Path, calls: Path, cut: Path, referral: Path, parts: dict[str, Path], vm_side
+):
+    result = refer(tmp_path, calls, referral, cut, *whole_case(cut, parts))
+
+    assert result.returncode == 0, result.stderr
+    unpacks = vm_side.unpacking(in_vm(call) for call in recorded(calls))
+    # The cut, then every part of the case that's a directory.
+    assert [command.count(f" -C {VM_CUTS}/") for command in unpacks] == [1, 0, 0, 0, 0, 0, 0, 0]
+    assert [command.count(f" -C {VM_CASE}/") for command in unpacks] == [0, 1, 1, 1, 1, 1, 1, 1]
+    for command in unpacks:
+        assert vm_side.says_nothing_of_newer_files(command)
+        assert vm_side.fails_on_a_bad_archive(command)
+
+
+def test_a_part_of_the_case_that_fails_to_unpack_fails_the_diagnosis_with_tars_message_shown(
+    tmp_path: Path, calls: Path, cut: Path, referral: Path, parts: dict[str, Path]
+):
+    said = "tar: Unexpected EOF in archive\n"
+    (tmp_path / "vm-dirs").write_text(f"{VM_CUTS}/{CUT_NAME}\n")
+    case = whole_case(cut, parts)
+
+    result = refer(tmp_path, calls, referral, cut, *case, env={"UNPACK_SAYS": said})
+
+    assert result.returncode != 0
+    assert said in result.stderr
+    # No session is spent on a case that isn't whole, and nothing is released.
+    assert not sessions(calls)
+    assert not releases(calls)
 
 
 def taken(argv: list[str]) -> argparse.Namespace:
@@ -878,7 +911,7 @@ def refusal_says(name: str, private: Path) -> list[str]:
 def pushes_of_the_refused_pass(calls: Path) -> list[tuple[dict, dict]]:
     """Each revision's two pushes into the VM: the refused output, and the check's notes."""
     made = recorded(calls)
-    outputs = [call for call in made if in_vm(call).endswith(f"tar -C {VM_REFUSED} -xf -")]
+    outputs = [call for call in made if in_vm(call).endswith(f" -C {VM_REFUSED} -xf -")]
     notes = [call for call in made if in_vm(call).endswith(f"cat > {VM_REFUSED}/check-notes.md")]
     assert len(outputs) == len(notes)
     return list(zip(outputs, notes, strict=True))

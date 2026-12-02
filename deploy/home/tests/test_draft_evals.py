@@ -39,6 +39,10 @@ command = argv[-1] if argv[0] == "exec" else ""
 words = shlex.split(command)
 if words[:2] == ["test", "-d"]:
     sys.exit(0 if words[2] in known else 1)
+if "tar" in words and "UNPACK_SAYS" in os.environ:
+    # The VM's tar fails to unpack what was pushed, saying so.
+    sys.stderr.write(os.environ["UNPACK_SAYS"])
+    sys.exit(2)
 if "-T" in words and words[words.index("-T") - 1] == "mv":
     with open(vm_dirs, "a") as listed:
         listed.write(words[-1] + "\\n")
@@ -68,6 +72,7 @@ def draft_evals(
     *args: str,
     draft_exit: int = 0,
     stand_in: str = STAND_IN_INCUS,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -84,6 +89,7 @@ def draft_evals(
         "CALLS": str(calls),
         "VM_DIRS": str(tmp_path / "vm-dirs"),
         "DRAFT_EXIT": str(draft_exit),
+        **(env or {}),
     }
     return subprocess.run(
         ["bash", str(DRAFT_EVALS), *args], capture_output=True, text=True, env=environ, check=False
@@ -159,6 +165,37 @@ def test_a_draft_pushes_the_cut_drafts_in_the_vm_and_comes_back_under_the_data_r
     assert drafted.name == vm_draft.rsplit("/", 1)[1]
     assert stat.S_IMODE(drafted.stat().st_mode) == 0o600
     assert str(drafted) in result.stderr
+
+
+def in_vm(calls: Path) -> list[str]:
+    """Each command a call ran in the VM, in order."""
+    return [call["argv"][-1] for call in recorded(calls) if call["argv"][0] == "exec"]
+
+
+def test_the_vms_unpack_of_a_cut_says_nothing_of_newer_files_and_fails_on_a_bad_archive(
+    tmp_path: Path, calls: Path, cut: Path, vm_side
+):
+    result = draft_evals(tmp_path, calls, "--cut", str(cut))
+
+    assert result.returncode == 0, result.stderr
+    [push_cut] = vm_side.unpacking(in_vm(calls))
+    assert f"{VM_CUTS}/.{CUT_NAME}.partial" in push_cut
+    assert vm_side.says_nothing_of_newer_files(push_cut)
+    assert vm_side.fails_on_a_bad_archive(push_cut)
+
+
+def test_a_cut_that_fails_to_unpack_fails_the_draft_with_tars_message_shown(
+    tmp_path: Path, calls: Path, cut: Path
+):
+    said = "tar: Unexpected EOF in archive\n"
+
+    result = draft_evals(tmp_path, calls, "--cut", str(cut), env={"UNPACK_SAYS": said})
+
+    assert result.returncode != 0
+    assert said in result.stderr
+    assert "pushed the cut" not in result.stderr
+    # No session is spent on a cut that isn't whole.
+    assert not [command for command in in_vm(calls) if command.startswith("bash -s")]
 
 
 def test_a_cut_already_in_the_vm_is_reused(tmp_path: Path, calls: Path, cut: Path):
