@@ -102,12 +102,39 @@ def test_the_wheelhouse_is_built_on_the_devbox_for_the_vms_python_and_pushed(sta
     assert build.argv[:4] == ["sync", "--quiet", "--locked", "--no-dev"]
     assert build.argv[-2:] == ["--python", "3.14"]
     assert "UV_CACHE_DIR" in build.env
-    [unpack] = [c for c in calls if c.prog == "incus" and "/var/cache/pa/wheelhouse" in c.line
-                and "tar" in c.line]  # fmt: skip
-    assert "--no-same-owner" in unpack.line
+    assert "--no-same-owner" in wheelhouse_unpack(calls)
     uv = push_to(calls, "/usr/local/bin/uv")
     assert uv.argv[-2] == str(stand_ins.bin / "uv")
     assert uv.argv[2:-2] == ["--quiet", "--uid", "0", "--gid", "0", "--mode", "0755"]
+
+
+def wheelhouse_unpack(calls: list[Any]) -> str:
+    """The command that unpacks the wheelhouse in the VM."""
+    [unpack] = [c for c in calls if c.prog == "incus" and "/var/cache/pa/wheelhouse" in c.line
+                and "tar" in c.line]  # fmt: skip
+    [command] = [word for word in unpack.argv if "tar " in word]
+    return command
+
+
+def test_the_vms_unpack_of_the_wheelhouse_says_nothing_of_newer_files_and_fails_on_a_bad_archive(
+    stand_ins, vm_side
+):
+    command = wheelhouse_unpack(updated(stand_ins, "HEAD"))
+
+    assert vm_side.unpacking([command]) == [command]
+    assert vm_side.says_nothing_of_newer_files(command)
+    assert vm_side.fails_on_a_bad_archive(command)
+
+
+def test_a_wheelhouse_that_fails_to_unpack_fails_the_update_with_tars_message_shown(stand_ins):
+    said = "tar: Unexpected EOF in archive\n"
+    stand_ins.answer("incus", "exec", "/var/cache/pa/wheelhouse", "tar", stderr=said, exit=2)
+
+    result = update(stand_ins, "HEAD")
+
+    assert result.returncode != 0
+    assert said in result.stderr
+    assert not [c for c in stand_ins.calls if is_root_script(c, "install-code.sh")]
 
 
 def test_the_pinned_claude_code_goes_in_as_roots_and_runs_remote_control(stand_ins):

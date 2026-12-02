@@ -39,6 +39,10 @@ command = argv[-1] if argv[0] == "exec" else ""
 words = shlex.split(command)
 if words[:2] == ["test", "-d"]:
     sys.exit(0 if words[2] in known else 1)
+if "tar" in words and "UNPACK_SAYS" in os.environ:
+    # The VM's tar fails to unpack what was pushed, saying so.
+    sys.stderr.write(os.environ["UNPACK_SAYS"])
+    sys.exit(2)
 if "-T" in words and words[words.index("-T") - 1] == "mv":
     with open(vm_dirs, "a") as listed:
         listed.write(words[-1] + "\\n")
@@ -59,7 +63,11 @@ DEFAULT = Path("<the default>")
 
 
 def run_evals(
-    tmp_path: Path, calls: Path, *args: str, runs_dir: Path | None = None
+    tmp_path: Path,
+    calls: Path,
+    *args: str,
+    runs_dir: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -86,7 +94,11 @@ def run_evals(
     elif runs_dir is not None:
         environ["PA_EVAL_RUNS_DIR"] = str(runs_dir)
     return subprocess.run(
-        ["bash", str(RUN_EVALS), *args], capture_output=True, text=True, env=environ, check=False
+        ["bash", str(RUN_EVALS), *args],
+        capture_output=True,
+        text=True,
+        env=environ | (env or {}),
+        check=False,
     )
 
 
@@ -135,7 +147,7 @@ def test_a_files_plus_wiki_run_pushes_the_eval_wiki_and_asks_with_the_vms_copy(
         "wiki/topics/daves-wedding.md",
     ]
     assert push["argv"][:6] == ["exec", "pa-home", "--", "runuser", "-l", "assistant"]
-    assert f"tar -C {VM_EVAL_WIKI} -xf -" in push["argv"][-1]
+    assert f" -C {VM_EVAL_WIKI} -xf -" in push["argv"][-1]
     assert pa_eval_args(ask) == [
         *options,
         "--wiki",
@@ -330,7 +342,7 @@ def test_a_run_over_a_cut_with_a_dreamed_copy_of_its_wiki_pushes_the_copy_and_as
         "wiki/proposals.md",
         "wiki/retired.md",
     ]
-    assert f"tar -C {VM_EVAL_WIKI} -xf -" in push_wiki["argv"][-1]
+    assert f" -C {VM_EVAL_WIKI} -xf -" in push_wiki["argv"][-1]
     assert pa_eval_args(ask) == [
         "--agent",
         "claude",
@@ -444,9 +456,8 @@ def test_a_run_over_a_reproduction_pushes_it_and_asks_with_the_vms_copy(
         "./wiki/topics/choir.md",
     ]
     assert push["argv"][:6] == ["exec", "pa-home", "--", "runuser", "-l", "assistant"]
-    assert push["argv"][-1] == (
-        f"rm -rf {VM_REPRODUCTION} && mkdir -p {VM_REPRODUCTION} && tar -C {VM_REPRODUCTION} -xf -"
-    )
+    assert push["argv"][-1].startswith(f"rm -rf {VM_REPRODUCTION} && mkdir -p {VM_REPRODUCTION} &&")
+    assert push["argv"][-1].endswith(f" -C {VM_REPRODUCTION} -xf -")
     assert pa_eval_args(ask) == [
         "--agent",
         "claude",
@@ -492,8 +503,8 @@ def test_a_run_over_a_reproduction_with_a_dreamed_copy_of_its_wiki_pushes_both(
         "wiki/index.md",
         "wiki/topics/choir.md",
     ]
-    assert f"tar -C {VM_EVAL_WIKI} -xf -" in push_wiki["argv"][-1]
-    assert f"tar -C {VM_REPRODUCTION} -xf -" in push["argv"][-1]
+    assert f" -C {VM_EVAL_WIKI} -xf -" in push_wiki["argv"][-1]
+    assert f" -C {VM_REPRODUCTION} -xf -" in push["argv"][-1]
     assert pa_eval_args(ask) == [
         "--agent",
         "claude",
@@ -508,6 +519,44 @@ def test_a_run_over_a_reproduction_with_a_dreamed_copy_of_its_wiki_pushes_both(
         "--runs-dir",
         VM_RUNS,
     ]
+
+
+def in_vm(calls: Path) -> list[str]:
+    """Each command a call ran in the VM, in order."""
+    return [call["argv"][-1] for call in recorded(calls) if call["argv"][0] == "exec"]
+
+
+def test_the_vms_unpack_of_what_a_run_pushes_says_nothing_of_newer_files_and_fails_on_a_bad_archive(
+    tmp_path: Path, calls: Path, reproduction: Path, dreamed_reproduction: Path, vm_side
+):
+    wiki = ["--configuration", "files-plus-wiki", "--wiki", str(dreamed_reproduction)]
+
+    result = run_evals(tmp_path, calls, *OVER_A_REPRODUCTION, str(reproduction), *wiki)
+
+    assert result.returncode == 0, result.stderr
+    push_wiki, push = vm_side.unpacking(in_vm(calls))
+    assert VM_EVAL_WIKI in push_wiki
+    assert VM_REPRODUCTION in push
+    for command in (push_wiki, push):
+        assert vm_side.says_nothing_of_newer_files(command)
+        assert vm_side.fails_on_a_bad_archive(command)
+
+
+@pytest.mark.parametrize("pushes", ["an eval wiki", "a reproduction"])
+def test_a_push_that_fails_to_unpack_fails_the_run_with_tars_message_shown(
+    tmp_path: Path, calls: Path, reproduction: Path, dreamed_reproduction: Path, pushes: str
+):
+    said = "tar: Unexpected EOF in archive\n"
+    wiki = ["--configuration", "files-plus-wiki", "--wiki", str(dreamed_reproduction)]
+    options = [*OVER_A_REPRODUCTION, str(reproduction), *(wiki if pushes == "an eval wiki" else [])]
+
+    result = run_evals(tmp_path, calls, *options, env={"UNPACK_SAYS": said})
+
+    assert result.returncode != 0
+    assert said in result.stderr
+    # Nothing is asked of a wiki or a reproduction that isn't whole.
+    [push] = in_vm(calls)
+    assert (VM_EVAL_WIKI if pushes == "an eval wiki" else VM_REPRODUCTION) in push
 
 
 @pytest.mark.parametrize("option", ["--cut", "--eval-set", "--corpus"])
