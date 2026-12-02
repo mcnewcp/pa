@@ -27,8 +27,10 @@ SCALE = frozen.CORPORA["scale"]
 ARGUS_PAYLOADS_SHA256 = "49a4ab1a6894854b3fcd1171033570b45431ae1f00f2e62170ca64fb4ec35379"
 """The digest of every Argus payload's path and bytes, taken when the scale corpus was frozen."""
 
-V0_12_QUESTIONS_SHA256 = "7c80704961bf819c7eb9da039513ed121c14e22ad73d3a13d154051ba6ad12d6"
-"""The digest of the scale eval set's 40 questions as v0.12 asked them, evidence ids included."""
+V0_12_QUESTIONS_SHA256 = "ffaab9bddd4a35de43d91cce78ff4c696e9c1fb796df4b2506b3381fe34b8a20"
+"""The digest of the scale eval set's 40 questions as v0.12 asked them, evidence ids included.
+Taken again once since: #174 had `dave-asks`'s expected answer say the hotel block was offered
+more than asked for, and changed nothing else."""
 
 CALENDAR_EPISODES_SHA256 = "d563035ca33b2802989026745983e9196096d74a85f5a49ced2c79f4cea6c9b0"
 """The digest of every calendar episode's id, content hash, raw ref and body, taken before

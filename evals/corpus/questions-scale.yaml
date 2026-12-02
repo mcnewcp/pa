@@ -6,6 +6,9 @@
 # overdue sweep across storylines (open loops), and a sweep of the decisions still pending plus
 # four "where does X stand" questions (where things stand). The v0.12 questions are unchanged.
 #
+# A question that asks for a set of things marks an optional item in its expected answer, as
+# questions.yaml's header says.
+#
 # Evidence names spec event ids, as in questions.yaml; the episode ids are worked out once the
 # extension has been generated and frozen. Events from argus.yaml may be evidence too.
 #

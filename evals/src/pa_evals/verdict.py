@@ -37,6 +37,7 @@ from pa_evals.comparison import (
     format_spread,
     table_cell,
 )
+from pa_evals.judge import RUBRIC_SETTING
 from pa_evals.report import (
     format_cost,
     format_score,
@@ -52,7 +53,15 @@ MIN_RUNS = 3
 """Each configuration's runs, at the least (#100)."""
 NEVER_FOUND_SHARE = 0.5
 """More than this share of the evidence missed never reached the sessions: it was never found."""
-SETUP_SHOWN = ("agent", "agent model", "judge", "judge model", "commit", "as-of method")
+SETUP_SHOWN = (
+    "agent",
+    "agent model",
+    "judge",
+    "judge model",
+    RUBRIC_SETTING,
+    "commit",
+    "as-of method",
+)
 """The settings of a run's setup the public verdict shows; the rest of it is prose."""
 
 

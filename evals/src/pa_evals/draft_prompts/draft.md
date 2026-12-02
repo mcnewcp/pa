@@ -14,7 +14,10 @@ from these sources: ${sources}.
 - **Asked as your owner would ask it**, in their words, about their own life: "When does my...",
   "What did I decide about...", "Who...".
 - **An expected answer** your owner can check against L0 in a minute: short, and specific about
-  dates, names, and amounts.
+  dates, names, and amounts. Where a question asks for a set of things (what someone needs from
+  your owner, what's owed, what's still open), every item you list counts as one: an answer that
+  gives an item and calls it optional, or not really a request, is graded wrong. So where an
+  item is optional, or only offered, the expected answer says so of that item.
 - **Evidence**: the ids of the episodes the answer rests on, exactly as L0 names them. Name every
   episode a good answer needs, and none it doesn't. Each id must be an episode in L0: a draft
   that names any other id is thrown away whole.

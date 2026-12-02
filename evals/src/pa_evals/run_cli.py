@@ -44,7 +44,14 @@ from pa_evals.eval_wiki import (
     reproduction_wiki,
 )
 from pa_evals.harness import DEFAULT_CONCURRENCY, run_eval
-from pa_evals.judge import Judge, ModelJudge, ScriptedJudge, Verdict
+from pa_evals.judge import (
+    RUBRIC_SETTING,
+    Judge,
+    ModelJudge,
+    ScriptedJudge,
+    Verdict,
+    rubric_version,
+)
 from pa_evals.real_data import require_private
 from pa_evals.report import format_cost, format_score
 from pa_evals.reproduction import ReleasedReproduction, read_released
@@ -218,7 +225,7 @@ def _model_judge_options(run: argparse.ArgumentParser) -> None:
 
 
 def _model_judge_setup(args: argparse.Namespace) -> dict[str, str]:
-    return {"judge model": args.judge_model or "default"}
+    return {"judge model": args.judge_model or "default", RUBRIC_SETTING: rubric_version()}
 
 
 AGENTS: dict[str, Choice[AgentRunner]] = {
@@ -472,8 +479,8 @@ def _setup(args: argparse.Namespace, over: Mapping[str, str]) -> dict[str, str]:
 def workspace_commit() -> str:
     """The commit of the workspace the run's code comes from, so a report says what it ran.
 
-    That commit also pins the agent project and the eval set. Changes to tracked files are
-    flagged, since the commit alone doesn't describe them.
+    That commit also pins the agent project, the eval set, and the judge's rubric. Changes to
+    tracked files are flagged, since the commit alone doesn't describe them.
     """
 
     def git(*args: str) -> str:

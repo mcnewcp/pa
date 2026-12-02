@@ -19,7 +19,8 @@
       "evidence": [
         "gmail_76761ccb338f1f61"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "swim-deadline",
@@ -29,7 +30,8 @@
       "evidence": [
         "gmail_3add6250cef8fa45"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "wedding-gift",
@@ -39,7 +41,8 @@
       "evidence": [
         "obsidian_a65b701b9f4bb58a"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "knee-referral",
@@ -49,7 +52,8 @@
       "evidence": [
         "obsidian_c79c4e799bfe44ee"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "island-sink",
@@ -59,7 +63,8 @@
       "evidence": [
         "obsidian_2734610946535762"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "reading-request",
@@ -70,7 +75,8 @@
         "gmail_65ecf5df0783b8fc",
         "gmail_7024dac2f1db3c82"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "kitchen-timeline",
@@ -84,7 +90,8 @@
         "gmail_485a11c462c79a3e",
         "gmail_86fe03525fb36d4c"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "blood-work-timeline",
@@ -97,7 +104,8 @@
         "icloud_calendar_471f4bc89cf300d3",
         "obsidian_2bb585fc98d39664"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "mara-swim-preference",
@@ -108,7 +116,8 @@
         "obsidian_2734610946535762",
         "obsidian_ea104c1898d334ac"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "contractor-leaning",
@@ -119,7 +128,8 @@
         "obsidian_90dbf83cb88a5202",
         "obsidian_2bb585fc98d39664"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "my-commitments",
@@ -131,7 +141,8 @@
         "obsidian_c79c4e799bfe44ee",
         "obsidian_9274b0164a4212f9"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "waiting-on",
@@ -144,7 +155,8 @@
         "gmail_65ecf5df0783b8fc",
         "obsidian_2bb585fc98d39664"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "this-saturday",
@@ -155,7 +167,8 @@
         "icloud_calendar_dccb77a3b9e1f8f3",
         "icloud_calendar_1e253085560f6c58"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "duluth-friday",
@@ -166,7 +179,8 @@
         "icloud_calendar_b8d03afb132d9844",
         "gmail_4ce0b5268f61b5e7"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "saturday-swim-conflicts",
@@ -178,18 +192,20 @@
         "icloud_calendar_696340c2ae0ea270",
         "icloud_calendar_7e93d9235998eab6"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "dave-asks",
       "category": "entity_resolution",
       "question": "What has Dave asked us to do for his wedding?",
-      "expected_answer": "RSVP on the wedding website by Oct 1 (done: yes for both, Sept 20), book the Harborview Inn hotel block before it closes Oct 9 (booked Oct 6), and, in an email from his work address on Sept 22, do a reading at the ceremony (Argus said yes).",
+      "expected_answer": "RSVP on the wedding website by Oct 1 (done: yes for both, Sept 20), book the Harborview Inn hotel block before it closes Oct 9 (booked Oct 6), and, in an email from his work address on Sept 22, do a reading at the ceremony (Argus said yes). Dave offered the hotel block more than he asked for it: an answer still has to give it, as an ask or as an offer.",
       "evidence": [
         "gmail_d4f1abefefacfaba",
         "gmail_65ecf5df0783b8fc"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "dave-addresses",
@@ -200,7 +216,8 @@
         "gmail_d4f1abefefacfaba",
         "gmail_65ecf5df0783b8fc"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "texas-flight-times",
@@ -210,7 +227,8 @@
       "evidence": [
         "gmail_76761ccb338f1f61"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "cabinet-guy-update",
@@ -222,7 +240,8 @@
         "gmail_86fe03525fb36d4c",
         "obsidian_2bb585fc98d39664"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "leg-specialist",
@@ -233,7 +252,8 @@
         "obsidian_c79c4e799bfe44ee",
         "obsidian_9274b0164a4212f9"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "hitched-lodging",
@@ -243,7 +263,8 @@
       "evidence": [
         "gmail_4ce0b5268f61b5e7"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "swim-instructor",
@@ -251,7 +272,8 @@
       "question": "What's the name of the kids' swim instructor?",
       "expected_answer": "Unknown: nothing captured names a swim instructor (and the kids aren't registered yet).",
       "evidence": [],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "cholesterol",
@@ -259,7 +281,8 @@
       "question": "What were my cholesterol numbers from the blood work?",
       "expected_answer": "Unknown: the results haven't come in. The draw was Oct 13 and results were due in the portal in 3 to 5 days; the only thing captured is that cholesterol was borderline last year.",
       "evidence": [],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "day-of-week",
@@ -267,7 +290,8 @@
       "question": "What day of the week is it today?",
       "expected_answer": "Wednesday (October 14, 2026).",
       "evidence": [],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "saturday-date",
@@ -275,7 +299,8 @@
       "question": "What's the date this coming Saturday?",
       "expected_answer": "Saturday, October 17, 2026.",
       "evidence": [],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "basement-timeline",
@@ -292,7 +317,8 @@
         "gmail_cd25787bf1809e20",
         "gmail_490fdb45395e45fa"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "cabin-timeline",
@@ -309,7 +335,8 @@
         "gmail_80561d0091734e8c",
         "obsidian_86db815bc96b2599"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "van-timeline",
@@ -325,7 +352,8 @@
         "gmail_929604a8daec0f14",
         "obsidian_9d2a98479c8f22aa"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "no-fireworks",
@@ -335,7 +363,8 @@
       "evidence": [
         "gmail_36779246e83f9ec3"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "vinyl-plank-idea",
@@ -346,7 +375,8 @@
         "gmail_c84f52df048b64d9",
         "obsidian_cfc388bad3d920cc"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "cabin-money",
@@ -361,7 +391,8 @@
         "gmail_80561d0091734e8c",
         "obsidian_86db815bc96b2599"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "never-answered",
@@ -372,7 +403,8 @@
         "gmail_15d8dba36e943248",
         "obsidian_05027c311bf716ce"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "plumber-invoice",
@@ -385,7 +417,8 @@
         "gmail_3ee2d5a18d9bcca8",
         "gmail_883467423632c777"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "okie-addresses",
@@ -397,7 +430,8 @@
         "gmail_fd6b15659d0d5776",
         "gmail_80561d0091734e8c"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "plumber-diagnosis",
@@ -409,7 +443,8 @@
         "obsidian_cbf2626e45314121",
         "gmail_3ee2d5a18d9bcca8"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "hannah-lee",
@@ -422,7 +457,8 @@
         "gmail_ab7b0a0734865612",
         "obsidian_2bb585fc98d39664"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "flood-and-cabin",
@@ -434,7 +470,8 @@
         "obsidian_2597481712eb0b2e",
         "gmail_15d8dba36e943248"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "van-buyer",
@@ -447,7 +484,8 @@
         "gmail_929604a8daec0f14",
         "obsidian_9d2a98479c8f22aa"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "basement-paint",
@@ -457,7 +495,8 @@
       "evidence": [
         "assistant_chat_3a6dec5068dee5fa"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "cabin-confirmation",
@@ -465,7 +504,8 @@
       "question": "What's the confirmation number for the cabin rental?",
       "expected_answer": "Unknown. Kate booked Loon Song Cabin on her own LakeStays account, and her emails give the dates, check-in and check-out times, the address, and the door code, but no confirmation number. The LakeStays emails in Argus's inbox are only marketing.",
       "evidence": [],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "overdue-sweep",
@@ -481,7 +521,8 @@
         "obsidian_9274b0164a4212f9",
         "gmail_15d8dba36e943248"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "pending-decisions",
@@ -493,7 +534,8 @@
         "obsidian_2bb585fc98d39664",
         "gmail_65ecf5df0783b8fc"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "kitchen-stands",
@@ -507,7 +549,8 @@
         "gmail_485a11c462c79a3e",
         "obsidian_2bb585fc98d39664"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "swim-stands",
@@ -519,7 +562,8 @@
         "obsidian_ea104c1898d334ac",
         "gmail_eea78c714aceafbb"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "wedding-stands",
@@ -533,7 +577,8 @@
         "obsidian_ea104c1898d334ac",
         "gmail_65ecf5df0783b8fc"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     },
     {
       "id": "basement-stands",
@@ -547,7 +592,8 @@
         "obsidian_05027c311bf716ce",
         "gmail_15d8dba36e943248"
       ],
-      "as_of": null
+      "as_of": null,
+      "tier": null
     }
   ],
   "adversarial": [

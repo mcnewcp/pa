@@ -218,6 +218,10 @@ _Avoid_: Scenario, script
 The fixed questions, with expected answers and required evidence episodes, that each milestone is scored against. A set may grade its questions into tiers.
 _Avoid_: Test suite, benchmark
 
+**Rubric**:
+The judge's rules for what counts as a correct answer to an eval question. A model-judged run records the rubric's version, and scores judged by two versions differ on the answers a changed rule covers.
+_Avoid_: Grading prompt, scoring guide
+
 **Tier**:
 A question's grade of difficulty in an eval set: a whole number from 0, the easiest, on a scale the set defines. A set gives every question a tier or none. Reports give correctness by tier beside correctness by category.
 _Avoid_: Level, difficulty, bucket

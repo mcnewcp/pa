@@ -4,6 +4,13 @@
 # the episode ids from the frozen corpus and writes eval_set.json, which the harness reads.
 # Rebuild after editing this file or regenerating the corpus; a test fails if they drift.
 #
+# Where a question asks for a set of things (what someone needs, what's owed, what's still
+# open), the judge takes every item the expected answer lists as one of them, and marks wrong
+# an answer that gives an item and says it isn't (optional, not really a request). So where an
+# item is optional, or only offered, the expected answer says so of that item, as `dave-asks`
+# does of the hotel block. That is a different thing from an item an answer may leave out,
+# which `my-commitments` marks "good but not required".
+#
 # Evidence is what a good answer must cite. Where a daily note was corrected, the evidence is
 # the corrected version (the correction's event id), since that is the note's current text.
 #
@@ -172,7 +179,8 @@ questions:
     expected_answer: >-
       RSVP on the wedding website by Oct 1 (done: yes for both, Sept 20), book the Harborview Inn
       hotel block before it closes Oct 9 (booked Oct 6), and, in an email from his work address
-      on Sept 22, do a reading at the ceremony (Argus said yes).
+      on Sept 22, do a reading at the ceremony (Argus said yes). Dave offered the hotel block
+      more than he asked for it: an answer still has to give it, as an ask or as an offer.
     evidence: [dave-wedding-invite, dave-reading-request]
 
   - id: dave-addresses

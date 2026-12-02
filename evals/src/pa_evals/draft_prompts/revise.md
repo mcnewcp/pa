@@ -29,6 +29,10 @@ ${notes}
 - Evidence names episode ids exactly as L0 names them. Each id must be an episode in L0: a
   revision that names any other id is thrown away whole.
 - Categories stay one of: ${categories}.
+- Where a question asks for a set of things (what someone needs from your owner, what's owed,
+  what's still open), every item its expected answer lists counts as one: an answer that gives
+  an item and calls it optional, or not really a request, is graded wrong. So where an item is
+  optional, or only offered, the expected answer you write says so of that item.
 
 ## Your reply
 

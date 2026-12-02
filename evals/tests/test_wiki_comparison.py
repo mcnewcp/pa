@@ -865,3 +865,29 @@ def test_runs_that_dont_compare_two_wikis_over_one_cut_at_one_commit_are_refused
     assert code == 1
     assert reason in capsys.readouterr().err
     assert (public, private) == ("", "")
+
+
+def judged_by(rubric: str | None, given: Sequence[RunResults]) -> list[RunResults]:
+    """`given`, each run recording `rubric` as the rubric that judged it, or none."""
+    recorded = {"judge rubric": rubric} if rubric else {}
+    return [run.model_copy(update={"setup": {**run.setup, **recorded}}) for run in given]
+
+
+def test_a_comparison_of_runs_judged_by_different_rubrics_says_so():
+    earlier = judged_by("1a2b3c4d5e6f", runs(None, [Y, Y], configuration="files-alone"))
+    later = judged_by("f6e5d4c3b2a1", runs(None, [Y, Y], configuration="files-alone"))
+
+    comparison = render_comparison({"v0.14": earlier, "v0.15": later})
+
+    assert "judged by different rubrics (1a2b3c4d5e6f, f6e5d4c3b2a1)" in comparison
+    assert "different rubrics" not in render_comparison({"v0.15": later, "again": later})
+
+
+def test_a_comparison_with_runs_judged_before_rubrics_were_recorded_says_so():
+    earlier = runs(None, [Y, Y], configuration="files-alone")
+    later = judged_by("f6e5d4c3b2a1", runs(None, [Y, Y], configuration="files-alone"))
+
+    comparison = render_comparison({"v0.14": earlier, "v0.15": later})
+
+    assert "judged by different rubrics (f6e5d4c3b2a1, one not recorded)" in comparison
+    assert "different rubrics" not in render_comparison({"v0.13": earlier, "v0.14": earlier})

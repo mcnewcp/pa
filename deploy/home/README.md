@@ -562,6 +562,15 @@ A files-plus-wiki run's `--wiki` is an eval wiki on the devbox: a replay's `wiki
 
 The run uses the code and agent project at the VM's deployed commit, under the VM's managed settings and sandbox like every session there, builds its throwaway data root on the VM's own disk in `/srv/pa/eval` (never the mounted store) with exchange capture off, and fails if `inbox/assistant_chat/` changed while it ran. The run directory is copied back to `evals/runs/` in this checkout. Claude Code in the VM must be logged in (the wizard's login stage).
 
+### The judge's rubric
+
+The rubric in `evals/src/pa_evals/judge.py` says what counts as a correct answer. A model-judged run records the rubric's version in its setup (`judge rubric`, a hash of the rubric and of the verdict it asks for), and its report shows it.
+
+- **An expected item the answer says isn't one is wrong.** On a question that asks for a set of things (what someone needs from the owner, what's owed, what's still open), every item the expected answer lists is one of them. An answer that gives an item and files it as optional, not really a request, not owed, or only worth knowing gets that item wrong, however fully it describes it. An answer that says there is nothing of the kind and then lists the items is wrong too. Putting the items in another order, grouping them, or saying which are pressing costs nothing.
+- **The expected answer says so where an item is optional, or only offered**, and an answer that gives that item either way is then right. The prompts of `pa-eval draft` tell the drafting session so, and `evals/corpus/questions.yaml` tells whoever writes a synthetic question.
+- **Scores judged by two rubrics differ on the answers a changed rule covers, and on no others.** `compare-wikis` takes only runs at one commit, so its runs share a rubric. `pa-eval compare` says when its runs were judged by different rubrics, counting a run from before versions were recorded as one of its own.
+- **Runs from v0.14 and before, the committed ones in `evals/baselines/` among them, were judged without the first rule** (#174), when the judge scored such an answer either way. They aren't judged again.
+
 ### Real-data runs over a cut
 
 ```sh
