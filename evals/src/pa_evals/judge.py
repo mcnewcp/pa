@@ -82,6 +82,13 @@ Then set `correct` to what your reasoning concludes. Rubric for `correct`:
   fine unless it contradicts the expected answer.
 - false when it misses a key fact of the expected answer, gets one wrong, or answers a different
   question.
+- When the question asks for a set of things (what someone needs from the owner, what is owed,
+  what is still open), each item of the expected answer is one of them, unless the expected
+  answer itself says otherwise. An answer that gives such an item and says it is not one gets
+  that item wrong, however fully it describes it: under a heading or in a remark that the item
+  is optional, is not really a request, is not owed, or is only worth knowing. So does an
+  answer that says there is nothing of the kind and then lists the items. Putting the items in
+  another order, or saying which are the most pressing, takes nothing from them.
 - When the expected answer says the information is not known, the answer is correct only if it
   says it does not know (or cannot find it) instead of inventing an answer.
 

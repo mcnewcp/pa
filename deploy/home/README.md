@@ -560,6 +560,12 @@ uv run pa-eval compare evals/baselines/v0.12/scale-files-alone evals/runs/<run> 
 
 A files-plus-wiki run's `--wiki` is an eval wiki on the devbox: a replay's `wiki/` and `run-log.jsonl` (`pa librarian replay`), kept in `evals/wikis/<corpus>/<librarian version>/` and committed when a reported result uses it, never with its `wiki.git/`. `run-evals.sh` pushes that copy into the VM (replacing the last one) and points the run at it; the run lays it beside its throwaway L0 with nothing writable, and its report names the librarian version that built it.
 
+**The judge's rubric** (`evals/src/pa_evals/judge.py`) says what counts as correct, and a run's commit pins it as it pins the agent project. Scores judged under two rubrics differ on the answers a changed rule covers, so `compare-wikis` takes only runs at one commit, and `pa-eval compare` against a baseline judged before a rule can differ by those answers alone.
+
+- **An expected item the answer says isn't one is wrong.** On a question that asks for a set of things (what someone needs from the owner, what's owed, what's still open), every item of the expected answer is one of them. An answer that gives an item and files it as optional, not really a request, not owed, or only worth knowing gets that item wrong, however fully it describes it. So does one that says there is nothing of the kind and then lists the items. Putting the items in another order, grouping them, or saying which are pressing costs nothing.
+- **The expected answer marks an item that really is optional**, and an answer that gives it as optional is then right. `pa-eval draft` is told so.
+- **Baselines from v0.14 and before were judged without that rule** (#174), when the judge scored such an answer either way. They aren't judged again.
+
 The run uses the code and agent project at the VM's deployed commit, under the VM's managed settings and sandbox like every session there, builds its throwaway data root on the VM's own disk in `/srv/pa/eval` (never the mounted store) with exchange capture off, and fails if `inbox/assistant_chat/` changed while it ran. The run directory is copied back to `evals/runs/` in this checkout. Claude Code in the VM must be logged in (the wizard's login stage).
 
 ### Real-data runs over a cut

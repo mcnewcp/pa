@@ -472,8 +472,8 @@ def _setup(args: argparse.Namespace, over: Mapping[str, str]) -> dict[str, str]:
 def workspace_commit() -> str:
     """The commit of the workspace the run's code comes from, so a report says what it ran.
 
-    That commit also pins the agent project and the eval set. Changes to tracked files are
-    flagged, since the commit alone doesn't describe them.
+    That commit also pins the agent project, the eval set, and the judge's rubric. Changes to
+    tracked files are flagged, since the commit alone doesn't describe them.
     """
 
     def git(*args: str) -> str:
