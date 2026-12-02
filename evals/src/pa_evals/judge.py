@@ -7,6 +7,8 @@ not the judge. Anything a judge raises is recorded as a failed result for that q
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -83,12 +85,15 @@ Then set `correct` to what your reasoning concludes. Rubric for `correct`:
 - false when it misses a key fact of the expected answer, gets one wrong, or answers a different
   question.
 - When the question asks for a set of things (what someone needs from the owner, what is owed,
-  what is still open), each item of the expected answer is one of them, unless the expected
-  answer itself says otherwise. An answer that gives such an item and says it is not one gets
-  that item wrong, however fully it describes it: under a heading or in a remark that the item
-  is optional, is not really a request, is not owed, or is only worth knowing. So does an
-  answer that says there is nothing of the kind and then lists the items. Putting the items in
-  another order, or saying which are the most pressing, takes nothing from them.
+  what is still open), each item the expected answer lists is one of them, unless the expected
+  answer says of that item that it is not: that it is optional, say, or only offered. An answer
+  that gives such an item and says it is not one gets that item wrong, however fully it
+  describes it: under a heading or in a remark that the item is optional, is not really a
+  request, is not owed, or is only worth knowing. Putting the items in another order or in
+  groups, or saying which are the most pressing, takes nothing from them.
+- An answer that says there is nothing of the kind (nothing needed, nothing owed, nothing
+  outstanding) where the expected answer lists items is false, even when it goes on to give
+  every one of them and what to do about each: its own answer to the question is wrong.
 - When the expected answer says the information is not known, the answer is correct only if it
   says it does not know (or cannot find it) instead of inventing an answer.
 
@@ -97,6 +102,19 @@ episode as [ep:<id>] next to the claim it backs. List the id when the episode's 
 the claim it is cited for, even when that claim goes beyond the expected answer or the question:
 extra detail that is accurately cited is still a relevant citation. Leave the id out when the
 episode does not support the claim it is cited for, or has nothing to do with the answer."""
+
+
+RUBRIC_SETTING = "judge rubric"
+"""The setting of a run's setup that holds the version of the rubric that judged it. A run
+judged before versions were recorded, or by a scripted judge, has none."""
+
+
+def rubric_version() -> str:
+    """Which rubric `ModelJudge` grades by: a hash of the rubric and of the verdict it asks
+    for, whose descriptions and order steer the judge too. Nobody has to remember to bump it,
+    and scores judged under two versions differ on the answers a changed rule covers."""
+    asked = _RUBRIC + json.dumps(Verdict.model_json_schema())
+    return hashlib.sha256(asked.encode()).hexdigest()[:12]
 
 
 def judge_prompt(request: JudgeRequest) -> str:

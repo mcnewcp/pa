@@ -5,9 +5,13 @@
 # Rebuild after editing this file or regenerating the corpus; a test fails if they drift.
 #
 # Where a question asks for a set of things (what someone needs, what's owed, what's still
-# open), the judge takes every item of the expected answer as one of them, and marks wrong an
-# answer that gives an item and says it isn't (optional, not really a request). So an item that
-# really is optional is marked in the expected answer, as in `my-commitments`.
+# open), the judge takes every item the expected answer lists as one of them, and marks wrong
+# an answer that gives an item and says it isn't (optional, not really a request). So where an
+# item is optional, or only offered, the expected answer says so of that item. That is a
+# different thing from an item an answer may leave out, which `my-commitments` marks "good but
+# not required". The v0.12 questions are asked unchanged (a test holds their digest), so
+# `dave-asks` still lists the hotel block as an ask, though Dave offered it more than he asked
+# for it: an answer that calls it an offer is marked wrong.
 #
 # Evidence is what a good answer must cite. Where a daily note was corrected, the evidence is
 # the corrected version (the correction's event id), since that is the note's current text.

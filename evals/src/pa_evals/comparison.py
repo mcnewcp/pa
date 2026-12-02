@@ -53,6 +53,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from pa_core.errors import PaError
+from pa_evals.judge import RUBRIC_SETTING
 from pa_evals.report import (
     format_cost,
     format_duration,
@@ -197,6 +198,7 @@ def render_comparison(configurations: Mapping[str, Sequence[RunResults]]) -> str
         noted = f" ({'; '.join(notes)})" if notes else ""
         plural = "s" if len(runs) != 1 else ""
         lines.append(f"- {table_cell(label)}: {len(runs)} run{plural}{noted}")
+    lines += _rubrics_note(configurations.values())
     lines += [
         "",
         "## Correctness by category",
@@ -701,6 +703,21 @@ def _thousandths(value: float | None) -> str:
 
 def _count(number: int, noun: str) -> str:
     return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _rubrics_note(configurations: Iterable[Sequence[RunResults]]) -> list[str]:
+    """The lines that say the runs were judged by more than one rubric, or none where they
+    weren't. A run judged before rubrics were recorded counts as one of its own."""
+    rubrics = {run.setup.get(RUBRIC_SETTING) for runs in configurations for run in runs}
+    if len(rubrics) < 2:
+        return []
+    named = sorted(rubric for rubric in rubrics if rubric)
+    named += ["one not recorded"] if None in rubrics else []
+    return [
+        "",
+        f"These runs were judged by different rubrics ({', '.join(named)}), so a difference "
+        "between them may be the judge's: scores differ on the answers a changed rule covers.",
+    ]
 
 
 def _categories(configurations: Iterable[Sequence[RunResults]]) -> list[str]:

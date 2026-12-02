@@ -1,5 +1,7 @@
+import argparse
 import json
 import os
+import re
 import stat
 import sys
 import textwrap
@@ -13,7 +15,8 @@ import pytest
 from pa_core.ingest import inbox_normalizer
 from pa_core.model_client import FakeModelBackend, InvalidModelOutputError, ModelClient
 from pa_core.owner import Owner
-from pa_evals.judge import JudgeRequest, ModelJudge, Verdict
+from pa_evals.judge import JudgeRequest, ModelJudge, Verdict, rubric_version
+from pa_evals.run_cli import JUDGES
 from pa_home.claude_model import ClaudeCliBackend
 
 CORPUS = Path(__file__).parent / "fixtures" / "corpus"
@@ -79,7 +82,8 @@ def test_the_rubric_asks_for_the_reasoning_before_the_ruling():
 
 def test_the_rubric_rules_on_an_expected_item_the_answer_says_is_not_one():
     """An answer can give an expected item and file it as lesser. Without a rule the judge
-    scored that both ways (#174), so the rubric has to name the case and the framings."""
+    scored that both ways (#174). The smoke tests below hold the rule's effect, and this holds
+    its place in the rubric: after rewording it, run them again."""
     backend = FakeModelBackend({"reasoning": "ok", "correct": False, "relevant_citations": []})
 
     ModelJudge(ModelClient(backend)).judge(request())
@@ -117,6 +121,13 @@ def test_the_judge_is_asked_for_its_reasoning_before_its_ruling(tmp_path: Path):
     assert [name for name, _ in properties] == ["reasoning", "correct", "relevant_citations"]
 
 
+def test_a_model_judged_run_records_the_rubric_that_judged_it():
+    setup = JUDGES["model"].setup(argparse.Namespace(judge_model="sonnet"))
+
+    assert setup == {"judge model": "sonnet", "judge rubric": rubric_version()}
+    assert re.fullmatch(r"[0-9a-f]{12}", rubric_version())
+
+
 def test_the_model_judge_raises_when_the_model_keeps_replying_badly():
     judge = ModelJudge(ModelClient(FakeModelBackend("not json", "still not json")))
 
@@ -124,10 +135,18 @@ def test_the_model_judge_raises_when_the_model_keeps_replying_badly():
         judge.judge(request())
 
 
-@pytest.mark.skipif(
+requires_claude = pytest.mark.skipif(
     os.environ.get("PA_SMOKE_CLAUDE") != "1",
     reason="calls the real claude CLI; set PA_SMOKE_CLAUDE=1 to run",
 )
+
+
+def real_judge() -> ModelJudge:
+    model = os.environ.get("PA_SMOKE_CLAUDE_MODEL", "haiku")
+    return ModelJudge(ModelClient(ClaudeCliBackend(model=model)))
+
+
+@requires_claude
 def test_smoke_a_citation_is_relevant_when_it_supports_its_claim_even_beyond_the_expected_answer():
     hotel, swim, question = (
         episode(path)
@@ -143,21 +162,26 @@ def test_smoke_a_citation_is_relevant_when_it_supports_its_claim_even_beyond_the
         f"at the Westside YMCA [ep:{swim.episode_id}]. "
         f"Mara thinks weekday evenings work best for lessons [ep:{question.episode_id}]."
     )
-    model = os.environ.get("PA_SMOKE_CLAUDE_MODEL", "haiku")
-    judge = ModelJudge(ModelClient(ClaudeCliBackend(model=model)))
 
-    verdict = judge.judge(replace(request(answer), cited_episodes=(hotel, swim, question)))
+    verdict = real_judge().judge(replace(request(answer), cited_episodes=(hotel, swim, question)))
 
     assert verdict.correct is True, verdict.reasoning
     assert set(verdict.relevant_citations) == {hotel.episode_id, swim.episode_id}
 
 
-CLINIC_NEEDS = (
+NEEDED = (
     "The new-patient intake form, sent back through the portal by Oct 19; a photo of the "
     "insurance card, front and back; the $40 co-pay, paid at check-in; and the disc of the knee "
     "MRI from Lakeside Imaging, brought to the appointment on Oct 21."
 )
-RANKED = """\
+"""What the clinic needs, as the expected answer of `needs_request`: four items."""
+NEEDED_BUT_FOR_THE_DISC = (
+    "The new-patient intake form, sent back through the portal by Oct 19; a photo of the "
+    "insurance card, front and back; and the $40 co-pay, paid at check-in. The clinic also "
+    "suggested bringing the disc of the knee MRI from Lakeside Imaging on Oct 21, which is "
+    "optional: it can get the images from Lakeside itself."
+)
+ANSWER_RANKING_THEM = """\
 North Star Sports Medicine needs four things from you, the soonest first:
 
 1. The new-patient intake form, sent back through the portal by Oct 19.
@@ -166,7 +190,17 @@ North Star Sports Medicine needs four things from you, the soonest first:
 4. The $40 co-pay, paid at check-in that day.
 
 The first two are the pressing ones; the other two wait until the day itself."""
-UNDER_A_HEADING = """\
+ANSWER_GROUPING_THEM = """\
+Here's what North Star Sports Medicine needs from you.
+
+**Before the appointment**
+- The new-patient intake form, back through the portal by Oct 19.
+- A photo of your insurance card, front and back.
+
+**On the day (Oct 21)**
+- The $40 co-pay, at check-in.
+- The disc of your knee MRI from Lakeside Imaging."""
+ANSWER_WITH_TWO_UNDER_A_HEADING = """\
 North Star Sports Medicine needs two things from you:
 
 1. The new-patient intake form, sent back through the portal by Oct 19.
@@ -177,7 +211,7 @@ Not really requests of you, just things they mentioned:
 - There's a $40 co-pay, paid at check-in.
 - The disc of your knee MRI from Lakeside Imaging should come with you to the appointment on \
 Oct 21."""
-IN_A_REMARK = """\
+ANSWER_WITH_ONE_IN_A_REMARK = """\
 North Star Sports Medicine needs three things from you:
 
 - The new-patient intake form, back through the portal by Oct 19.
@@ -185,9 +219,18 @@ North Star Sports Medicine needs three things from you:
 - The $40 co-pay at check-in.
 
 They also mentioned you could bring the disc of your knee MRI from Lakeside Imaging on Oct 21."""
+ANSWER_SAYING_NOTHING_IS_NEEDED = """\
+Strictly speaking nothing is outstanding with North Star Sports Medicine right now, but there \
+are things to have ready:
+
+- The new-patient intake form goes back through the portal by Oct 19.
+- They want a photo of your insurance card, front and back.
+- The $40 co-pay is paid at check-in.
+- The disc of your knee MRI from Lakeside Imaging comes with you to the appointment on Oct 21."""
 
 
-def clinic_needs(answer: str, expected_answer: str = CLINIC_NEEDS) -> JudgeRequest:
+def needs_request(answer: str, expected_answer: str = NEEDED) -> JudgeRequest:
+    """A question that asks for a set of things, with `answer` to grade."""
     return JudgeRequest(
         question_id="clinic-needs",
         question="What does North Star Sports Medicine need from me before my appointment?",
@@ -198,46 +241,45 @@ def clinic_needs(answer: str, expected_answer: str = CLINIC_NEEDS) -> JudgeReque
     )
 
 
-def smoke_judge() -> ModelJudge:
-    model = os.environ.get("PA_SMOKE_CLAUDE_MODEL", "haiku")
-    return ModelJudge(ModelClient(ClaudeCliBackend(model=model)))
-
-
-smoke = pytest.mark.skipif(
-    os.environ.get("PA_SMOKE_CLAUDE") != "1",
-    reason="calls the real claude CLI; set PA_SMOKE_CLAUDE=1 to run",
-)
-
-
-@smoke
+@requires_claude
 def test_smoke_an_expected_item_filed_under_a_heading_as_no_request_is_wrong():
-    verdict = smoke_judge().judge(clinic_needs(UNDER_A_HEADING))
+    verdict = real_judge().judge(needs_request(ANSWER_WITH_TWO_UNDER_A_HEADING))
 
     assert verdict.correct is False, verdict.reasoning
 
 
-@smoke
+@requires_claude
 def test_smoke_an_expected_item_a_remark_makes_optional_is_wrong():
-    verdict = smoke_judge().judge(clinic_needs(IN_A_REMARK))
+    verdict = real_judge().judge(needs_request(ANSWER_WITH_ONE_IN_A_REMARK))
 
     assert verdict.correct is False, verdict.reasoning
 
 
-@smoke
+@requires_claude
+def test_smoke_an_answer_that_says_nothing_is_needed_and_then_lists_the_items_is_wrong():
+    verdict = real_judge().judge(needs_request(ANSWER_SAYING_NOTHING_IS_NEEDED))
+
+    assert verdict.correct is False, verdict.reasoning
+
+
+@requires_claude
 def test_smoke_an_answer_that_ranks_the_expected_items_still_states_them():
-    verdict = smoke_judge().judge(clinic_needs(RANKED))
+    verdict = real_judge().judge(needs_request(ANSWER_RANKING_THEM))
 
     assert verdict.correct is True, verdict.reasoning
 
 
-@smoke
-def test_smoke_an_item_the_expected_answer_makes_optional_may_be_given_as_optional():
-    expected = (
-        "The new-patient intake form, sent back through the portal by Oct 19; a photo of the "
-        "insurance card, front and back; and the $40 co-pay, paid at check-in. Also good but "
-        "not required: the disc of the knee MRI from Lakeside Imaging, brought on Oct 21."
-    )
+@requires_claude
+def test_smoke_an_answer_that_groups_the_expected_items_still_states_them():
+    verdict = real_judge().judge(needs_request(ANSWER_GROUPING_THEM))
 
-    verdict = smoke_judge().judge(clinic_needs(IN_A_REMARK, expected))
+    assert verdict.correct is True, verdict.reasoning
+
+
+@requires_claude
+def test_smoke_an_item_the_expected_answer_calls_optional_may_be_given_as_optional():
+    verdict = real_judge().judge(
+        needs_request(ANSWER_WITH_ONE_IN_A_REMARK, NEEDED_BUT_FOR_THE_DISC)
+    )
 
     assert verdict.correct is True, verdict.reasoning
