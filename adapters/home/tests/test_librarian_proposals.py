@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from pa_core.librarian.index import page_lines
 from pa_home.cli import main
 from pa_home.git_wiki import GitWikiRepository
 from pa_home.librarian_project import LIBRARIAN_PROJECT
@@ -1247,6 +1248,27 @@ def test_the_index_opens_with_the_number_of_open_proposals_and_a_link_to_them(da
     assert index_opening(data_root) == ["# Index", "", "Open proposals: 2, in [[proposals]]", ""]
     changed = git(data_root, "show", "--format=", "--name-only", "HEAD").split()
     assert changed == ["index.md", PROPOSALS]
+
+
+def test_an_indexs_page_lines_list_each_page_once_and_leave_out_its_link_to_the_proposals(
+    data_root: Path,
+):
+    """What the evals count a session as having read of the index (#173)."""
+    run_with_pages(data_root)
+    second = proposal(2, "Is [[dave]] invited to the wedding?", kind="question")
+    script(
+        data_root,
+        dreaming=[proposing(proposal(), second), reporting(proposed("P1"), SUGGESTED)],
+    )
+    assert dream() == 0
+    files = wiki_files(data_root)
+
+    lines = page_lines(files["index.md"])
+
+    assert "in [[proposals]]" in files["index.md"]
+    slugs = [Path(path).stem for path in files if path.split("/")[0] in ("people", "topics")]
+    assert sorted(line.split("]]: ")[0] for line in lines) == sorted(f"- [[{s}" for s in slugs)
+    assert len(slugs) > 1
 
 
 def test_the_index_counts_only_the_proposals_the_owner_hasnt_answered(data_root: Path):

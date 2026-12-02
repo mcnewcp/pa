@@ -10,9 +10,11 @@ the wiki.
 
 For each question:
 
-1. Start from `index.md`, which lists every page with a one-line summary, and read the pages
-   the question bears on. It opens with how many proposals are open. When it says proposals
-   are open, read `proposals.md` too: one of them may bear on the question.
+1. Start from `index.md`, which lists every page with a one-line summary. Read `index.md`
+   whole, to its last line: the page a question needs can be on any line, and its line moves
+   as the librarian updates the wiki. Then read the pages the question bears on. The index
+   opens with how many proposals are open. When it says proposals are open, read
+   `proposals.md` too: one of them may bear on the question.
 2. When the owner asks what they are waiting on, expecting or owed ("what am I still waiting
    on?"), grep `people/`, `orgs/` and `topics/` with the pattern `wiki-schema.md` gives for
    "what the owner is waiting on" before you search L0, and weigh every loop it returns as a

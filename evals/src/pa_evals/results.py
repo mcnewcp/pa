@@ -20,6 +20,27 @@ class ToolCallResult(BaseModel):
     errored: bool
 
 
+type IndexReadState = Literal["whole", "in_part", "unopened"]
+"""How much of the wiki's index reached a session: every line that lists a page, some of them
+(a head of the index, or a search's matches), or none."""
+INDEX_READ_STATES: tuple[IndexReadState, ...] = ("whole", "in_part", "unopened")
+
+
+class IndexRead(BaseModel):
+    """How much of the wiki's index reached a session (see `pa_evals.navigation.index_read`)."""
+
+    lines: int
+    """The index's page lines: one for each page it lists."""
+    seen: int
+    """How many of those lines reached the session."""
+
+    @property
+    def state(self) -> IndexReadState:
+        if self.seen == self.lines:
+            return "whole"
+        return "in_part" if self.seen else "unopened"
+
+
 class QuestionResult(BaseModel):
     """One question's answer and scores.
 
@@ -65,6 +86,10 @@ class QuestionResult(BaseModel):
     """Evidence ids whose contents reached the session, cited or not, so evidence never found
     can be told from evidence found and left uncited; None where tool calls weren't recorded,
     and in results written before it was."""
+    index_read: IndexRead | None = None
+    """How much of the wiki's index reached the session; None in files alone, over a wiki
+    with no index or one that lists no page, where tool calls weren't recorded, and in results
+    written before it was."""
 
 
 class Scores(BaseModel):
@@ -81,6 +106,9 @@ class Scores(BaseModel):
     The share of cited episodes opened pools the citations of every answer whose tool calls
     were recorded: of all they cite, the share their sessions read. It is None where none cites
     anything with its tool calls recorded.
+
+    The index reads are over the answers that say how much of the wiki's index reached their
+    session: the share in each state. They are None where none does, as in files alone.
     """
 
     questions: int
@@ -93,6 +121,7 @@ class Scores(BaseModel):
     median_duration_ms: float | None = None
     total_cost_usd: float | None = None
     cited_opened: float | None = None
+    index_reads: dict[IndexReadState, float] | None = None
 
     @classmethod
     def over(cls, results: Sequence[QuestionResult]) -> Scores:
@@ -108,6 +137,7 @@ class Scores(BaseModel):
             median_duration_ms=median([r.duration_ms for r in results]),
             total_cost_usd=sum(costs) if costs else None,
             cited_opened=cited_opened(results),
+            index_reads=index_reads(results),
         )
 
 
@@ -190,6 +220,15 @@ def cited_opened(results: Sequence[QuestionResult]) -> float | None:
     recorded = [r for r in results if r.cited_opened is not None]
     cited = sum(len(r.cited) for r in recorded)
     return sum(len(r.cited_opened or []) for r in recorded) / cited if cited else None
+
+
+def index_reads(results: Sequence[QuestionResult]) -> dict[IndexReadState, float] | None:
+    """Of the answers that say how much of the wiki's index reached their session, the share
+    in each state, or None if there are none."""
+    states = [r.index_read.state for r in results if r.index_read is not None]
+    if not states:
+        return None
+    return {state: states.count(state) / len(states) for state in INDEX_READ_STATES}
 
 
 def _share(flags: Sequence[bool]) -> float | None:

@@ -8,8 +8,16 @@ from pathlib import Path
 import pytest
 
 from pa_evals.cli import main
+from pa_evals.comparison import render_comparison
 from pa_evals.eval_set import Category
-from pa_evals.results import CutResult, QuestionResult, RunResults, Scores, WikiResult
+from pa_evals.results import (
+    CutResult,
+    IndexRead,
+    QuestionResult,
+    RunResults,
+    Scores,
+    WikiResult,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 AS_OF = datetime(2026, 11, 18, 20, 27, 37, tzinfo=UTC)
@@ -192,6 +200,70 @@ def test_the_public_comparison_holds_numbers_only_and_says_whether_the_second_wi
     ) in public
     assert "**Fails**" not in public
     assert "| Evidence recall | 0.50 (0.50 to 0.50) | 0.50 (0.50 to 0.50) |" in public
+
+
+def reading_the_index(written: Sequence[RunResults], seen: Mapping[str, int]) -> list[RunResults]:
+    """The runs, with each question's session having seen that many of the index's 8 page
+    lines in every run."""
+    made = []
+    for run in written:
+        questions = [
+            q.model_copy(update={"index_read": IndexRead(lines=8, seen=seen[q.id])})
+            for q in run.questions
+        ]
+        made.append(run.model_copy(update={"questions": questions}))
+    return made
+
+
+def test_the_public_comparison_says_how_much_of_its_index_each_wikis_sessions_read(
+    tmp_path: Path,
+):
+    """So a wiki's lost answers can be told from sessions that read only the head of its
+    index (#173)."""
+    first = reading_the_index(runs(UNDREAMED_WIKI, [Y] * 6), {"r01": 8, "r02": 8})
+    second = reading_the_index(runs(DREAMED_WIKI, [Y, Y, Y]), {"r01": 3, "r02": 0})
+
+    _, public, _ = compare(tmp_path, first, second)
+
+    assert "| Index read whole | 1.00 | 0.00 |" in public
+    assert "| Index read in part | 0.00 | 0.50 |" in public
+    assert "| Index not opened | 0.00 | 0.50 |" in public
+
+
+def test_the_private_analysis_says_when_a_failed_answers_session_read_less_than_all_the_index(
+    tmp_path: Path,
+):
+    # A wrong answer whose session read the index whole gets no line on it.
+    first = reading_the_index(runs(UNDREAMED_WIKI, [N, Y, Y, Y, Y, Y]), {"r01": 8, "r02": 8})
+    second = reading_the_index(runs(DREAMED_WIKI, [N, N, Y]), {"r01": 3, "r02": 8})
+
+    _, public, private = compare(tmp_path, first, second)
+
+    assert private.count("- **Index:**") == 2
+    assert private.count("- **Index:** 3 of its 8 page lines reached the session") == 2
+    assert "page lines reached the session" not in public
+
+
+def test_a_comparison_of_runs_written_before_index_reads_were_recorded_says_n_a(tmp_path: Path):
+    _, public, _ = compare(tmp_path, runs(UNDREAMED_WIKI, [Y] * 6), runs(DREAMED_WIKI, [Y] * 3))
+
+    assert "| Index read whole | n/a | n/a |" in public
+    assert "| Index read in part | n/a | n/a |" in public
+    assert "| Index not opened | n/a | n/a |" in public
+
+
+def test_a_comparison_of_configurations_with_a_wiki_says_how_much_of_the_index_was_read():
+    files_alone = runs(None, [Y, Y], configuration="files-alone")
+    with_wiki = reading_the_index(runs(UNDREAMED_WIKI, [Y, Y]), {"r01": 0, "r02": 8})
+
+    comparison = render_comparison({"files-alone": files_alone, "files-plus-wiki": with_wiki})
+
+    section = comparison[comparison.index("## The index") :].split("\n## ")[0]
+    assert "| | files-alone | files-plus-wiki |" in section
+    assert "| Index read whole | n/a | 0.50 |" in section
+    assert "| Index read in part | n/a | 0.00 |" in section
+    assert "| Index not opened | n/a | 0.50 |" in section
+    assert "## The index" not in render_comparison({"files-alone": files_alone})
 
 
 def test_a_drop_larger_than_the_noise_floor_fails_the_comparison(tmp_path: Path):

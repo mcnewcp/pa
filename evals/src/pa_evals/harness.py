@@ -14,6 +14,7 @@ from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.ingest import ingest, is_hidden
 from pa_core.l0 import L0Store
+from pa_core.librarian.wiki import INDEX
 from pa_core.owner import Owner
 from pa_core.status import SourceStatus, Status, WikiStatus, write_status
 from pa_evals.agent import AgentRequest, AgentRunner
@@ -23,6 +24,7 @@ from pa_evals.eval_set import Category, EvalQuestion, EvalSet
 from pa_evals.eval_wiki import EvalWiki
 from pa_evals.injection import check_wiki, require_in_l0
 from pa_evals.judge import Judge, JudgeRequest
+from pa_evals.navigation import index_read
 from pa_evals.results import (
     CutResult,
     IngestCounts,
@@ -112,6 +114,7 @@ def run_eval(
                 quarantined=summary.quarantined,
             )
         laid = None if wiki is None else _lay_wiki(wiki, data_root.wiki)
+        index = None if laid is None else _index(laid)
         status_at = _status_at(corpus, eval_set, data_root, wiki=laid is not None)
         checks = None
         if laid is not None:
@@ -124,7 +127,17 @@ def run_eval(
         def ask(question: EvalQuestion) -> QuestionResult:
             status = status_at(eval_set.as_of_for(question))
             return _ask(
-                question, eval_set, data_root, laid, status, owner, store, known, agent, judge
+                question,
+                eval_set,
+                data_root,
+                laid,
+                index,
+                status,
+                owner,
+                store,
+                known,
+                agent,
+                judge,
             )
 
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -160,6 +173,7 @@ def _ask(
     eval_set: EvalSet,
     data_root: DataRoot,
     wiki: Path | None,
+    index: str | None,
     status: Path | None,
     owner: Owner,
     store: L0Store,
@@ -204,6 +218,7 @@ def _ask(
             "evidence_opened": None
             if calls is None
             else opened(question.evidence, calls, episodes),
+            "index_read": None if calls is None or index is None else index_read(index, calls),
             "unknown_citations": [episode_id for episode_id in cited if episode_id not in known],
             "evidence_recall": _evidence_recall(question.evidence, cited),
         }
@@ -266,6 +281,12 @@ def _lay_wiki(wiki: EvalWiki, target: Path) -> Path:
     shutil.copytree(wiki.tree, target)
     make_read_only(target)
     return target
+
+
+def _index(wiki: Path) -> str | None:
+    """The text of the laid wiki's index, or None for a wiki without one."""
+    path = wiki / INDEX
+    return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
 def _status_at(

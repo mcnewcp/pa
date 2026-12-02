@@ -8,6 +8,7 @@ live is at the top; the rest follow by slug.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
@@ -40,6 +41,16 @@ def render_index(listed: Iterable[Page], open_proposals: int) -> str:
     if len(parts) == 2:
         parts.append("No pages yet.\n")
     return "\n".join(parts)
+
+
+_PAGE_LINE = re.compile(r"- \[\[[^\]]+\]\]: ")
+"""How the line that lists a page starts: a link to it, then its summary."""
+
+
+def page_lines(index: str) -> list[str]:
+    """The lines of an index's text that each list a page, in order. Its link to the proposals
+    is no such line."""
+    return [line.rstrip() for line in index.splitlines() if _PAGE_LINE.match(line)]
 
 
 def index_order(page: Page) -> tuple[int, int, str]:

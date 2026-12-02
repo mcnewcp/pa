@@ -5,7 +5,8 @@ the lowest run to the highest. A difference from the first configuration counts 
 larger than the spread of either side, so a single run (no spread to go by) never counts. Cost,
 turns, and duration are medians over every answer in every run that reports them. The share of
 cited episodes opened pools the citations of every answer in every run whose tool calls were
-recorded.
+recorded. Where a configuration has a wiki, how much of its index the sessions read is over
+the same answers (`pa_evals.navigation.index_read`).
 
 Two sets of runs that were each given one eval wiki, and not the same one, and asked the same
 questions, also get a wiki comparison (`compare_wikis`): the second wiki against the first,
@@ -57,10 +58,16 @@ from pa_evals.report import (
     format_duration,
     format_score,
     format_turns,
+    index_section,
     new_run_dir,
     write_results,
 )
-from pa_evals.results import QuestionResult, RunResults, cited_opened, median
+from pa_evals.results import (
+    QuestionResult,
+    RunResults,
+    cited_opened,
+    median,
+)
 
 OVERALL = "Overall"
 COMPARISON = "comparison.md"
@@ -271,6 +278,10 @@ def render_comparison(configurations: Mapping[str, Sequence[RunResults]]) -> str
             for runs in configurations.values()
         ]
         lines.append(f"| {table_cell(category)} | {' | '.join(cells)} |")
+
+    if any(run.wiki is not None for runs in configurations.values() for run in runs):
+        columns = [answers(runs) for runs in configurations.values()]
+        lines += ["", *index_section(labels, columns)]
     return "\n".join(lines) + "\n"
 
 

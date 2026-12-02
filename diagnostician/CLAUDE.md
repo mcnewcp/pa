@@ -42,8 +42,11 @@ sets of runs and wikis by their labels, such as "the runs under `dreamed`":
   eval set's questions afresh, and its `questions` hold, for each: the `answer`, whether the
   judge found it `correct` and the `judge_reasoning`, the episodes it `cited`, and its
   `tool_calls` in order (each tool and its input, never what the tool returned).
-  `evidence_opened` is the evidence the session opened, cited or not. The run's `wiki` says
-  which librarian built the wiki it was given, and which dreamed it, if one did.
+  `evidence_opened` is the evidence the session opened, cited or not. `index_read` is how
+  much of the wiki's `index.md` reached the session: `seen` of the `lines` that each list a
+  page. Fewer than all of them is a session that read a part of the index or searched it,
+  and never saw the pages on its other lines. The run's `wiki` says which librarian built the
+  wiki it was given, and which dreamed it, if one did.
 - `wikis/<label>/wiki/`: a wiki, laid out as `cut/wiki/` is: the cut's own, or a copy of it
   that a dreaming run reworked.
 - `wikis/<label>/history/`: that wiki's history, one file for each run of the librarian,
