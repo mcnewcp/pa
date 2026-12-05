@@ -25,6 +25,11 @@ fails. It differs in what it asks and what it records:
   both. Those are the two ways a dreaming run takes a page out of the wiki: an emptied page
   that is neither fails lint, and a merge under any other candidate resumes the session to
   take it back;
+- the session may close a loop another party owes the owner only on an episode that party
+  is in, or on the owner's own note or chat (`_closure_problems`, #175). Any other closure
+  resumes the session to write the loop back open: a closed loop is never a candidate
+  again, so one closed on an episode that only implies the thing was done would stand
+  unseen;
 - it is held to what it changed. A lint error the last commit already had (a rule tightened
   since, or a seeded wiki) neither resumes its session nor fails the run: dreaming has rules
   for its candidates and none for such an error, so it is committed again as it was, for
@@ -116,6 +121,8 @@ from pa_core.librarian.wiki import (
     INDEX,
     OPEN,
     OPEN_LOOPS,
+    ORGANIZATION,
+    OWNER,
     PAGE_FOLDERS,
     PROPOSALS,
     RETIRED,
@@ -320,7 +327,7 @@ def run_dreaming(
         linter = partial(lint, l0=l0, owner=owner, thresholds=thresholds)
         committed = Committed(linter(tree).errors)
         result, outcomes, suggestion = _dream(
-            offered, tree, runner, now, linter, committed, settings.proposal_caps
+            offered, tree, runner, now, linter, committed, settings.proposal_caps, l0, owner
         )
         sessions.append((Phase.DREAMING, result))
         rewrite_alias_links(tree)
@@ -417,10 +424,14 @@ def _dream(
     linter: Linter,
     committed: Committed,
     caps: ProposalCaps,
+    l0: L0Metadata,
+    owner: Owner,
 ) -> tuple[SessionResult, tuple[Outcome, ...], Proposed | None]:
     """Runs the dreaming session over `offered`, and returns its result, its outcomes, in the
-    candidates' order, and its template suggestion, if it made one."""
+    candidates' order, and its template suggestion, if it made one. The loops it closes are
+    held to `l0`, for `owner` (`_closure_problems`)."""
     before = tree_state(tree)
+    was = pages(tree)
     as_committed = read_proposals(tree)
     retirements = _Retirements(tree, before, now.date())
     merges = _Merges(tree, before)
@@ -458,6 +469,7 @@ def _dream(
         except InvalidOutcomesError as error:
             return Refused((*error.problems, *problems))
         problems += retirements.carry_out(outcomes)
+        problems += _closure_problems(was, pages(tree), l0, owner)
         # The bounds held, so everything changed in a folder is a page; a page merged away or
         # retired is gone by now, and gone is changed.
         changed = [path for path in changed_paths(before, tree_state(tree)) if "/" in path]
@@ -710,12 +722,103 @@ def _has_content(file: Path) -> bool:
 
 def _open_loops(page: Page) -> list[tuple[str, Loop]]:
     """`page`'s open loops, each with its line as written."""
+    return [(line, loop) for line, loop in _loop_lines(page) if loop.is_open]
+
+
+def _loop_lines(page: Page) -> list[tuple[str, Loop]]:
+    """`page`'s loops, open and closed, each with its line as written."""
     section = page.section(OPEN_LOOPS)
     return [
         (line, loop)
         for _, line in (section.lines if section else ())
-        if (loop := parse_loop(line)) is not None and loop.is_open
+        if (loop := parse_loop(line)) is not None
     ]
+
+
+def _closure_problems(
+    was: Sequence[Page], left: Sequence[Page], l0: L0Metadata, owner: Owner
+) -> list[str]:
+    """What's wrong with the loops a dreaming session closed, between the pages as last
+    committed (`was`) and as it left them (`left`): each closure of a loop another party owes
+    `owner` that cites no episode showing the thing was done, by `l0`.
+
+    The host can't read an episode, so it holds a closure to what the metadata can show:
+    that the party owing the thing is among a closing episode's participants, by the
+    addresses its page lists, or that the episode is the owner's own note or chat, where
+    the owner says what happened. One such episode among those cited is enough. Any other
+    can only imply the thing was done (a date set, a plan made, a later step), and a closed
+    loop is never a candidate again, so nothing would revisit it. A closure that is right
+    is refused too when the host can't tell the party is in it (a carrier's notice, a reply
+    from an address the page doesn't list, a party with no page): its loop stays open,
+    which is the safe side.
+
+    Only closures the run made are held to this: one the wiki already had, by the episodes
+    that opened its loop and what closed it, is a librarian run's, whose closures an
+    episode from anyone may settle. A loop the owner owes, or one between two other
+    parties, isn't held to it either.
+    """
+    had = {
+        (frozenset(loop.citations), loop.closed)
+        for page in was
+        for loop in page.loops
+        if not loop.is_open
+    }
+    as_opened = {
+        frozenset(loop.citations): line for page in was for line, loop in _open_loops(page)
+    }
+    owners_word = l0.owner_word(owner)
+    problems: list[str] = []
+    for page in left:
+        for line, loop in _loop_lines(page):
+            closure = loop.closed
+            if closure is None or loop.owed_by == OWNER or loop.owed_to != OWNER:
+                continue
+            if (frozenset(loop.citations), closure) in had:
+                continue
+            # A party whose page this run retires or merges away is known by the page it had.
+            party = _page_of(loop.owed_by, left) or _page_of(loop.owed_by, was)
+            if any(
+                episode in owners_word
+                or _takes_part(party, l0.participants.get(episode, frozenset()))
+                for episode in closure.citations
+            ):
+                continue
+            open_line = as_opened.get(frozenset(loop.citations), _reopened(line))
+            cited = " ".join(f"[ep:{episode}]" for episode in closure.citations)
+            problems.append(
+                f"{page.path} closes a loop [[{loop.owed_by}]] owes the owner, citing {cited}, "
+                "but a loop another party owes is closed only by an episode that has "
+                f"[[{loop.owed_by}]] among its participants, by the addresses its page lists, "
+                "or that is the owner's own note or chat. An episode that follows from the "
+                "act (a date set, a plan made, a later step) doesn't show the thing was done. "
+                f"Write the loop back open, as `{open_line}`, and dismiss or propose its "
+                "candidate"
+            )
+    return problems
+
+
+def _page_of(slug: str, pages: Sequence[Page]) -> Page | None:
+    """The page among `pages` of the party a loop links as `slug`, if it has one."""
+    return next((page for page in pages if page.slug == slug), None)
+
+
+def _takes_part(party: Page | None, participants: Collection[str]) -> bool:
+    """Whether `party`'s page lists one of `participants`, an episode's addresses: a person's
+    by its `emails`, an organization's by its `domains`, whose subdomains are its own too
+    (`identity.py`). A party with no page, or a page that lists nothing, is in no episode
+    the host can tell."""
+    if party is None:
+        return False
+    listed = {identifier.strip().lower() for identifier in party.identifiers}
+    if party.page_type is not ORGANIZATION:
+        return not listed.isdisjoint(participants)
+    domains = {address.rpartition("@")[2] for address in participants}
+    return any(domain == own or domain.endswith(f".{own}") for domain in domains for own in listed)
+
+
+def _reopened(line: str) -> str:
+    """A closed loop's `line` as it would stand open: unchecked, without its closure."""
+    return line.replace("- [x]", "- [ ]", 1).rpartition(" · closed ")[0]
 
 
 def _added(as_committed: Sequence[Proposal], left: Sequence[Proposal]) -> list[Proposal]:

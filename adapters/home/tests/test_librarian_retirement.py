@@ -261,6 +261,10 @@ def listing(days: int = 11, message_id: str = "listing-0001@lakeview.example") -
     )
 
 
+LISTING_MAIL = "gmail_dcb37a02bdc11297"
+"""The id of the episode `listing()` makes by default."""
+
+
 def run_with_pages(
     data_root: Path, written: dict[str, str] | None = None, links: dict[str, list[str]] = LINKS
 ) -> None:
@@ -700,9 +704,15 @@ def test_a_page_isnt_retired_by_giving_the_loop_that_names_it_another_party(
 def test_a_page_may_be_retired_once_the_loop_naming_it_is_closed_as_its_line_stands(
     data_root: Path,
 ):
-    run_with_pages(data_root, pages_with_a_listing(), LISTING_LINKS)
-    # An episode settles what she owed: the loop is closed in this run, still in her name.
-    settled = listing_page().replace(PRICE_SHEET, SETTLED)
+    written = pages_with_a_listing()
+    written[NINA] = written[NINA].replace("emails: []", "emails: [nina@lakeview.example]")
+    run_with_pages(data_root, written, LISTING_LINKS)
+    # An episode settles what she owed: the loop is closed in this run, still in her name, on
+    # her own mail. The host holds the closure to her page's address, though the same run
+    # retires the page (#175).
+    settled = listing_page().replace(
+        PRICE_SHEET, SETTLED.removesuffix(f"[ep:{HOTEL}]") + f"[ep:{LISTING_MAIL}]"
+    )
     script(
         data_root,
         dreaming=[
