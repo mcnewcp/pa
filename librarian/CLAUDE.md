@@ -335,9 +335,9 @@ changed.
     date set, a plan made, a later step) doesn't show it, however plainly it implies it:
     leave the loop open.
   - For a loop another party owes the owner, the host accepts a closure only when an
-    episode it cites has that party among its participants, by the addresses its page
-    lists, or is the owner's own note or chat. It resumes you over any other closure, to
-    write the loop back open as it was.
+    episode it cites has that party among its participants, by the emails or domains its
+    page lists, or is the owner's own note or chat. It resumes you over any other closure,
+    to write the loop back open as it was.
   - When nothing in L0 closes it, dismiss it and leave the loop open. Being past due is
     information the owner needs, not a defect. Two kinds of loop are proposed instead (see
     When to propose): a routine loop long past due, and a loop on an unengaged page that

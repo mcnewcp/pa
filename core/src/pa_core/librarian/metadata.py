@@ -76,12 +76,12 @@ class L0Metadata:
             if envelope.kind is Kind.NOTE:
                 notes.add(envelope.episode_id)
         return cls(
-            frozenset(ids),
-            frozenset(addresses),
-            doers,
-            frozenset(exchanges),
-            participants,
-            frozenset(notes),
+            episode_ids=frozenset(ids),
+            addresses=frozenset(addresses),
+            engagers=doers,
+            exchanges=frozenset(exchanges),
+            participants=participants,
+            notes=frozenset(notes),
         )
 
     def owner_episodes(self, owner: Owner) -> frozenset[str]:
@@ -95,7 +95,7 @@ class L0Metadata:
         """The chat exchanges `owner` took part in: where the owner's own word is."""
         return self.exchanges & self.owner_episodes(owner)
 
-    def owner_word(self, owner: Owner) -> frozenset[str]:
+    def owner_notes_and_exchanges(self, owner: Owner) -> frozenset[str]:
         """The episodes that are `owner`'s own account of things: the notes the owner wrote
         and the chat exchanges the owner took part in. Not the owner's mail or calendar, which
         say what the owner sent and booked, never what someone else did."""

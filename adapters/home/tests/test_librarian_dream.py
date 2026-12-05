@@ -277,12 +277,14 @@ def run_with_pages(
     return room_list
 
 
+def closing(loop: str, episode: str, days: int = 0) -> str:
+    """The open `loop` line closed `days` days ago, citing `episode`."""
+    return loop.replace("- [ ]", "- [x]") + f" · closed {days_ago(days)} [ep:{episode}]"
+
+
 def closed(room_list: str) -> str:
     """The wedding's page with its loop closed today, citing the email that sent the list."""
-    return wedding_pages()[TOPIC].replace(
-        ROOM_LIST,
-        ROOM_LIST.replace("- [ ]", "- [x]") + f" · closed {days_ago(0)} [ep:{room_list}]",
-    )
+    return wedding_pages()[TOPIC].replace(ROOM_LIST, closing(ROOM_LIST, room_list))
 
 
 def test_a_dreaming_run_closes_a_loop_l0_closed_in_one_commit(data_root: Path):
@@ -1426,9 +1428,9 @@ def ingest_one(data_root: Path, name: str, payload: bytes) -> str:
     return json.loads(made.read_bytes())["episode_id"]
 
 
-def calendar_entry(*people: str) -> bytes:
-    """A calendar entry as the collector lands it, listing `people` (iCalendar lines) or
-    nobody at all."""
+def calendar_event() -> bytes:
+    """A calendar event as the collector lands it, listing nobody: the owner's own, with no
+    organizer and no attendee."""
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -1440,7 +1442,6 @@ def calendar_entry(*people: str) -> bytes:
         "DTSTART:20261021T150000Z",
         "DTEND:20261021T160000Z",
         "SUMMARY:Assign the rooms",
-        *people,
         "END:VEVENT",
         "END:VCALENDAR",
     ]
@@ -1456,11 +1457,11 @@ def test_a_closure_citing_an_episode_the_owing_party_isnt_in_resumes_the_session
     data_root: Path,
 ):
     run_with_pages(data_root)
-    # The owner's own entry, made once the list would have come: it lists nobody.
-    entry = ingest_one(data_root, "icloud_calendar/rooms.ics", calendar_entry())
+    # The owner's own event, made once the list would have come: it lists nobody.
+    event = ingest_one(data_root, "icloud_calendar/rooms.ics", calendar_event())
     script(
         data_root,
-        dreaming=[{"write": TOPIC, "text": closed(entry)}, reporting(APPLIED)],
+        dreaming=[{"write": TOPIC, "text": closed(event)}, reporting(APPLIED)],
         dreaming_resume=REOPENED,
     )
 
@@ -1468,7 +1469,7 @@ def test_a_closure_citing_an_episode_the_owing_party_isnt_in_resumes_the_session
 
     _, resumed = sessions(data_root, "dreaming")
     told = " ".join(resumed["prompt"].split())
-    assert f"{TOPIC} closes a loop [[david-kim]] owes the owner, citing [ep:{entry}]" in told
+    assert f"{TOPIC} closes a loop [[david-kim]] owes the owner, citing [ep:{event}]" in told
     assert "has [[david-kim]] among its participants" in told
     assert "the owner's own note or chat" in told
     # It is told the line to write back.
@@ -1556,9 +1557,7 @@ def test_mail_from_an_organizations_domain_closes_a_loop_it_owes(data_root: Path
             subject="Contract",
         ),
     )
-    signed = hotel_pages()[TOPIC].replace(
-        CONTRACT, CONTRACT.replace("- [ ]", "- [x]") + f" · closed {days_ago(0)} [ep:{contract}]"
-    )
+    signed = hotel_pages()[TOPIC].replace(CONTRACT, closing(CONTRACT, contract))
     script(
         data_root,
         dreaming=[
@@ -1579,10 +1578,8 @@ def test_a_loop_the_owner_owes_closes_on_any_episode(data_root: Path):
     owed = ROOM_LIST.replace("[[david-kim]] → me", "me → [[david-kim]]")
     pages[TOPIC] = pages[TOPIC].replace(ROOM_LIST, owed)
     run_with_pages(data_root, pages)
-    entry = ingest_one(data_root, "icloud_calendar/rooms.ics", calendar_entry())
-    sent = pages[TOPIC].replace(
-        owed, owed.replace("- [ ]", "- [x]") + f" · closed {days_ago(0)} [ep:{entry}]"
-    )
+    event = ingest_one(data_root, "icloud_calendar/rooms.ics", calendar_event())
+    sent = pages[TOPIC].replace(owed, closing(owed, event))
     script(data_root, dreaming=[{"write": TOPIC, "text": sent}, reporting(APPLIED)])
 
     assert dream() == 0
@@ -1591,28 +1588,110 @@ def test_a_loop_the_owner_owes_closes_on_any_episode(data_root: Path):
     assert wiki_files(data_root)[TOPIC] == sent
 
 
-def test_a_closure_the_wiki_already_had_stands_when_dreaming_changes_its_page(data_root: Path):
-    entry = ingest_one(data_root, "icloud_calendar/rooms.ics", calendar_entry())
-    # Closed by a librarian run, which an episode from anyone may settle.
-    menu = (
-        f"- [x] [[david-kim]] → me: the menu · asked {days_ago(20)} [ep:{HOTEL}] · "
-        f"closed {days_ago(15)} [ep:{entry}]"
-    )
+MENU = f"- [ ] [[david-kim]] → me: the menu · asked {days_ago(40)} [ep:{HOTEL}]"
+"""A second loop Dave owes, which the hotel email opened too."""
+
+
+def two_loops(menu: str = MENU) -> dict[str, str]:
+    """The wedding pages with the `menu` loop after the room list's."""
     pages = wedding_pages()
     pages[TOPIC] = pages[TOPIC].replace(ROOM_LIST, f"{ROOM_LIST}\n{menu}")
+    return pages
+
+
+# What a session does to a closure a librarian run made, which an episode from anyone may
+# settle: the closed line as the session leaves it, given the line and the event it cites.
+OLD_CLOSURE_EDITS = {
+    "left as it was": lambda menu: menu,
+    "reworded": lambda menu: menu.replace("the menu", "the dinner menu"),
+    "dated another day": lambda menu: menu.replace(
+        f"closed {days_ago(15)}", f"closed {days_ago(14)}"
+    ),
+}
+
+
+@pytest.mark.parametrize("edit", OLD_CLOSURE_EDITS, ids=list(OLD_CLOSURE_EDITS))
+def test_a_closure_the_wiki_already_had_stands_when_dreaming_changes_its_page(
+    data_root: Path, edit: str
+):
+    event = ingest_one(data_root, "icloud_calendar/rooms.ics", calendar_event())
+    menu = closing(MENU, event, days=15)
+    pages = two_loops(menu)
     room_list = run_with_pages(data_root, pages)
-    both = pages[TOPIC].replace(
-        ROOM_LIST,
-        ROOM_LIST.replace("- [ ]", "- [x]") + f" · closed {days_ago(0)} [ep:{room_list}]",
-    )
-    # The session closes the other loop, and rewords this one's.
-    both = both.replace("the menu", "the dinner menu")
+    # The session closes the other loop, on mail Dave is in.
+    both = pages[TOPIC].replace(ROOM_LIST, closing(ROOM_LIST, room_list))
+    both = both.replace(menu, OLD_CLOSURE_EDITS[edit](menu))
     script(data_root, dreaming=[{"write": TOPIC, "text": both}, reporting(APPLIED)])
 
     assert dream() == 0
 
     assert len(sessions(data_root, "dreaming")) == 1
     assert wiki_files(data_root)[TOPIC] == both
+
+
+@pytest.mark.parametrize("menu_closed", [True, False], ids=["closed the same way", "open"])
+def test_a_closure_is_held_whatever_became_of_another_loop_the_same_episode_opened(
+    data_root: Path, menu_closed: bool
+):
+    event = ingest_one(data_root, "icloud_calendar/rooms.ics", calendar_event())
+    # A librarian run may have closed the menu's loop on the event: the room list's is no
+    # more closed by it for that.
+    pages = two_loops(closing(MENU, event, days=15) if menu_closed else MENU)
+    run_with_pages(data_root, pages)
+    others = [] if menu_closed else [{"candidate": "c02", "outcome": "dismissed"}]
+    script(
+        data_root,
+        dreaming=[
+            {
+                "write": TOPIC,
+                "text": pages[TOPIC].replace(ROOM_LIST, closing(ROOM_LIST, event, days=15)),
+            },
+            reporting(APPLIED, *others),
+        ],
+        dreaming_resume=[{"write": TOPIC, "text": pages[TOPIC]}, reporting(DISMISSED, *others)],
+    )
+
+    assert dream() == 0
+
+    _, resumed = sessions(data_root, "dreaming")
+    told = " ".join(resumed["prompt"].split())
+    assert f"{TOPIC} closes a loop [[david-kim]] owes the owner, citing [ep:{event}]" in told
+    # The line to write back is the room list's, not the other loop's.
+    assert f"Write the loop back open, as `{ROOM_LIST}`" in told
+    assert wiki_files(data_root)[TOPIC] == pages[TOPIC]
+
+
+def test_a_loop_naming_a_page_merged_away_in_the_run_closes_on_mail_from_the_page_that_took_it(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Dave has a page of his own, which lists no address, and owes the room list by it.
+    monkeypatch.setitem(LINKS, "Room list", ["dave", "david-kim", "wedding"])
+    owed = ROOM_LIST.replace("[[david-kim]]", "[[dave]]")
+    pages = {**wedding_pages(), "people/dave.md": DAVE}
+    pages[TOPIC] = pages[TOPIC].replace(ROOM_LIST, owed)
+    run_with_pages(data_root, pages)
+    merged = pages[PERSON].replace("## Notes\n", f"## Notes\nGoes by Dave [ep:{HOTEL}].\n")
+    # The session merges him into David Kim, whose page lists the address the hotel email
+    # came from, and closes the loop on that email.
+    sent = pages[TOPIC].replace(owed, closing(owed, HOTEL))
+    script(
+        data_root,
+        dreaming=[
+            {"write": "people/dave.md", "text": ""},
+            {"write": PERSON, "text": merged},
+            {"write": TOPIC, "text": sent},
+            reporting(
+                APPLIED,
+                {"candidate": "c02", "outcome": "applied", "pages": ["people/dave.md", PERSON]},
+            ),
+        ],
+    )
+
+    assert dream() == 0
+
+    assert len(sessions(data_root, "dreaming")) == 1
+    # The host rewrote the loop's link to the page that took the name.
+    assert wiki_files(data_root)[TOPIC] == sent.replace("[[dave]]", "[[david-kim|dave]]")
 
 
 def judging(kind: str) -> str:

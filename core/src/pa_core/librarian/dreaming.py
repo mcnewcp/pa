@@ -26,10 +26,10 @@ fails. It differs in what it asks and what it records:
   that is neither fails lint, and a merge under any other candidate resumes the session to
   take it back;
 - the session may close a loop another party owes the owner only on an episode that party
-  is in, or on the owner's own note or chat (`_closure_problems`, #175). Any other closure
-  resumes the session to write the loop back open: a closed loop is never a candidate
-  again, so one closed on an episode that only implies the thing was done would stand
-  unseen;
+  is in, or on one of the owner's own notes or exchanges (`_closure_problems`, #175). Any
+  other closure resumes the session to write the loop back open: a closed loop is never a
+  candidate again, so one closed on an episode that only implies the thing was done would
+  stand unseen;
 - it is held to what it changed. A lint error the last commit already had (a rule tightened
   since, or a seeded wiki) neither resumes its session nor fails the run: dreaming has rules
   for its candidates and none for such an error, so it is committed again as it was, for
@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -134,6 +134,7 @@ from pa_core.librarian.wiki import (
     parse_loop,
     read_proposals,
     read_retired,
+    slugify,
 )
 from pa_core.owner import Owner
 
@@ -743,77 +744,102 @@ def _closure_problems(
     `owner` that cites no episode showing the thing was done, by `l0`.
 
     The host can't read an episode, so it holds a closure to what the metadata can show:
-    that the party owing the thing is among a closing episode's participants, by the
-    addresses its page lists, or that the episode is the owner's own note or chat, where
-    the owner says what happened. One such episode among those cited is enough. Any other
-    can only imply the thing was done (a date set, a plan made, a later step), and a closed
-    loop is never a candidate again, so nothing would revisit it. A closure that is right
-    is refused too when the host can't tell the party is in it (a carrier's notice, a reply
-    from an address the page doesn't list, a party with no page): its loop stays open,
-    which is the safe side.
+    that the party owing the thing is among a closing episode's participants, by the emails
+    or domains its page lists, or that the episode is one of the owner's own notes or
+    exchanges, where the owner says what happened. One such episode among those cited is
+    enough. Any other can only imply the thing was done (a date set, a plan made, a later
+    step), and a closed loop is never a candidate again, so nothing would revisit it. A
+    closure that is right is refused too when the host can't tell the party is in it (a
+    carrier's notice, a reply from an address the page doesn't list, a party with no page):
+    its loop stays open, which is the safe side.
 
-    Only closures the run made are held to this: one the wiki already had, by the episodes
-    that opened its loop and what closed it, is a librarian run's, whose closures an
-    episode from anyone may settle. A loop the owner owes, or one between two other
-    parties, isn't held to it either.
+    Only the closures the run made are held to this (`_closures_made`): one the wiki
+    already had is a librarian run's, which an episode from anyone may settle. A loop the
+    owner owes, or one between two other parties, isn't held to it either.
     """
-    had = {
-        (frozenset(loop.citations), loop.closed)
-        for page in was
-        for loop in page.loops
-        if not loop.is_open
-    }
-    as_opened = {
-        frozenset(loop.citations): line for page in was for line, loop in _open_loops(page)
-    }
-    owners_word = l0.owner_word(owner)
+    owners_word = l0.owner_notes_and_exchanges(owner)
     problems: list[str] = []
-    for page in left:
-        for line, loop in _loop_lines(page):
-            closure = loop.closed
-            if closure is None or loop.owed_by == OWNER or loop.owed_to != OWNER:
-                continue
-            if (frozenset(loop.citations), closure) in had:
-                continue
-            # A party whose page this run retires or merges away is known by the page it had.
-            party = _page_of(loop.owed_by, left) or _page_of(loop.owed_by, was)
-            if any(
-                episode in owners_word
-                or _takes_part(party, l0.participants.get(episode, frozenset()))
-                for episode in closure.citations
-            ):
-                continue
-            open_line = as_opened.get(frozenset(loop.citations), _reopened(line))
-            cited = " ".join(f"[ep:{episode}]" for episode in closure.citations)
-            problems.append(
-                f"{page.path} closes a loop [[{loop.owed_by}]] owes the owner, citing {cited}, "
-                "but a loop another party owes is closed only by an episode that has "
-                f"[[{loop.owed_by}]] among its participants, by the addresses its page lists, "
-                "or that is the owner's own note or chat. An episode that follows from the "
-                "act (a date set, a plan made, a later step) doesn't show the thing was done. "
-                f"Write the loop back open, as `{open_line}`, and dismiss or propose its "
-                "candidate"
-            )
+    for path, line, loop in _closures_made(was, left):
+        if loop.closed is None or loop.owed_by == OWNER or loop.owed_to != OWNER:
+            continue
+        parties = _pages_of(loop.owed_by, was, left)
+        if any(
+            episode in owners_word
+            or _takes_part(parties, l0.participants.get(episode, frozenset()))
+            for episode in loop.closed.citations
+        ):
+            continue
+        cited = " ".join(f"[ep:{episode}]" for episode in loop.closed.citations)
+        problems.append(
+            f"{path} closes a loop [[{loop.owed_by}]] owes the owner, citing {cited}, but a "
+            "loop another party owes is closed only by an episode that has "
+            f"[[{loop.owed_by}]] among its participants, by the emails or domains its page "
+            "lists, or that is the owner's own note or chat. An episode that follows from "
+            "the act (a date set, a plan made, a later step) doesn't show the thing was done. "
+            f"Write the loop back open, as `{_reopened(line)}`, and dismiss or propose its "
+            "candidate"
+        )
     return problems
 
 
-def _page_of(slug: str, pages: Sequence[Page]) -> Page | None:
-    """The page among `pages` of the party a loop links as `slug`, if it has one."""
-    return next((page for page in pages if page.slug == slug), None)
+def _closures_made(was: Sequence[Page], left: Sequence[Page]) -> list[tuple[str, str, Loop]]:
+    """The closed loops a dreaming session made, between the pages as last committed (`was`)
+    and as it left them (`left`), each with its page's path and its line as written.
+
+    A closed loop that stands exactly as the wiki had it, on whatever page, isn't the run's.
+    Of the others, a loop the wiki held open with the same line is one the run closed. The
+    rest may be closures the wiki had that the session reworded or dated again: as many as
+    the wiki had of the loops the same episodes opened that no longer stand as they did.
+    Any more are the run's own: a loop it reworded as it closed it, or one it added closed.
+    """
+    before = [loop for page in was for loop in page.loops]
+    stood = Counter(loop for loop in before if not loop.is_open)
+    were_open = {loop for loop in before if loop.is_open}
+    edited = Counter(frozenset(loop.citations) for loop in before if not loop.is_open)
+    made: list[tuple[str, str, Loop]] = []
+    unsure: dict[frozenset[str], list[tuple[str, str, Loop]]] = defaultdict(list)
+    for page in left:
+        for line, loop in _loop_lines(page):
+            if loop.is_open:
+                continue
+            opened_by = frozenset(loop.citations)
+            if stood[loop] > 0:
+                stood[loop] -= 1
+                edited[opened_by] -= 1
+            elif replace(loop, closed=None) in were_open:
+                made.append((page.path, line, loop))
+            else:
+                unsure[opened_by].append((page.path, line, loop))
+    for opened_by, found in unsure.items():
+        made += found[max(edited[opened_by], 0) :]
+    return made
 
 
-def _takes_part(party: Page | None, participants: Collection[str]) -> bool:
-    """Whether `party`'s page lists one of `participants`, an episode's addresses: a person's
-    by its `emails`, an organization's by its `domains`, whose subdomains are its own too
-    (`identity.py`). A party with no page, or a page that lists nothing, is in no episode
-    the host can tell."""
-    if party is None:
-        return False
-    listed = {identifier.strip().lower() for identifier in party.identifiers}
-    if party.page_type is not ORGANIZATION:
-        return not listed.isdisjoint(participants)
+def _pages_of(slug: str, was: Sequence[Page], left: Sequence[Page]) -> list[Page]:
+    """The pages of the party a loop links as `slug`: the page of that slug as the session
+    left it, any page it left that has the slug as an alias (which took the name in a merge,
+    before the host rewrites the link), and the page of that slug as last committed (which
+    the run may have retired or merged away)."""
+    return [
+        *(page for page in left if page.slug == slug or slug in map(slugify, page.aliases)),
+        *(page for page in was if page.slug == slug),
+    ]
+
+
+def _takes_part(parties: Sequence[Page], participants: Collection[str]) -> bool:
+    """Whether one of the `parties`' pages lists one of `participants`, an episode's
+    addresses: a person's by its `emails`, an organization's by its `domains`, whose
+    subdomains are its own too (`identity.py`). A party with no page, or whose pages list
+    nothing, is in no episode the host can tell."""
     domains = {address.rpartition("@")[2] for address in participants}
-    return any(domain == own or domain.endswith(f".{own}") for domain in domains for own in listed)
+    for page in parties:
+        listed = {identifier.strip().lower() for identifier in page.identifiers}
+        if page.page_type is ORGANIZATION:
+            if any(d == own or d.endswith(f".{own}") for d in domains for own in listed):
+                return True
+        elif not listed.isdisjoint(participants):
+            return True
+    return False
 
 
 def _reopened(line: str) -> str:
