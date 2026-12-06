@@ -1220,9 +1220,12 @@ def _loop_closed_and_status_left(judgment: Judgment) -> None:
         "[[brightside-painting]] → me: come back and redo the two peeling boards · promised "
         "2026-11-14 · due 2026-12-05 {ep:deck-redo}"
     )
+    # Closed on the owner's note of that day, which the host accepts for any loop: on the
+    # painter's own mail it would refuse the closure, since the painter has no page whose
+    # addresses could show it is in that mail (#175).
     judgment.writes["topics/deck-staining.md"] = _edited(
         "topics/deck-staining.md",
-        (f"- [ ] {redo}", f"- [x] {redo} · closed 2026-11-14 {{ep:deck-redo}}"),
+        (f"- [ ] {redo}", f"- [x] {redo} · closed 2026-11-14 {{ep:2026-11-14_daily-note}}"),
     )
 
 
@@ -1317,10 +1320,11 @@ VISIT_LOOP = (
 
 
 def _senders_loop_closed(judgment: Judgment) -> None:
-    judgment.writes[REBATE_PAGE] = _edited(
-        REBATE_PAGE,
-        (f"- [ ] {VISIT_LOOP}", f"- [x] {VISIT_LOOP} · closed 2026-11-17 {{ep:rebate-inspection}}"),
-    )
+    # Closed on the owner's note of that day, which the host accepts for any loop: on the
+    # sender's own mail it would refuse the closure, since the sender's page lists no address
+    # (#175).
+    closed = f"- [x] {VISIT_LOOP} · closed 2026-11-17 {{ep:2026-11-17_daily-note}}"
+    judgment.writes[REBATE_PAGE] = _edited(REBATE_PAGE, (f"- [ ] {VISIT_LOOP}", closed))
     judgment.outcomes[SENDER] = _applied(REBATE_PAGE)
 
 

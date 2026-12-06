@@ -47,6 +47,11 @@ class L0Metadata:
     lowercase (`engagers`): what engagement is read from."""
     exchanges: frozenset[str] = frozenset()
     """The episodes that are chat exchanges with the assistant."""
+    participants: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    """For each episode that lists anyone, every participant's address, in lowercase, in
+    whatever part: who the episode is to, from, or with, as its source says."""
+    notes: frozenset[str] = frozenset()
+    """The episodes that are notes."""
 
     @classmethod
     def of(cls, envelopes: Iterable[Envelope]) -> L0Metadata:
@@ -54,16 +59,30 @@ class L0Metadata:
         addresses: set[str] = set()
         doers: dict[str, frozenset[str]] = {}
         exchanges: set[str] = set()
+        participants: dict[str, frozenset[str]] = {}
+        notes: set[str] = set()
         for envelope in envelopes:
             ids.add(envelope.episode_id)
-            addresses.update(
+            listed = frozenset(
                 p.identifier.strip().lower() for p in envelope.participants if "@" in p.identifier
             )
+            addresses.update(listed)
+            if listed:
+                participants[envelope.episode_id] = listed
             if who := engagers(envelope):
                 doers[envelope.episode_id] = who
             if envelope.kind is Kind.CHAT:
                 exchanges.add(envelope.episode_id)
-        return cls(frozenset(ids), frozenset(addresses), doers, frozenset(exchanges))
+            if envelope.kind is Kind.NOTE:
+                notes.add(envelope.episode_id)
+        return cls(
+            episode_ids=frozenset(ids),
+            addresses=frozenset(addresses),
+            engagers=doers,
+            exchanges=frozenset(exchanges),
+            participants=participants,
+            notes=frozenset(notes),
+        )
 
     def owner_episodes(self, owner: Owner) -> frozenset[str]:
         """The episodes that are `owner`'s own doing: those the owner sent, wrote, organized,
@@ -75,6 +94,12 @@ class L0Metadata:
     def owner_exchanges(self, owner: Owner) -> frozenset[str]:
         """The chat exchanges `owner` took part in: where the owner's own word is."""
         return self.exchanges & self.owner_episodes(owner)
+
+    def owner_notes_and_exchanges(self, owner: Owner) -> frozenset[str]:
+        """The episodes that are `owner`'s own account of things: the notes the owner wrote
+        and the chat exchanges the owner took part in. Not the owner's mail or calendar, which
+        say what the owner sent and booked, never what someone else did."""
+        return (self.notes | self.exchanges) & self.owner_episodes(owner)
 
     @property
     def domains(self) -> frozenset[str]:
