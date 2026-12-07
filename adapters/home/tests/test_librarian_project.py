@@ -175,16 +175,52 @@ def test_the_wiki_schema_gives_the_proposals_file_and_its_line_format():
     examples = [parse_proposal(line) for line in schema.splitlines()]
     shown = [proposal for proposal in examples if proposal is not None]
 
-    # The file is in the layout, with an example of an open proposal and of an answered one.
+    # Both files are in the layout, with an example of an open proposal and of an answered one.
     assert re.search(r"^proposals\.md ", layout[1], re.MULTILINE)
+    assert re.search(r"^proposals-answered\.md .* kept by the host$", layout[1], re.MULTILINE)
     assert [(p.id, p.kind, p.is_open) for p in shown] == [
         ("P12", "change", True),
         ("P9", "question", False),
     ]
     # An answered proposal cites the owner's answer last.
     assert shown[1].citations[-1].startswith("assistant_chat_")
-    # And a reader can find the open ones with one grep.
+    # And a reader can find the open ones with one grep, and the answered ones with another.
     assert "| `^- \\[ \\] P[0-9]+ · ` | `proposals.md` |" in schema
+    assert "| `^- \\[x\\] P[0-9]+ · ` | `proposals-answered.md` |" in schema
+
+
+def test_the_wiki_schema_keeps_the_answered_proposals_on_a_page_of_their_own():
+    schema = WIKI_SCHEMA.read_text()
+    proposals = re.search(r"^## Proposals\n(.*?)(?=^## )", schema, re.MULTILINE | re.DOTALL)
+    assert proposals is not None
+    said = " ".join(proposals[1].split())
+
+    # Each file has one meaning, a title of its own, and no sections.
+    for rule in (
+        "`proposals.md` holds the open proposals",
+        "exactly `# Proposals`",
+        "`proposals-answered.md` holds the answered proposals, the latest answer first",
+        "exactly `# Answered proposals`",
+        "no sections and no other text",
+        # The host keeps the answered page, and a wiki with nothing answered has none.
+        "The host writes it, and nothing else does",
+        "A wiki with no answered proposal has no such file",
+        # An answer is written where the line stands, and the host moves the line.
+        "the line is checked where it stands",
+        "The host then moves the answered line to `proposals-answered.md`",
+        "within a day the highest id first",
+        # Nothing is asked twice, and no id is given out twice.
+        "the highest in both files",
+        "a declined one included",
+    ):
+        assert rule in said, rule
+    # Each example stands in the file it belongs to.
+    examples = re.findall(r"^```\n(# [^\n]+)\n\n(- \[.\] P\d+ )", proposals[1], re.MULTILINE)
+    assert examples == [("# Proposals", "- [ ] P12 "), ("# Answered proposals", "- [x] P9 ")]
+    # A link by the answered page's name goes to the file, so no page takes it.
+    assert "No page is named `index`, `proposals`, `proposals-answered`, or `retired`" in " ".join(
+        schema.split()
+    )
 
 
 def test_the_wiki_schema_gives_the_retired_file_and_its_line_format():

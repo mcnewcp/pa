@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from pa_core.librarian.wiki import open_proposals, read_proposals
 from pa_core.normalizers.assistant_chat import encode_exchange, exchange_episode_id
 from pa_home.cli import main
 from pa_home.git_wiki import GitWikiRepository
@@ -195,6 +196,8 @@ def flag(argv: list[str], name: str) -> str:
 TODAY = days_ago(0)
 DAVID, DAVE, TOPIC = "people/david-kim.md", "people/dave.md", "topics/wedding.md"
 PROPOSALS = "proposals.md"
+ANSWERED_PAGE = "proposals-answered.md"
+"""The answered page: where the host files a proposal once the owner's answer is applied."""
 
 
 def loop(what: str = "the room list", opened: int = 1) -> str:
@@ -337,9 +340,28 @@ EARLIER = answered(
 """A proposal the owner answered before, as that week's run left it."""
 
 
-def proposals_file(*opened: str, answered: tuple[str, ...] = (EARLIER,)) -> str:
-    """`proposals.md` holding the `opened` lines under Open and the `answered` ones under
-    Answered: the earlier answer alone, unless given."""
+def proposals_page(*lines: str) -> str:
+    """`proposals.md` in its layout: its title, then `lines`, the open proposals."""
+    return "\n".join(["# Proposals", *(("", *lines) if lines else ())]) + "\n"
+
+
+def answered_page(*lines: str) -> str:
+    """`proposals-answered.md` as the host writes it: its title, then `lines`, the answered
+    proposals."""
+    return "\n".join(["# Answered proposals", "", *lines]) + "\n"
+
+
+def proposal_files(*opened: str, answered: tuple[str, ...] = (EARLIER,)) -> dict[str, str]:
+    """The wiki's proposals: the `opened` ones on the proposals page and the `answered` ones on
+    the answered page (the earlier answer alone, unless given), which a wiki with nothing
+    answered doesn't have."""
+    files = {PROPOSALS: proposals_page(*opened)}
+    return files | ({ANSWERED_PAGE: answered_page(*answered)} if answered else {})
+
+
+def old_layout(*opened: str, answered: tuple[str, ...] = (EARLIER,)) -> str:
+    """`proposals.md` as it was before the answered page (#182): the `opened` lines under Open
+    and the `answered` ones under Answered, the earlier answer alone unless given."""
     return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", *answered, ""])
 
 
@@ -361,7 +383,7 @@ def gift() -> dict[str, bytes]:
 def test_consolidation_is_given_the_open_proposals(data_root: Path):
     run_with_pages(data_root)
     second = proposal(3, "Is [[dave]] invited to the wedding?", kind="question")
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal(), second)})
+    commit_by_hand(data_root, proposal_files(proposal(), second))
     ingest(data_root, gift())
     script(data_root)
 
@@ -386,15 +408,22 @@ def test_consolidation_is_given_the_open_proposals(data_root: Path):
         },
     ]
     assert f"`{data_root / 'wiki' / PROPOSALS}`" in session["prompt"]
+    # It resolves a proposal where its line stands; filing the line is the host's.
+    prompt = " ".join(session["prompt"].split())
+    assert "check its box where its line stands" in prompt
+    assert f"the host moves an answered line to `{data_root / 'wiki' / ANSWERED_PAGE}`" in prompt
+    assert "## Answered" not in prompt
     # The observations and the reference counts are still the phase's own inputs.
     assert len(session["inputs"]) == 2
     # Nothing was answered, so the file is as it was.
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal(), second)
+    files = wiki_files(data_root)
+    assert files[PROPOSALS] == proposals_page(proposal(), second)
+    assert files[ANSWERED_PAGE] == answered_page(EARLIER)
 
 
 def test_a_wiki_with_nothing_open_gives_consolidation_no_proposals(data_root: Path):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file()})
+    commit_by_hand(data_root, proposal_files())
     ingest(data_root, gift())
     script(data_root)
 
@@ -433,9 +462,9 @@ def merged() -> list[dict]:
 
 
 def resolving(*lines: str, opened: tuple[str, ...] = ()) -> dict:
-    """The stand-in's action leaving `proposals.md` with `lines` answered, after the earlier
-    answer, and `opened` still open."""
-    return {"write": PROPOSALS, "text": proposals_file(*opened, answered=(EARLIER, *lines))}
+    """The stand-in's action resolving proposals in place: `proposals.md` with `lines`, each
+    an open proposal's line answered, beside the `opened` ones still open."""
+    return {"write": PROPOSALS, "text": proposals_page(*opened, *lines)}
 
 
 ACCEPTED = answered(proposal(), "accepted", ANSWER)
@@ -452,7 +481,7 @@ def test_a_run_whose_batch_holds_the_owners_answer_commits_the_proposal_as_answe
     data_root: Path,
 ):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, proposal_files(proposal()))
     history = commit_messages(data_root)
     ingest(data_root, answer())
     script(data_root, consolidation=[*merged(), resolving(ACCEPTED)])
@@ -465,18 +494,20 @@ def test_a_run_whose_batch_holds_the_owners_answer_commits_the_proposal_as_answe
     assert exchange["owner_turns"] == ["On P1: yes, Dave is David Kim. Same person."]
     session = sessions(data_root, "consolidation")[-1]
     assert [asked["id"] for asked in session["proposals"]] == ["P1"]
-    # One commit: the proposal under Answered, citing the exchange last, and the answer applied.
+    # One commit: the proposal on the answered page, citing the exchange last, and the answer
+    # applied.
     assert commit_messages(data_root)[1:] == history
     files = wiki_files(data_root)
     assert DAVE not in files
     assert f"Goes by Dave, by the owner's word [ep:{ANSWER}]." in files[DAVID]
-    [resolved] = [line for line in files[PROPOSALS].splitlines() if "P1 ·" in line]
     # The host rewrote the link to the page that was merged away, as it does everywhere.
-    assert resolved == (
+    resolved = (
         "- [x] P1 · change · Are [[david-kim|dave]] and [[david-kim]] the same person? · "
         f"proposed {days_ago(3)} · accepted {TODAY} [ep:{HOTEL}] [ep:{ANSWER}]"
     )
-    assert files[PROPOSALS].index("## Answered") < files[PROPOSALS].index(resolved)
+    assert files[ANSWERED_PAGE] == answered_page(resolved, EARLIER)
+    # The proposals page is the owner's list of what is waiting, and nothing is.
+    assert files[PROPOSALS] == "# Proposals\n"
     assert index_opening(data_root) == ["# Index", "", "Open proposals: 0", ""]
     assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
     # The next run is given nothing to resolve.
@@ -508,7 +539,7 @@ def said_of_david(exchange: str) -> dict:
 def test_the_owners_answer_to_a_proposal_doesnt_engage_the_page_it_is_about(data_root: Path):
     # David Kim only ever wrote to the owner, so his page is unengaged.
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(CLOSE)})
+    commit_by_hand(data_root, proposal_files(CLOSE))
     ingest(data_root, answer("On P1: yes, close it."))
     script(
         data_root,
@@ -528,7 +559,7 @@ def test_the_owners_answer_to_a_proposal_doesnt_engage_the_page_it_is_about(data
 
 def test_an_exchange_that_answers_no_proposal_engages_what_it_links(data_root: Path):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(CLOSE)})
+    commit_by_hand(data_root, proposal_files(CLOSE))
     ingest(data_root, answer("Not sure about P1. David is a friend, though: keep his page."))
     script(data_root, observation=[{"observe": True, "links": LINKS}, said_of_david(ANSWER)])
     assert run_librarian() == 0
@@ -550,10 +581,10 @@ ONLY_BY_RESOLVING = (
 )
 
 # What a consolidation whose batch holds the owner's answer to P1 does to `proposals.md` (P1 and
-# P3 open, P2 answered), and what the failed run says.
+# P3 open; P2, answered, is on the answered page), and what the failed run says.
 NOT_RESOLVING = {
     "a proposal added": (
-        {"write": PROPOSALS, "text": proposals_file(proposal(), INVITED, NEW)},
+        {"write": PROPOSALS, "text": proposals_page(proposal(), INVITED, NEW)},
         "P4 was added: proposals are added by dreaming alone",
     ),
     "a proposal added beside the resolution": (
@@ -571,17 +602,6 @@ NOT_RESOLVING = {
     "an open proposal removed": (
         resolving(ACCEPTED),
         f"P3 was removed: put its line back as it was: `{INVITED}`",
-    ),
-    "an answered proposal changed": (
-        {
-            "write": PROPOSALS,
-            "text": proposals_file(INVITED, answered=(EARLIER.replace(HOTEL, ANSWER), ACCEPTED)),
-        },
-        f"P2 was changed: put its line back as it was: `{EARLIER}`",
-    ),
-    "an answered proposal removed": (
-        {"write": PROPOSALS, "text": proposals_file(INVITED, answered=(ACCEPTED,))},
-        f"P2 was removed: put its line back as it was: `{EARLIER}`",
     ),
     "the proposal reworded as it is resolved": (
         resolving(ACCEPTED.replace("the same person", "one person"), opened=(INVITED,)),
@@ -602,7 +622,7 @@ NOT_RESOLVING = {
     "the file rewritten with nothing resolved": (
         {
             "write": PROPOSALS,
-            "text": proposals_file(proposal(), INVITED).replace("# Proposals", "# Questions"),
+            "text": proposals_page(proposal(), INVITED).replace("# Proposals", "# Questions"),
         },
         "no proposal was resolved",
     ),
@@ -618,7 +638,7 @@ def test_a_consolidation_that_changes_the_proposals_other_than_by_resolving_one_
     data_root: Path, capsys, change: str
 ):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal(), INVITED)})
+    commit_by_hand(data_root, proposal_files(proposal(), INVITED))
     before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
     ingest(data_root, answer())
     action, reason = NOT_RESOLVING[change]
@@ -645,14 +665,14 @@ def test_the_control_for_those_failures_resolving_one_of_two_open_proposals_comm
     data_root: Path,
 ):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal(), INVITED)})
+    commit_by_hand(data_root, proposal_files(proposal(), INVITED))
     ingest(data_root, answer())
     script(data_root, consolidation=[*merged(), resolving(ACCEPTED, opened=(INVITED,))])
 
     assert run_librarian() == 0
 
-    lines = wiki_files(data_root)[PROPOSALS].splitlines()
-    assert lines[lines.index("## Open") + 1] == INVITED.replace("[[dave]]", "[[david-kim|dave]]")
+    still_open = INVITED.replace("[[dave]]", "[[david-kim|dave]]")
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(still_open)
     assert index_opening(data_root)[2] == "Open proposals: 1, in [[proposals]]"
 
 
@@ -679,7 +699,7 @@ def test_lint_fails_an_answered_proposal_whose_last_citation_isnt_the_owners_cha
     data_root: Path, cited: str
 ):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, proposal_files(proposal()))
     ingest(data_root, answer())
     last = episode(data_root, NOT_THE_OWNERS_CHAT[cited])
     script(
@@ -694,10 +714,10 @@ def test_lint_fails_an_answered_proposal_whose_last_citation_isnt_the_owners_cha
     assert "--resume" not in started["argv"]
     assert flag(resumed["argv"], "--resume") == "session-1"
     assert (
-        f"{PROPOSALS}:7: P1 is answered, but its last citation, {last}, isn't one of the owner's "
+        f"{PROPOSALS}:3: P1 is answered, but its last citation, {last}, isn't one of the owner's "
         "chat exchanges: only the owner's answer in chat resolves a proposal, cited last"
     ) in resumed["prompt"]
-    assert f"[ep:{HOTEL}] [ep:{ANSWER}]" in wiki_files(data_root)[PROPOSALS]
+    assert f"[ep:{HOTEL}] [ep:{ANSWER}]" in wiki_files(data_root)[ANSWERED_PAGE]
     assert "Consolidation-Resumes: 1" in commit_messages(data_root)[0]
 
 
@@ -705,7 +725,7 @@ def test_a_proposal_resolved_without_the_owners_chat_after_two_resumes_discards_
     data_root: Path, capsys
 ):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, proposal_files(proposal()))
     before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
     # Mail saying they are one person is evidence for a page, never an answer to the proposal.
     ingest(data_root, gift())
@@ -724,7 +744,7 @@ def test_a_proposal_resolved_without_the_owners_chat_after_two_resumes_discards_
 
 
 NOT_THIS_BATCHS = (
-    f"{PROPOSALS}:7: P1 is newly answered, but its last citation, {EARLIER_CHAT}, isn't one of "
+    f"{PROPOSALS}:3: P1 is newly answered, but its last citation, {EARLIER_CHAT}, isn't one of "
     "the owner's exchanges in this run's batch"
 )
 """What the host says of a proposal resolved from an exchange an earlier run already took."""
@@ -734,7 +754,7 @@ def test_a_proposal_resolved_from_an_exchange_of_an_earlier_batch_resumes_the_se
     data_root: Path,
 ):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, proposal_files(proposal()))
     ingest(data_root, answer())
     # The earlier exchange is the owner's, and answered another proposal weeks ago.
     stale = resolving(answered(proposal(), "accepted", EARLIER_CHAT))
@@ -750,14 +770,14 @@ def test_a_proposal_resolved_from_an_exchange_of_an_earlier_batch_resumes_the_se
     assert "--resume" not in started["argv"]
     assert flag(resumed["argv"], "--resume") == "session-1"
     assert NOT_THIS_BATCHS in resumed["prompt"]
-    assert f"[ep:{HOTEL}] [ep:{ANSWER}]" in wiki_files(data_root)[PROPOSALS]
+    assert f"[ep:{HOTEL}] [ep:{ANSWER}]" in wiki_files(data_root)[ANSWERED_PAGE]
     # The proposal that exchange did answer, in its own batch, stands as it was.
-    assert EARLIER in wiki_files(data_root)[PROPOSALS]
+    assert EARLIER in wiki_files(data_root)[ANSWERED_PAGE]
 
 
 def test_a_night_without_the_owners_answer_resolves_no_proposal(data_root: Path):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, proposal_files(proposal()))
     before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
     # Mail came, and no exchange: a session swayed by it has no answer of this batch to cite.
     ingest(data_root, gift())
@@ -773,9 +793,9 @@ def test_a_night_without_the_owners_answer_resolves_no_proposal(data_root: Path)
     assert commit_messages(data_root) == history
 
 
-def test_a_proposal_copied_under_answered_and_left_open_resumes_the_session(data_root: Path):
+def test_a_proposal_resolved_in_a_copy_and_left_open_too_resumes_the_session(data_root: Path):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, proposal_files(proposal()))
     ingest(data_root, answer())
     script(
         data_root,
@@ -786,13 +806,15 @@ def test_a_proposal_copied_under_answered_and_left_open_resumes_the_session(data
     assert run_librarian() == 0
 
     resumed = sessions(data_root, "consolidation")[-1]
-    assert f"{PROPOSALS}:8: P1 is already the id of the proposal on line 4" in resumed["prompt"]
-    assert wiki_files(data_root)[PROPOSALS].count("P1 ·") == 1
+    assert f"{PROPOSALS}:4: P1 is already the id of the proposal on line 3" in resumed["prompt"]
+    files = wiki_files(data_root)
+    assert "P1 ·" not in files[PROPOSALS]
+    assert files[ANSWERED_PAGE].count("P1 ·") == 1
 
 
 STARTED = {
-    "holding a proposal": (proposals_file(NEW, answered=()), "P4 was added"),
-    "holding none": (proposals_file(answered=()), "no proposal was resolved"),
+    "holding a proposal": (proposals_page(NEW), "P4 was added"),
+    "holding none": (proposals_page(), "no proposal was resolved"),
 }
 
 
@@ -839,25 +861,25 @@ ANSWERS = {
 
 
 @pytest.mark.parametrize("kind", ANSWERS, ids=list(ANSWERS))
-def test_a_proposal_is_resolved_in_its_kinds_words_and_stays_in_the_file(
+def test_a_proposal_is_resolved_in_its_kinds_words_and_kept_on_the_answered_page(
     data_root: Path, kind: str
 ):
     asked, said, how, applied = ANSWERS[kind]
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(asked)})
+    commit_by_hand(data_root, proposal_files(asked))
     ingest(data_root, answer(said))
     resolved = answered(asked, how, ANSWER)
     script(data_root, consolidation=[*applied, resolving(resolved)])
 
     assert run_librarian() == 0
 
-    kept = wiki_files(data_root)[PROPOSALS].splitlines()
-    assert f"· {how} {TODAY} " in kept[kept.index("## Answered") + 2]
+    kept = wiki_files(data_root)[ANSWERED_PAGE].splitlines()
+    assert f"· {how} {TODAY} " in kept[2]
     # A declined proposal is kept like any other, so dreaming can see it was asked, and the id
-    # it took is never given out again.
+    # it took is never given out again. The newest answer is first.
     assert [line.split(" · ")[0] for line in kept if line.startswith("- ")] == [
-        "- [x] P2",
         "- [x] P1",
+        "- [x] P2",
     ]
 
 
@@ -870,7 +892,7 @@ def test_an_accepted_proposal_to_close_lapsed_loops_closes_them_citing_the_owner
     stale = (loop("the room list", 40), loop("the menu", 40))
     run_with_pages(data_root, pages(*stale))
     asked = proposal(text=LAPSED)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(asked)})
+    commit_by_hand(data_root, proposal_files(asked))
     ingest(data_root, answer("On P1: yes, close them both."))
     # A lapsed loop is a closed loop: checked, with the day and the owner's answer.
     closed = pages(
@@ -897,9 +919,462 @@ def test_an_accepted_proposal_to_close_lapsed_loops_closes_them_citing_the_owner
         line.startswith("- [x] ") and line.endswith(f"· closed {TODAY} [ep:{ANSWER}]")
         for line in loops
     )
-    assert f"· accepted {TODAY} [ep:{HOTEL}] [ep:{ANSWER}]" in files[PROPOSALS]
+    assert f"· accepted {TODAY} [ep:{HOTEL}] [ep:{ANSWER}]" in files[ANSWERED_PAGE]
     # Closed, they are no longer lint's to warn about.
     assert "a loop open" not in commit_messages(data_root)[0]
+
+
+ROOM_LIST = proposal(text="Did [[david-kim]] get the room list?", kind="question")
+"""An open question, whose answer changes no page and merges none: nothing rewrites its line."""
+
+
+def test_a_proposal_answered_in_the_batch_leaves_the_proposals_page_for_the_answered_page(
+    data_root: Path, capsys
+):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, proposal_files(ROOM_LIST, INVITED))
+    history = commit_messages(data_root)
+    ingest(data_root, answer("On P1: he did, he wrote back on Monday."))
+    resolved = answered(ROOM_LIST, "answered", ANSWER)
+    # Consolidation resolves the proposal where it stands, and moves nothing.
+    script(data_root, consolidation=[resolving(resolved, opened=(INVITED,))])
+
+    assert run_librarian() == 0
+
+    files = wiki_files(data_root)
+    # The owner's page holds what is still waiting, and the host filed the answered line
+    # first on the answered page, exactly as consolidation wrote it.
+    assert files[PROPOSALS] == proposals_page(INVITED)
+    assert files[ANSWERED_PAGE] == answered_page(resolved, EARLIER)
+    # The index and the status count what is open, as they did.
+    assert index_opening(data_root)[2] == "Open proposals: 1, in [[proposals]]"
+    capsys.readouterr()
+    assert main(["status"]) == 0
+    assert "proposals: 1 open\n" in capsys.readouterr().out
+    # All in the run's one commit.
+    assert commit_messages(data_root)[1:] == history
+    changed = git(data_root, "show", "--format=", "--name-only", "HEAD").split()
+    assert {PROPOSALS, ANSWERED_PAGE} <= set(changed)
+    assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
+
+
+def earlier_answer(number: int, text: str, *, days: int) -> str:
+    """A question the owner answered `days` days ago, as that week's run left it."""
+    asked = proposal(number, text, kind="question")
+    return answered(asked, "answered", EARLIER_CHAT, day=days_ago(days))
+
+
+LAST_WEEKS = (
+    EARLIER,
+    earlier_answer(5, "Is [[wedding]] still on Oct 24?", days=9),
+    earlier_answer(4, "Is [[dave]] the best man?", days=2),
+)
+"""Answers of two earlier days, in the order the old layout kept them: as they came."""
+
+
+def test_the_answered_page_lists_the_newest_answer_first_then_the_highest_id(data_root: Path):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(ROOM_LIST, answered=LAST_WEEKS)})
+    ingest(data_root, answer("On P1: he did, he wrote back on Monday."))
+    resolved = answered(ROOM_LIST, "answered", ANSWER)
+    script(data_root, consolidation=[resolving(resolved)])
+
+    assert run_librarian() == 0
+
+    second, fifth, fourth = LAST_WEEKS
+    # Today's answer, then the one of two days ago, then the two of one day, P5 before P2.
+    assert wiki_files(data_root)[ANSWERED_PAGE] == answered_page(resolved, fourth, fifth, second)
+
+
+def test_a_wiki_with_nothing_answered_has_no_answered_page(data_root: Path):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(proposal(), answered=())})
+    ingest(data_root, gift())
+    script(data_root)
+
+    assert run_librarian() == 0
+
+    files = wiki_files(data_root)
+    assert files[PROPOSALS] == proposals_page(proposal())
+    assert ANSWERED_PAGE not in files
+
+
+def test_a_wiki_that_has_asked_nothing_has_neither_file(data_root: Path):
+    run_with_pages(data_root)
+    ingest(data_root, gift())
+    script(data_root)
+
+    assert run_librarian() == 0
+
+    files = wiki_files(data_root)
+    assert PROPOSALS not in files
+    assert ANSWERED_PAGE not in files
+
+
+def test_a_run_brings_a_wiki_in_the_old_layout_to_the_new_in_its_commit(data_root: Path):
+    run_with_pages(data_root)
+    written = old_layout(proposal(), INVITED, answered=LAST_WEEKS)
+    commit_by_hand(data_root, {PROPOSALS: written})
+    history = commit_messages(data_root)
+
+    # A night with nothing new does nothing, as ever: the old layout waits for a batch.
+    assert run_librarian() == 0
+    assert wiki_files(data_root)[PROPOSALS] == written
+    assert commit_messages(data_root) == history
+
+    ingest(data_root, gift())
+    script(data_root)
+    assert run_librarian() == 0
+
+    # Consolidation was given the open proposals, as from any wiki.
+    session = sessions(data_root, "consolidation")[-1]
+    assert [proposal["id"] for proposal in session["proposals"]] == ["P1", "P3"]
+    second, fifth, fourth = LAST_WEEKS
+    files = wiki_files(data_root)
+    # The section headings are gone, and every answered line is on the answered page.
+    assert files[PROPOSALS] == proposals_page(proposal(), INVITED)
+    assert files[ANSWERED_PAGE] == answered_page(fourth, fifth, second)
+    assert index_opening(data_root)[2] == "Open proposals: 2, in [[proposals]]"
+    assert commit_messages(data_root)[1:] == history
+    changed = git(data_root, "show", "--format=", "--name-only", "HEAD").split()
+    assert {PROPOSALS, ANSWERED_PAGE} <= set(changed)
+    assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
+
+    # Filing a wiki that is filed changes nothing: the next run leaves both files alone.
+    ingest(data_root, {"gmail/menu.eml": email(message_id="wedding-0004@example.net")})
+    script(data_root)
+    assert run_librarian() == 0
+    assert {path: wiki_files(data_root)[path] for path in (PROPOSALS, ANSWERED_PAGE)} == {
+        path: files[path] for path in (PROPOSALS, ANSWERED_PAGE)
+    }
+    changed = git(data_root, "show", "--format=", "--name-only", "HEAD").split()
+    assert not {PROPOSALS, ANSWERED_PAGE} & set(changed)
+
+
+def test_a_failed_run_leaves_the_old_layout_as_it_was(data_root: Path, capsys):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(proposal(), INVITED)})
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    ingest(data_root, answer())
+    # The session resolves P1 well, and writes a file no session may.
+    stray = {"write": "notes.md", "text": "Remember the gift.\n"}
+    script(data_root, consolidation=[*merged(), resolving(ACCEPTED, opened=(INVITED,)), stray])
+    capsys.readouterr()
+
+    assert run_librarian() != 0
+
+    assert "the consolidation session changed notes.md" in run_error(data_root)
+    # Nothing the host filed before the session is kept either.
+    assert tree_state(data_root / "wiki") == before
+    assert ANSWERED_PAGE not in wiki_files(data_root)
+    assert commit_messages(data_root) == history
+
+
+THE_HOSTS_ALONE = (
+    f"{ANSWERED_PAGE}: this session changed the answered page, which the host alone writes"
+)
+"""What the host says of a session that changed the answered page."""
+
+
+def filing_it_itself() -> list[dict]:
+    """What a consolidation does that moves P1's line to the answered page itself, as the host
+    would have: the proposals are all there, and the answered page is no longer the host's."""
+    return [
+        {"write": PROPOSALS, "text": proposals_page(INVITED)},
+        {"write": ANSWERED_PAGE, "text": answered_page(ACCEPTED, EARLIER)},
+    ]
+
+
+def test_a_session_that_changed_the_answered_page_is_resumed_and_then_fails_the_run(
+    data_root: Path, capsys
+):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, proposal_files(proposal(), INVITED))
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    ingest(data_root, answer())
+    script(
+        data_root,
+        consolidation=[*merged(), *filing_it_itself()],
+        consolidation_resume=filing_it_itself(),
+    )
+    capsys.readouterr()
+
+    assert run_librarian() != 0
+
+    started, *resumed = sessions(data_root, "consolidation")[1:]
+    assert "--resume" not in started["argv"]
+    assert len(resumed) == 2
+    assert all(THE_HOSTS_ALONE in session["prompt"] for session in resumed)
+    error = run_error(data_root)
+    assert "the consolidation session left 1 lint errors after 2 resumes" in error
+    assert THE_HOSTS_ALONE in error
+    assert tree_state(data_root / "wiki") == before
+    assert commit_messages(data_root) == history
+
+
+def test_a_session_resumed_for_changing_the_answered_page_can_put_it_back(data_root: Path):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, proposal_files(proposal(), INVITED))
+    ingest(data_root, answer())
+    script(
+        data_root,
+        consolidation=[*merged(), *filing_it_itself()],
+        consolidation_resume=[
+            {"write": ANSWERED_PAGE, "text": answered_page(EARLIER)},
+            resolving(ACCEPTED, opened=(INVITED,)),
+        ],
+    )
+
+    assert run_librarian() == 0
+
+    assert "Consolidation-Resumes: 1" in commit_messages(data_root)[0]
+    # The host filed the line the session resolved in place.
+    lines = wiki_files(data_root)[ANSWERED_PAGE].splitlines()
+    assert [line.split(" · ")[0] for line in lines[2:]] == ["- [x] P1", "- [x] P2"]
+
+
+# What a consolidation that resolves P1 well does to the answered page, which holds P2, and
+# what the failed run says: no proposal vanishes, from either file.
+HISTORY_LOST = {
+    "an answered proposal removed": (
+        {"write": ANSWERED_PAGE, "text": "# Answered proposals\n"},
+        f"P2 was removed: put its line back as it was: `{EARLIER}`",
+    ),
+    "the answered page removed": (
+        {"delete": ANSWERED_PAGE},
+        f"P2 was removed: put its line back as it was: `{EARLIER}`",
+    ),
+    "an answered proposal changed": (
+        {"write": ANSWERED_PAGE, "text": answered_page(EARLIER.replace(HOTEL, ANSWER))},
+        f"P2 was changed: put its line back as it was: `{EARLIER}`",
+    ),
+}
+
+
+@pytest.mark.parametrize("lost", HISTORY_LOST, ids=list(HISTORY_LOST))
+def test_a_proposal_missing_from_both_files_after_a_session_fails_the_run(
+    data_root: Path, capsys, lost: str
+):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, proposal_files(proposal(), INVITED))
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    ingest(data_root, answer())
+    action, reason = HISTORY_LOST[lost]
+    script(data_root, consolidation=[*merged(), resolving(ACCEPTED, opened=(INVITED,)), action])
+    capsys.readouterr()
+
+    assert run_librarian() != 0
+
+    error = run_error(data_root)
+    assert reason in error
+    assert ONLY_BY_RESOLVING in error
+    # It fails at once, as a proposal gone from the proposals page does.
+    assert len(sessions(data_root, "consolidation")) == 2
+    assert tree_state(data_root / "wiki") == before
+    assert commit_messages(data_root) == history
+
+
+def revert(data_root: Path, commit: str = "HEAD") -> None:
+    """The owner's plain `git revert` of one of the wiki's commits."""
+    subprocess.run(
+        [
+            "git",
+            f"--git-dir={data_root / 'wiki.git'}",
+            f"--work-tree={data_root / 'wiki'}",
+            "-c",
+            "user.name=Argus McNevans",
+            "-c",
+            "user.email=argus@example.com",
+            "revert",
+            "--no-edit",
+            commit,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
+def test_reverting_a_run_puts_its_answered_lines_back_as_open(data_root: Path):
+    run_with_pages(data_root)
+    committed = proposal_files(proposal(), INVITED)
+    commit_by_hand(data_root, committed)
+    ingest(data_root, answer())
+    script(data_root, consolidation=[*merged(), resolving(ACCEPTED, opened=(INVITED,))])
+    assert run_librarian() == 0
+    assert "P1 ·" in wiki_files(data_root)[ANSWERED_PAGE]
+
+    revert(data_root)
+
+    files = wiki_files(data_root)
+    assert {path: files[path] for path in committed} == committed
+    # The answer is the reverted run's to apply again: its exchange is new once more, and
+    # consolidation is given P1 as open.
+    script(data_root)
+    assert run_librarian() == 0
+    assert [e["id"] for e in sessions(data_root, "observation")[-1]["episodes"]] == [ANSWER]
+    asked_again = sessions(data_root, "consolidation")[-1]["proposals"]
+    assert [proposal["id"] for proposal in asked_again] == ["P1", "P3"]
+
+
+def test_reverting_the_run_that_started_the_answered_page_takes_the_page_with_it(
+    data_root: Path,
+):
+    run_with_pages(data_root)
+    committed = old_layout(proposal(), answered=())
+    commit_by_hand(data_root, {PROPOSALS: committed})
+    ingest(data_root, answer())
+    script(data_root, consolidation=[*merged(), resolving(ACCEPTED)])
+    assert run_librarian() == 0
+    assert ANSWERED_PAGE in wiki_files(data_root)
+
+    revert(data_root)
+
+    files = wiki_files(data_root)
+    assert files[PROPOSALS] == committed
+    assert ANSWERED_PAGE not in files
+
+
+def write_wiki(tree: Path, files: dict[str, str]) -> Path:
+    tree.mkdir()
+    for path, text in files.items():
+        (tree / path).write_text(text)
+    return tree
+
+
+def test_reading_proposals_returns_the_same_from_a_wiki_in_either_layout(tmp_path: Path):
+    old = write_wiki(
+        tmp_path / "old", {PROPOSALS: old_layout(proposal(), INVITED, answered=LAST_WEEKS)}
+    )
+    new = write_wiki(
+        tmp_path / "new", proposal_files(proposal(), INVITED, answered=LAST_WEEKS[::-1])
+    )
+
+    read = {layout: read_proposals(tree) for layout, tree in (("old", old), ("new", new))}
+
+    for found in read.values():
+        assert [(p.id, p.is_open) for p in sorted(found, key=lambda p: p.number)] == [
+            ("P1", True),
+            ("P2", False),
+            ("P3", True),
+            ("P4", False),
+            ("P5", False),
+        ]
+    assert set(read["old"]) == set(read["new"])
+    assert open_proposals(old) == open_proposals(new)
+    assert [proposal.line for proposal in open_proposals(new)] == [proposal(), INVITED]
+
+
+# What an answered page holds that it may not, committed by hand beside a proposals page
+# holding P1 and P3, and what lint says of it.
+NOT_HISTORY = {
+    "an open proposal": (
+        answered_page(EARLIER, NEW),
+        f"{ANSWERED_PAGE}:4: P4 is open: the answered page holds only answered proposals",
+    ),
+    "a section heading": (
+        answered_page(EARLIER) + "\n## Declined\n",
+        f"{ANSWERED_PAGE}:5: a section heading: the answered page holds only its title, "
+        "`# Answered proposals`, and answered proposal lines",
+    ),
+    "an id the proposals page holds too": (
+        answered_page(EARLIER, answered(INVITED, "answered", EARLIER_CHAT)),
+        f"{PROPOSALS}:4: P3 is already the id of the proposal on line 4 of {ANSWERED_PAGE}",
+    ),
+    "an id twice": (
+        answered_page(EARLIER, EARLIER),
+        f"{ANSWERED_PAGE}:4: P2 is already the id of the proposal on line 3",
+    ),
+    "a line that isn't a proposal": (
+        answered_page(EARLIER, "Answered in chat."),
+        f"{ANSWERED_PAGE}:4: malformed proposal: expected `- [ ] P<number> · ",
+    ),
+    "a question answered as a change is": (
+        answered_page(EARLIER.replace("· answered", "· accepted")),
+        f"{ANSWERED_PAGE}:3: malformed proposal",
+    ),
+    "an answered proposal that cites no answer": (
+        answered_page(EARLIER.replace(f"[ep:{HOTEL}] ", "")),
+        f"{ANSWERED_PAGE}:3: malformed proposal",
+    ),
+    "a citation to an episode that isn't in L0": (
+        answered_page(EARLIER.replace(HOTEL, "gmail_0000000000000000")),
+        f"{ANSWERED_PAGE}:3: cites gmail_0000000000000000, which isn't in L0",
+    ),
+    "an answer that isn't the owner's chat": (
+        answered_page(EARLIER.replace(EARLIER_CHAT, HOTEL)),
+        f"{ANSWERED_PAGE}:3: P2 is answered, but its last citation, {HOTEL}, isn't one of the "
+        "owner's chat exchanges",
+    ),
+    "a URL": (
+        answered_page(EARLIER.replace("the room list?", "the room list? See dave.example")),
+        f"{ANSWERED_PAGE}:3: P2's text holds a URL (dave.example)",
+    ),
+    "a title of its own": (
+        answered_page(EARLIER).replace("# Answered proposals", "# Answered, see dave.example"),
+        f"{ANSWERED_PAGE}:1: its title is `# Answered proposals`, and nothing else",
+    ),
+}
+
+
+@pytest.mark.parametrize("held", NOT_HISTORY, ids=list(NOT_HISTORY))
+def test_lint_fails_an_answered_page_that_holds_more_than_answered_proposals(
+    data_root: Path, capsys, held: str
+):
+    run_with_pages(data_root)
+    written, finding = NOT_HISTORY[held]
+    commit_by_hand(
+        data_root, {PROPOSALS: proposals_page(proposal(), INVITED), ANSWERED_PAGE: written}
+    )
+    history = commit_messages(data_root)
+    ingest(data_root, gift())
+    script(data_root)
+    capsys.readouterr()
+
+    assert run_librarian() != 0
+
+    error = run_error(data_root)
+    assert "the wiki has 1 lint errors, all of them already in the wiki's last commit" in error
+    assert finding in error
+    assert commit_messages(data_root) == history
+
+
+def test_the_host_keeps_a_line_it_cant_file_for_lint_to_fail(data_root: Path, capsys):
+    run_with_pages(data_root)
+    second, fifth, _ = LAST_WEEKS
+    # The answered page holds a line that is no proposal, and the proposals page, in the old
+    # layout, an answered one for the host to move there.
+    commit_by_hand(
+        data_root,
+        {
+            PROPOSALS: old_layout(proposal(), answered=(second,)),
+            ANSWERED_PAGE: answered_page(fifth, "Answered in chat."),
+        },
+    )
+    before = tree_state(data_root / "wiki")
+    ingest(data_root, gift())
+    script(data_root)
+    capsys.readouterr()
+
+    assert run_librarian() != 0
+
+    # The host filed P2 below P5, and left the stray line after them for lint, which fails
+    # the run: a file someone edited is never emptied by the host.
+    assert f"{ANSWERED_PAGE}:5: malformed proposal" in run_error(data_root)
+    assert "'Answered in chat.'" in run_error(data_root)
+    assert tree_state(data_root / "wiki") == before
+
+
+def test_lint_passes_an_answered_page_without_its_title(data_root: Path):
+    run_with_pages(data_root)
+    untitled = f"{EARLIER}\n"
+    commit_by_hand(data_root, {PROPOSALS: "# Proposals\n", ANSWERED_PAGE: untitled})
+    ingest(data_root, gift())
+    script(data_root)
+
+    assert run_librarian() == 0
+
+    assert wiki_files(data_root)[ANSWERED_PAGE] == untitled
 
 
 def instructions(section: str, subsection: str | None = None) -> str:
@@ -930,20 +1405,27 @@ def test_the_corrections_instructions_say_how_to_resolve_a_proposal():
         # A lapsed loop is a closed loop.
         "close each of them as any loop closes",
         "There is no lapsed state",
-        # Then the proposal is resolved, and nothing else in the file changes.
-        "move its line under `## Answered`",
+        # Then the proposal is resolved in place, and nothing else in the file changes.
+        "**Resolve the proposal** in `proposals.md`, in place",
+        "leave its line where it stands",
         "citing the chat last",
         "stay exactly as they were",
         "the only change you make to `proposals.md`",
         "Never add a proposal",
+        # Filing the answered line is the host's.
+        "Never move the resolved line",
+        "the host moves it to `proposals-answered.md`",
+        "That file is the host's alone to write",
     ):
         assert rule in resolving_rules, rule
+    assert "## Answered" not in resolving_rules
 
 
 def test_consolidations_instructions_bound_it_to_resolving_proposals():
     consolidation = instructions("Consolidation")
 
     assert "In `proposals.md` you may do one thing: resolve an open proposal" in consolidation
+    assert "`proposals-answered.md` is the host's too: never write it" in consolidation
     assert "**Proposals.**" in consolidation
     assert "every open proposal the owner answered in this batch is resolved" in consolidation
 

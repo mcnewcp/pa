@@ -2,25 +2,31 @@
 
 An error fails the run. The rules so far:
 
-- **Layout.** Nothing but `index.md`, the root files (`proposals.md` and `retired.md`), and
-  Markdown files directly in `days/`, `people/`, `orgs/`, and `topics/`: no dotfiles, symbolic
-  links, subdirectories, other files, or any `CLAUDE.md`, so nothing in the wiki can be loaded
-  as instructions or run as code (ADR-0007).
+- **Layout.** Nothing but `index.md`, the root files (`proposals.md`, `proposals-answered.md`,
+  and `retired.md`), and Markdown files directly in `days/`, `people/`, `orgs/`, and
+  `topics/`: no dotfiles, symbolic links, subdirectories, other files, or any `CLAUDE.md`, so
+  nothing in the wiki can be loaded as instructions or run as code (ADR-0007).
   A day log is named for its day (`YYYY-MM-DD.md`), a page for its slug (`<slug>.md`).
 - **Day logs** hold only observation lines (and blank lines).
 - **Pages** follow their type's schema (`wiki.py`): frontmatter with exactly the type's fields
   and valid values; the type's sections, in order, with only a `# <title>` before them;
   well-formed decision and loop lines in Decisions and Open loops; a citation on every other
   line; and no template `<placeholder>` left in its summary, aliases, or title. No page is
-  named for a file at the wiki's top level (`index`, `proposals`, `retired`), which a link by
-  that name goes to.
+  named for a file at the wiki's top level (`index`, `proposals`, `proposals-answered`,
+  `retired`), which a link by that name goes to.
 - **Citations** name episodes that are in L0.
-- **Proposals.** `proposals.md` holds its two sections, `## Open` and `## Answered`, after
-  at most its title, `# Proposals`, and nothing in them but well-formed proposal lines, open
-  ones under Open and answered ones under Answered. No two share an id; a proposal's text is
-  short and holds no URL; every link of an open proposal goes to a page, or to a retired
-  slug; and an answered proposal's last citation is one of the owner's chat exchanges, so
-  nothing but the owner's word closes one.
+- **Proposals.** `proposals.md` holds at most its title, `# Proposals`, and well-formed
+  proposal lines. `proposals-answered.md` holds at most its title, `# Answered proposals`,
+  and well-formed answered proposal lines: no open one, and no section heading. No two
+  proposals share an id, across both files; a proposal's text is short and holds no URL;
+  every link of an open proposal goes to a page, or to a retired slug; and an answered
+  proposal's last citation is one of the owner's chat exchanges, so nothing but the owner's
+  word closes one, whichever file its line is in.
+
+  Until lint holds each file to one meaning (#189), `proposals.md` passes in the old layout
+  too, with its two sections, `## Open` and `## Answered`, and its answered lines under the
+  second; and without sections it may hold an answered line, which is how a proposal that
+  consolidation resolved stands until the host files it (`wiki.file_proposals`).
 - **Retired slugs.** `retired.md` holds nothing but retirement lines, each slug once, after an
   optional title.
 - **Identifiers.** A person page's `emails` and an organization page's `domains` are in L0's
@@ -43,7 +49,7 @@ A warning doesn't fail the run; it's recorded with it, and handed to the next co
 Each rule is a function over one of the wiki's files that yields findings; add a rule by
 writing one and listing it in `_RULES` (rules about the layout itself live in `_layout`). The
 proposals' rule and the identifiers' are called on their own, since each needs more than its
-file: the pages, the retired slugs, and the owner.
+file: both proposals files, the pages, the retired slugs, and the owner.
 """
 
 from __future__ import annotations
@@ -63,6 +69,8 @@ from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.retirement import still_retired
 from pa_core.librarian.wiki import (
     ANSWERED,
+    ANSWERED_PROPOSALS,
+    ANSWERED_PROPOSALS_TITLE,
     DAYS,
     DECISION_FORMAT,
     DECISIONS,
@@ -87,6 +95,7 @@ from pa_core.librarian.wiki import (
     Page,
     PageFormatError,
     PageType,
+    Proposal,
     citations,
     day_of,
     is_page_name,
@@ -465,11 +474,11 @@ one, which costs its session a resume."""
 def _proposals(
     files: Sequence[WikiFile], tree: Path, l0: L0Metadata, owner: Owner
 ) -> Iterator[Finding]:
-    """`proposals.md` follows its schema, every line of it: the two sections, in order, with
-    only its fixed title before them, and in them only proposal lines, each in its section,
-    with its own id, short plain text, and, while it's open, links that go to pages. An
-    answered one cites one of `owner`'s chat exchanges last: only the owner's word closes a
-    proposal.
+    """The proposals follow their schema, every line of both files: `proposals.md`
+    (`_proposals_page`) and `proposals-answered.md` (`_answered_page`), each holding only its
+    fixed title and proposal lines, each proposal with its own id across both files, short
+    plain text, and, while it's open, links that go to pages. An answered one cites one of
+    `owner`'s chat exchanges last: only the owner's word closes a proposal.
 
     A proposal reaches the owner in the librarian's voice, so its text can't carry a link or a
     paragraph of someone else's. A link goes to a page when its slug is a page's, or an alias
@@ -478,25 +487,109 @@ def _proposals(
     answered proposal is history:
     its links stay as written, whatever became of the pages.
     """
-    file = next((file for file in files if file.path == PROPOSALS), None)
-    if file is None:
+    by_path = {file.path: file for file in files}
+    proposals, answered = by_path.get(PROPOSALS), by_path.get(ANSWERED_PROPOSALS)
+    if proposals is None and answered is None:
         return
     resolvable = {page.slug for page in pages(tree)} | alias_targets(tree).keys()
     # A retired slug's link stays good: the proposal may be what brings its page back.
     resolvable |= read_retired(tree).keys()
-    owners_word = l0.owner_exchanges(owner)
+    lines = _ProposalLines(resolvable, l0, l0.owner_exchanges(owner))
+    # The answered page first: it is history, so of two lines with one id, the one to put
+    # right is the proposals page's.
+    if answered is not None:
+        yield from _answered_page(answered, lines)
+    if proposals is not None:
+        yield from _proposals_page(proposals, lines)
+
+
+@dataclass
+class _ProposalLines:
+    """What every well-formed proposal line is held to, whichever file it is in."""
+
+    resolvable: Collection[str]
+    """The slugs a link may go to."""
+    l0: L0Metadata
+    owners_word: Collection[str]
+    """The owner's chat exchanges."""
+    first: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """The file and line of the first proposal with each id."""
+
+    def check(self, path: str, number: int, proposal: Proposal) -> Iterator[Finding]:
+        """Findings about `proposal`, on line `number` of the file at `path`."""
+        name = proposal.id
+        if name in self.first:
+            file, line = self.first[name]
+            where = f"line {line}" if file == path else f"line {line} of {file}"
+            yield Finding(
+                path,
+                f"{name} is already the id of the proposal on {where}: every "
+                "proposal has an id of its own, and an id is never reused",
+                number,
+            )
+        self.first.setdefault(name, (path, number))
+        if proposal.length > PROPOSAL_TEXT_LIMIT:
+            yield Finding(
+                path,
+                f"{name}'s text is {proposal.length} characters, more than the "
+                f"{PROPOSAL_TEXT_LIMIT} a proposal may have: ask one short question",
+                number,
+            )
+        if url := _URL.search(proposal.text):
+            yield Finding(
+                path,
+                f"{name}'s text holds a URL ({url[0]}): a proposal is plain text, linking only "
+                "pages, as [[slug]]",
+                number,
+            )
+        for slug in dict.fromkeys(proposal.links if proposal.is_open else ()):
+            if slug not in self.resolvable:
+                yield Finding(
+                    path,
+                    f"{name} links [[{slug}]], which has no page: an open proposal links only "
+                    "the pages it is about",
+                    number,
+                )
+        # A citation that isn't in L0 at all is the citations rule's to report.
+        last = proposal.citations[-1]
+        if not proposal.is_open and last in self.l0.episode_ids and last not in self.owners_word:
+            yield Finding(
+                path,
+                f"{name} is answered, but its last citation, {last}, isn't one of the owner's "
+                "chat exchanges: only the owner's answer in chat resolves a proposal, cited "
+                "last",
+                number,
+            )
+
+
+def _malformed_proposal(path: str, number: int, line: str) -> Finding:
+    return Finding(path, f"malformed proposal: expected `{PROPOSAL_FORMAT}`, got {line!r}", number)
+
+
+def _wrong_title(path: str, number: int, title: str, line: str) -> Finding:
+    # The owner reads the file whole, so no line of it is free text.
+    return Finding(path, f"its title is `{title}`, and nothing else, got {line!r}", number)
+
+
+def _proposals_page(file: WikiFile, lines: _ProposalLines) -> Iterator[Finding]:
+    """`proposals.md` holds only its title and proposal lines.
+
+    It passes in the old layout too, which a run's host brings to this one
+    (`wiki.file_proposals`): the two sections, `## Open` and `## Answered`, in order, with
+    only the title before them and each proposal in its section. Any other section heading
+    fails it.
+    """
     expected = (OPEN, ANSWERED)
+    sectioned = any(line.startswith("## ") for line in file.lines)
     headings: list[tuple[int, str]] = []
     titled = False
-    first: dict[str, int] = {}
-    """The line of the first proposal with each id."""
     for number, line in enumerate(file.lines, start=1):
         if not line.strip():
             continue
         if line.startswith("## "):
             headings.append((number, line.removeprefix("## ").strip()))
             continue
-        if not headings:
+        if sectioned and not headings:
             if titled or not line.startswith("# "):
                 yield Finding(
                     PROPOSALS,
@@ -505,77 +598,70 @@ def _proposals(
                     number,
                 )
             elif line.rstrip() != PROPOSALS_TITLE:
-                # The owner reads the file whole, so no line of it is free text.
-                yield Finding(
-                    PROPOSALS,
-                    f"its title is `{PROPOSALS_TITLE}`, and nothing else, got {line!r}",
-                    number,
-                )
+                yield _wrong_title(PROPOSALS, number, PROPOSALS_TITLE, line)
             titled = True
             continue
+        if not sectioned and not titled and line.startswith("# "):
+            # A file without sections may open with its title.
+            if line.rstrip() != PROPOSALS_TITLE:
+                yield _wrong_title(PROPOSALS, number, PROPOSALS_TITLE, line)
+            titled = True
+            continue
+        # Past its first line, a file without sections holds only proposals.
+        titled = True
         proposal = parse_proposal(line)
         if proposal is None:
-            yield Finding(
-                PROPOSALS, f"malformed proposal: expected `{PROPOSAL_FORMAT}`, got {line!r}", number
-            )
+            yield _malformed_proposal(PROPOSALS, number, line)
             continue
-        name = proposal.id
-        section = headings[-1][1]
+        section = headings[-1][1] if headings else None
         if section in expected and proposal.is_open != (section == OPEN):
             state, belongs = ("open", OPEN) if proposal.is_open else ("answered", ANSWERED)
             yield Finding(
                 PROPOSALS,
-                f"{name} is {state}, under `## {section}`: {state} proposals are listed under "
-                f"`## {belongs}`",
+                f"{proposal.id} is {state}, under `## {section}`: {state} proposals are listed "
+                f"under `## {belongs}`",
                 number,
             )
-        if name in first:
-            yield Finding(
-                PROPOSALS,
-                f"{name} is already the id of the proposal on line {first[name]}: every "
-                "proposal has an id of its own, and an id is never reused",
-                number,
-            )
-        first.setdefault(name, number)
-        if proposal.length > PROPOSAL_TEXT_LIMIT:
-            yield Finding(
-                PROPOSALS,
-                f"{name}'s text is {proposal.length} characters, more than the "
-                f"{PROPOSAL_TEXT_LIMIT} a proposal may have: ask one short question",
-                number,
-            )
-        if url := _URL.search(proposal.text):
-            yield Finding(
-                PROPOSALS,
-                f"{name}'s text holds a URL ({url[0]}): a proposal is plain text, linking only "
-                "pages, as [[slug]]",
-                number,
-            )
-        for slug in dict.fromkeys(proposal.links if proposal.is_open else ()):
-            if slug not in resolvable:
-                yield Finding(
-                    PROPOSALS,
-                    f"{name} links [[{slug}]], which has no page: an open proposal links only "
-                    "the pages it is about",
-                    number,
-                )
-        # A citation that isn't in L0 at all is the citations rule's to report.
-        last = proposal.citations[-1]
-        if not proposal.is_open and last in l0.episode_ids and last not in owners_word:
-            yield Finding(
-                PROPOSALS,
-                f"{name} is answered, but its last citation, {last}, isn't one of the owner's "
-                "chat exchanges: only the owner's answer in chat resolves a proposal, cited "
-                "last",
-                number,
-            )
-    if tuple(name for _, name in headings) != expected:
+        yield from lines.check(PROPOSALS, number, proposal)
+    if headings and tuple(name for _, name in headings) != expected:
         yield Finding(
             PROPOSALS,
             f"wrong sections: expected {', '.join(f'`## {name}`' for name in expected)}, in "
-            f"that order; got {', '.join(f'`## {name}`' for _, name in headings) or 'none'}",
-            headings[0][0] if headings else None,
+            f"that order; got {', '.join(f'`## {name}`' for _, name in headings)}",
+            headings[0][0],
         )
+
+
+def _answered_page(file: WikiFile, lines: _ProposalLines) -> Iterator[Finding]:
+    """`proposals-answered.md` holds only its title and answered proposal lines: no open
+    proposal, which belongs in `proposals.md`, and no section heading. The host writes it
+    (`wiki.file_proposals`), so this fails only a file someone else changed."""
+    started = False
+    for number, line in enumerate(file.lines, start=1):
+        if not line.strip():
+            continue
+        if line.startswith("## "):
+            yield Finding(
+                ANSWERED_PROPOSALS,
+                "a section heading: the answered page holds only its title, "
+                f"`{ANSWERED_PROPOSALS_TITLE}`, and answered proposal lines, got {line!r}",
+                number,
+            )
+        elif not started and line.startswith("# "):
+            if line.rstrip() != ANSWERED_PROPOSALS_TITLE:
+                yield _wrong_title(ANSWERED_PROPOSALS, number, ANSWERED_PROPOSALS_TITLE, line)
+        elif (proposal := parse_proposal(line)) is None:
+            yield _malformed_proposal(ANSWERED_PROPOSALS, number, line)
+        else:
+            if proposal.is_open:
+                yield Finding(
+                    ANSWERED_PROPOSALS,
+                    f"{proposal.id} is open: the answered page holds only answered proposals; "
+                    f"an open one is listed in `{PROPOSALS}`",
+                    number,
+                )
+            yield from lines.check(ANSWERED_PROPOSALS, number, proposal)
+        started = True
 
 
 def _retired(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:

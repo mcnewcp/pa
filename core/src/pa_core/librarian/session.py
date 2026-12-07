@@ -13,6 +13,7 @@
   `remove_merged_pages`.
 - **The open proposals** as a section of a prompt: `open_proposals_section`, which each
   phase ends with what it may do about them.
+- **The answered page**: `answered_page_problems`, what a session that changed it is told.
 - **The commit message's fields**: the `Field: value` paragraph that ends a run's commit
   message, which `commit_fields` reads back, and the figures written into it.
 """
@@ -32,6 +33,7 @@ from typing import Protocol
 from pa_core.errors import PaError
 from pa_core.librarian.lint import Finding, LintReport
 from pa_core.librarian.wiki import (
+    ANSWERED_PROPOSALS,
     PAGE_FOLDERS,
     PROPOSALS,
     Proposal,
@@ -365,6 +367,24 @@ def changed_paths(before: TreeState, after: TreeState) -> list[str]:
     return sorted(
         path for path in before.keys() | after.keys() if before.get(path) != after.get(path)
     )
+
+
+def answered_page_problems(before: TreeState, after: TreeState) -> list[str]:
+    """What's wrong with what a session did to the answered page, `proposals-answered.md`,
+    between two states of the wiki (`tree_state`): one problem if it changed the page at all,
+    and none otherwise.
+
+    The host alone writes that page (`pa_core.librarian.wiki.file_proposals`), so history
+    stays what the owner answered. A session that changed it is told this, and resumed to put
+    it back; a run whose session doesn't is failed.
+    """
+    if before.get(ANSWERED_PROPOSALS) == after.get(ANSWERED_PROPOSALS):
+        return []
+    return [
+        "this session changed the answered page, which the host alone writes: put "
+        f"`{ANSWERED_PROPOSALS}` back exactly as it was. A proposal is resolved where its line "
+        f"stands in `{PROPOSALS}`, and the host moves it to the answered page"
+    ]
 
 
 def merged_pages(tree: Path) -> dict[str, tuple[str, ...]]:

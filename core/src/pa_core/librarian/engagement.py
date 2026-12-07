@@ -23,16 +23,14 @@ from datetime import date
 from pathlib import Path
 
 from pa_core.librarian.metadata import L0Metadata
-from pa_core.librarian.wiki import OWNER, day_logs, parse_observation, read_proposals
+from pa_core.librarian.wiki import OWNER, answered_proposals, day_logs, parse_observation
 from pa_core.owner import Owner
 
 
 def answers(tree: Path) -> frozenset[str]:
     """The episodes the answered proposals of the wiki at `tree` cite as the owner's answer:
     each one's last citation, which lint holds to one of the owner's exchanges."""
-    return frozenset(
-        proposal.citations[-1] for proposal in read_proposals(tree) if not proposal.is_open
-    )
+    return frozenset(proposal.citations[-1] for proposal in answered_proposals(tree))
 
 
 def engaged_days(tree: Path, l0: L0Metadata, owner: Owner) -> dict[str, list[date]]:
