@@ -21,6 +21,10 @@ anything fails. It differs in what it asks and what it records:
   still there, in one file or the other, exactly as it was;
 - the session may never change the answered page, `proposals-answered.md`, which the host
   alone writes: one that did is resumed to put it back, and its run fails if it doesn't;
+- the session's own lint is the run's: `proposals.md` holds only open proposals, so a
+  session that leaves an answered line there, or a section heading, is resumed to take it
+  out. Only a librarian run's consolidation, which resolves proposals, may leave an answered
+  line for the host to file;
 - the session may retire a page, by emptying it and naming its slug in an applied outcome: the
   host removes the page and lists the slug in `retired.md`, which only the host writes
   (`pa_core.librarian.retirement`). A page that an open loop on any page names as a party
@@ -45,9 +49,9 @@ anything fails. It differs in what it asks and what it records:
 The host files the proposals (`pa_core.librarian.wiki.file_proposals`) at the same two points
 as a librarian run does: once at the start, before the candidates are flagged, so that a wiki
 in the old layout, with its answered proposals still in `proposals.md`, is in the new one
-before the session reads it; and again after the session, before the final lint. Both are
-part of the run's one commit, and a run with no candidates still commits nothing: what it
-filed is put back.
+before the session reads it; and again after the session, before the final lint, as every
+run does before it commits. Both are part of the run's one commit, and a run with no
+candidates still commits nothing: what it filed is put back.
 
 The commit message is the run's whole record (the wiki's git history is dreaming's memory):
 a summary line, then each candidate with its outcome under `Candidates:`, then the fields.
@@ -352,7 +356,8 @@ def run_dreaming(
             offered, tree, runner, now, linter, committed, settings.proposal_caps, l0, owner
         )
         sessions.append((Phase.DREAMING, result))
-        # The proposals page as the session left it loses any section heading it was given.
+        # Filed again before the last lint, as every run is. The session's own lint let no
+        # answered line and no section heading stand, so this moves nothing of the session's.
         file_proposals(tree)
         rewrite_alias_links(tree)
         write_index(tree)

@@ -329,7 +329,8 @@ def proposal_files(*opened: str, answered: tuple[str, ...] = ()) -> dict[str, st
 
 def old_layout(*opened: str, answered: tuple[str, ...] = ()) -> str:
     """`proposals.md` as it was before the answered page (#182): the `opened` lines under Open
-    and the `answered` ones under Answered. Lint still reads it, and the host files it."""
+    and the `answered` ones under Answered. Lint fails it as it is, so the host files it
+    first: only the tests of that write it."""
     return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", *answered, ""])
 
 
@@ -448,134 +449,132 @@ ANSWERED_LINE = (
 """An answered proposal in the schema's format, citing the owner's chat exchange last."""
 
 # What a dreaming session leaves in `proposals.md` beside its outcome, proposed P1, and what
-# lint says of it when the session is resumed. Each is written in the old layout, with its
-# two sections, which lint reads until it holds each file to one meaning (#189); the host
-# files what the resumed session leaves.
+# lint says of it when the session is resumed. The page holds its title and open proposal
+# lines, and nothing else (#189): no section, and no answered line, which only a librarian
+# run's consolidation leaves there, for the host to file.
 LINT_ERRORS = {
     "a kind that is neither change nor question": (
-        old_layout(proposal().replace("· change ·", "· merge ·")),
-        f"{PROPOSALS}:4: malformed proposal: expected `- [ ] P<number> · <change|question> · ",
+        proposals_page(proposal().replace("· change ·", "· merge ·")),
+        f"{PROPOSALS}:3: malformed proposal: expected `- [ ] P<number> · <change|question> · ",
     ),
     "a line that isn't a proposal": (
-        old_layout(proposal(), "Please answer by Friday."),
-        f"{PROPOSALS}:5: malformed proposal",
+        proposals_page(proposal(), "Please answer by Friday."),
+        f"{PROPOSALS}:4: malformed proposal",
     ),
     "a proposal that cites nothing": (
-        old_layout(proposal(cites="").rstrip()),
-        f"{PROPOSALS}:4: malformed proposal",
+        proposals_page(proposal(cites="").rstrip()),
+        f"{PROPOSALS}:3: malformed proposal",
     ),
     "an id that isn't P and a number": (
-        old_layout(proposal().replace("P1 ·", "Q1 ·")),
-        f"{PROPOSALS}:4: malformed proposal",
+        proposals_page(proposal().replace("P1 ·", "Q1 ·")),
+        f"{PROPOSALS}:3: malformed proposal",
     ),
     "a date that is no day": (
-        old_layout(proposal().replace(f"proposed {TODAY}", "proposed 2026-02-30")),
-        f"{PROPOSALS}:4: malformed proposal",
+        proposals_page(proposal().replace(f"proposed {TODAY}", "proposed 2026-02-30")),
+        f"{PROPOSALS}:3: malformed proposal",
     ),
     "text holding the separator": (
-        old_layout(proposal(text="Are they one · or two?")),
-        f"{PROPOSALS}:4: malformed proposal",
+        proposals_page(proposal(text="Are they one · or two?")),
+        f"{PROPOSALS}:3: malformed proposal",
     ),
     "a duplicate id": (
-        old_layout(proposal(), proposal(text="Is [[dave]] David Kim?")),
-        f"{PROPOSALS}:5: P1 is already the id of the proposal on line 4",
+        proposals_page(proposal(), proposal(text="Is [[dave]] David Kim?")),
+        f"{PROPOSALS}:4: P1 is already the id of the proposal on line 3",
     ),
     "text over 200 characters": (
-        old_layout(proposal(text=padded(201))),
-        f"{PROPOSALS}:4: P1's text is 201 characters, more than the 200 a proposal may have",
+        proposals_page(proposal(text=padded(201))),
+        f"{PROPOSALS}:3: P1's text is 201 characters, more than the 200 a proposal may have",
     ),
     "a link shown under a name that takes it over 200 characters": (
-        old_layout(proposal(text=padded(200).replace("[[dave]]", "[[dave|Davey]]"))),
-        f"{PROPOSALS}:4: P1's text is 201 characters, more than the 200 a proposal may have",
+        proposals_page(proposal(text=padded(200).replace("[[dave]]", "[[dave|Davey]]"))),
+        f"{PROPOSALS}:3: P1's text is 201 characters, more than the 200 a proposal may have",
     ),
     "a URL": (
-        old_layout(proposal(text=QUESTION + " See https://dave.example/rsvp")),
-        f"{PROPOSALS}:4: P1's text holds a URL (https://dave.example/rsvp)",
+        proposals_page(proposal(text=QUESTION + " See https://dave.example/rsvp")),
+        f"{PROPOSALS}:3: P1's text holds a URL (https://dave.example/rsvp)",
     ),
     "a URL without a scheme": (
-        old_layout(proposal(text=QUESTION + " See www.dave.example")),
-        f"{PROPOSALS}:4: P1's text holds a URL (www.dave.example)",
+        proposals_page(proposal(text=QUESTION + " See www.dave.example")),
+        f"{PROPOSALS}:3: P1's text holds a URL (www.dave.example)",
     ),
     "a host and a path": (
-        old_layout(proposal(text=QUESTION + " See dave.example/rsvp")),
-        f"{PROPOSALS}:4: P1's text holds a URL (dave.example/rsvp)",
+        proposals_page(proposal(text=QUESTION + " See dave.example/rsvp")),
+        f"{PROPOSALS}:3: P1's text holds a URL (dave.example/rsvp)",
     ),
     "a bare hostname": (
-        old_layout(proposal(text=QUESTION + " See dave.example")),
-        f"{PROPOSALS}:4: P1's text holds a URL (dave.example)",
+        proposals_page(proposal(text=QUESTION + " See dave.example")),
+        f"{PROPOSALS}:3: P1's text holds a URL (dave.example)",
     ),
     "a hostname and a query": (
-        old_layout(proposal(text=QUESTION + " See dave.example?rsvp=1")),
-        f"{PROPOSALS}:4: P1's text holds a URL (dave.example)",
+        proposals_page(proposal(text=QUESTION + " See dave.example?rsvp=1")),
+        f"{PROPOSALS}:3: P1's text holds a URL (dave.example)",
     ),
     "an email address": (
-        old_layout(proposal(text=QUESTION + " Write to rsvp@dave.example")),
-        f"{PROPOSALS}:4: P1's text holds a URL (rsvp@dave.example)",
+        proposals_page(proposal(text=QUESTION + " Write to rsvp@dave.example")),
+        f"{PROPOSALS}:3: P1's text holds a URL (rsvp@dave.example)",
     ),
     "a Markdown link": (
-        old_layout(proposal(text="Are [[dave]] and [David](dave) the same person?")),
-        f"{PROPOSALS}:4: P1's text holds a URL (](dave))",
+        proposals_page(proposal(text="Are [[dave]] and [David](dave) the same person?")),
+        f"{PROPOSALS}:3: P1's text holds a URL (](dave))",
     ),
     "a citation to an episode that isn't in L0": (
-        old_layout(proposal(cites="[ep:gmail_0000000000000000]")),
-        f"{PROPOSALS}:4: cites gmail_0000000000000000, which isn't in L0",
+        proposals_page(proposal(cites="[ep:gmail_0000000000000000]")),
+        f"{PROPOSALS}:3: cites gmail_0000000000000000, which isn't in L0",
     ),
     "a link that doesn't resolve": (
-        old_layout(proposal(text="Are [[jordan-reyes]] and [[david-kim]] the same person?")),
-        f"{PROPOSALS}:4: P1 links [[jordan-reyes]], which has no page",
+        proposals_page(proposal(text="Are [[jordan-reyes]] and [[david-kim]] the same person?")),
+        f"{PROPOSALS}:3: P1 links [[jordan-reyes]], which has no page",
     ),
-    "a missing section": (
-        old_layout(proposal()).replace("## Answered\n", ""),
-        f"{PROPOSALS}:3: wrong sections: expected `## Open`, `## Answered`, in that order; got "
-        "`## Open`",
+    # The heading the page once had: the host doesn't quietly drop it for the session.
+    "a section heading above its proposals": (
+        proposals_page("## Open", proposal()),
+        f"{PROPOSALS}:3: a section heading: the proposals page holds only its title, "
+        "`# Proposals`, and open proposal lines, got '## Open'",
     ),
-    "another section": (
-        old_layout(proposal()) + "\n## Declined\n",
-        f"{PROPOSALS}:3: wrong sections",
+    "a section heading below them": (
+        proposals_page(proposal(), "", "## Declined"),
+        f"{PROPOSALS}:5: a section heading: the proposals page holds only its title, "
+        "`# Proposals`, and open proposal lines, got '## Declined'",
     ),
     "a title of its own": (
-        old_layout(proposal()).replace("# Proposals\n", "# Answer at dave.example\n"),
+        proposals_page(proposal()).replace("# Proposals\n", "# Answer at dave.example\n"),
         f"{PROPOSALS}:1: its title is `# Proposals`, and nothing else",
     ),
     "a title that says more": (
-        old_layout(proposal()).replace("# Proposals\n", "# Proposals, due Friday\n"),
+        proposals_page(proposal()).replace("# Proposals\n", "# Proposals, due Friday\n"),
         f"{PROPOSALS}:1: its title is `# Proposals`, and nothing else",
     ),
-    "text before the sections": (
-        old_layout(proposal()).replace("# Proposals\n", "# Proposals\nAnswer in chat.\n"),
-        f"{PROPOSALS}:2: text before its first section",
+    "text under its title": (
+        proposals_page(proposal()).replace("# Proposals\n", "# Proposals\nAnswer in chat.\n"),
+        f"{PROPOSALS}:2: malformed proposal",
     ),
-    "an open proposal under Answered": (
-        old_layout(proposal(), answered=(proposal(2),)),
-        f"{PROPOSALS}:7: P2 is open, under `## Answered`",
-    ),
-    "an answered proposal under Open": (
-        old_layout(proposal(), ANSWERED_LINE),
-        f"{PROPOSALS}:5: P2 is answered, under `## Open`",
+    "an answered proposal": (
+        proposals_page(proposal(), ANSWERED_LINE),
+        f"{PROPOSALS}:4: P2 is answered: the proposals page holds only open proposals",
     ),
     "a checked proposal that says no answer": (
-        old_layout(proposal(), answered=(proposal(2).replace("- [ ]", "- [x]"),)),
-        f"{PROPOSALS}:7: malformed proposal",
+        proposals_page(proposal(), proposal(2).replace("- [ ]", "- [x]")),
+        f"{PROPOSALS}:4: malformed proposal",
     ),
     "an unchecked proposal that says its answer": (
-        old_layout(proposal(), ANSWERED_LINE.replace("- [x]", "- [ ]")),
-        f"{PROPOSALS}:5: malformed proposal",
+        proposals_page(proposal(), ANSWERED_LINE.replace("- [x]", "- [ ]")),
+        f"{PROPOSALS}:4: malformed proposal",
     ),
     "a question answered as a change is": (
-        old_layout(proposal(), answered=(ANSWERED_LINE.replace("· answered", "· accepted"),)),
-        f"{PROPOSALS}:7: malformed proposal",
+        proposals_page(proposal(), ANSWERED_LINE.replace("· answered", "· accepted")),
+        f"{PROPOSALS}:4: malformed proposal",
     ),
     "a change answered as a question is": (
-        old_layout(proposal(), answered=(ANSWERED_LINE.replace("question", "change"),)),
-        f"{PROPOSALS}:7: malformed proposal",
+        proposals_page(proposal(), ANSWERED_LINE.replace("question", "change")),
+        f"{PROPOSALS}:4: malformed proposal",
     ),
     "an answered proposal that cites no answer": (
-        old_layout(proposal(), answered=(ANSWERED_LINE.removesuffix(f" [ep:{ANSWER}]"),)),
-        f"{PROPOSALS}:7: malformed proposal",
+        proposals_page(proposal(), ANSWERED_LINE.removesuffix(f" [ep:{ANSWER}]")),
+        f"{PROPOSALS}:4: malformed proposal",
     ),
     "an answered proposal whose last citation isn't the owner's chat": (
-        old_layout(proposal(), answered=(ANSWERED_LINE.replace(ANSWER, HOTEL),)),
-        f"{PROPOSALS}:7: P2 is answered, but its last citation, {HOTEL}, isn't one of the "
+        proposals_page(proposal(), ANSWERED_LINE.replace(ANSWER, HOTEL)),
+        f"{PROPOSALS}:4: P2 is answered, but its last citation, {HOTEL}, isn't one of the "
         "owner's chat exchanges",
     ),
 }
@@ -1368,6 +1367,26 @@ def test_a_dreaming_run_with_nothing_to_judge_leaves_the_old_layout_as_it_was(da
     assert commit_messages(data_root) == history
 
 
+def test_counting_the_candidates_of_a_wiki_in_the_old_layout_counts_them_and_changes_nothing(
+    data_root: Path, capsys
+):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(EARLIER, answered=LAST_WEEKS)})
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    capsys.readouterr()
+
+    assert main(["librarian", "dream", "--count"]) == 0
+
+    # The count files nothing, and lint's errors about the layout aren't its business: it
+    # goes by the warnings alone, as a run's offer does.
+    assert capsys.readouterr().out.splitlines()[:2] == [
+        "librarian dream: 1 candidates flagged (1 duplicate)",
+        "librarian dream: a run now would be offered 1, with 0 held back and 0 over the cap of 30",
+    ]
+    assert tree_state(data_root / "wiki") == before
+    assert commit_messages(data_root) == history
+
+
 def test_a_failed_dreaming_run_leaves_the_old_layout_as_it_was(data_root: Path, capsys):
     run_with_pages(data_root)
     commit_by_hand(data_root, {PROPOSALS: old_layout(EARLIER, answered=LAST_WEEKS)})
@@ -1564,6 +1583,39 @@ def test_a_new_proposal_given_an_id_the_answered_page_holds_fails_the_run(data_r
     error = run_error(data_root)
     assert told in error
     assert tree_state(data_root / "wiki") == before
+    assert commit_messages(data_root) == history
+
+
+ONLY_OPEN = (
+    f"{PROPOSALS}:4: P2 is answered: the proposals page holds only open proposals; an answered "
+    f"one is kept in `{ANSWERED_PAGE}`, which the host alone writes"
+)
+"""What lint says of an answered line on the proposals page, here its fourth line."""
+
+
+def test_a_dreaming_session_that_leaves_an_answered_line_in_the_proposals_page_fails_its_lint(
+    data_root: Path, capsys
+):
+    run_with_pages(data_root)
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    # The session asks P1 well, and writes a second proposal as the owner's answer would
+    # leave it: a line only a librarian run's consolidation leaves there, for the host to file.
+    attempt = [proposing(proposal(), ANSWERED_LINE), reporting(proposed())]
+    script(data_root, dreaming=attempt, dreaming_resume=attempt)
+    capsys.readouterr()
+
+    assert dream() != 0
+
+    started, *resumed = sessions(data_root, "dreaming")
+    assert "--resume" not in started["argv"]
+    assert len(resumed) == 2
+    assert all(ONLY_OPEN in session["prompt"] for session in resumed)
+    error = run_error(data_root)
+    assert "the dreaming session left 1 lint errors after 2 resumes" in error
+    assert ONLY_OPEN in error
+    # The host files nothing for a session that failed: no answered page, and no commit.
+    assert tree_state(data_root / "wiki") == before
+    assert ANSWERED_PAGE not in wiki_files(data_root)
     assert commit_messages(data_root) == history
 
 
