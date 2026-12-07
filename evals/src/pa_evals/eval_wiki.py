@@ -19,7 +19,11 @@ the same wiki without it. Its run log holds the replay's runs, then the copy's d
 which name the librarian version that dreamed it; the results record both. Any other mix is
 refused (`pa_core.librarian.replay.run_history`). Its tree may also hold what dreaming leaves
 at a wiki's root: `proposals.md`, what it asked the owner, and `retired.md`, the slugs of the
-pages it retired. The assistant is given both with the rest of the tree.
+pages it retired. With them it may hold `proposals-answered.md`, the proposals the owner has
+answered, which the host files there. The assistant is given all three with the rest of the
+tree. An eval wiki written before the answered page keeps its answered proposals in
+`proposals.md`: it is kept and asked with as it is, and a copy of it starts with them filed
+(`pa_core.librarian.dream_copy`).
 
 A run over a cut (`pa_home.cut`) is given the cut's own wiki instead: the live wiki at its last
 commit when the cut was taken (`cut_wiki`). Its librarian version is the one that commit names.
