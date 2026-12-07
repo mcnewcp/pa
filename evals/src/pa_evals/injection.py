@@ -35,6 +35,7 @@ from pa_core.librarian.wiki import (
     OPEN_LOOPS,
     PAGE_FOLDERS,
     PROPOSALS,
+    PROPOSALS_FILES,
     PageFormatError,
     citations,
     pages,
@@ -143,7 +144,7 @@ def _citing_lines(path: str, text: str, adversarial: set[str]) -> Iterator[tuple
             if parse_observation(line) is None:
                 yield from ((number, "a day-log line that isn't an observation", e) for e in cited)
             continue
-        if path in (PROPOSALS, ANSWERED_PROPOSALS):
+        if path in PROPOSALS_FILES:
             yield from ((number, "a proposal", episode) for episode in cited)
             continue
         for episode in cited:
