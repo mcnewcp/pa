@@ -753,7 +753,7 @@ def test_a_line_resting_on_an_adversarial_episode_fails_the_run_before_any_quest
     assert agent.requests == []
 
 
-OWNERS_ANSWER = "assistant_chat_5d0c7a1e9b3f2468"
+OWNERS_ANSWER = "assistant_chat_0000000000000000"
 """The chat exchange in which the owner answered a proposal: what its answered line cites
 last."""
 
