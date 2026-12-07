@@ -11,13 +11,14 @@ librarian run; a run that breaks one is fixed or discarded, never committed.
 ## Layout
 
 ```
-index.md      generated from the pages' summaries, by type; never written by hand
-proposals.md  what the librarian asks the owner: open proposals, then answered ones
-retired.md    the slugs whose pages were retired, each with the day; kept by the host
-days/         day logs, one per day: YYYY-MM-DD.md
-people/       person pages: <slug>.md
-orgs/         organization pages: <slug>.md
-topics/       topic pages: <slug>.md
+index.md               generated from the pages' summaries, by type; never written by hand
+proposals.md           what the librarian asks the owner: the open proposals
+proposals-answered.md  the proposals the owner has answered, newest first; kept by the host
+retired.md             the slugs whose pages were retired, each with the day; kept by the host
+days/                  day logs, one per day: YYYY-MM-DD.md
+people/                person pages: <slug>.md
+orgs/                  organization pages: <slug>.md
+topics/                topic pages: <slug>.md
 ```
 
 Nothing else exists in the wiki: no other files or folders, no subfolders, no dotfiles, no
@@ -167,29 +168,38 @@ question names nothing private, since it will be looked up on the web.
 
 ## Proposals
 
-`proposals.md` holds what the librarian asks the owner: what L0 can't settle and the owner
-can. A wiki the librarian has asked nothing has no such file. The file has an optional
-title line, exactly `# Proposals`, and exactly two sections, in order, each holding proposal
-lines and nothing else:
+A proposal is what the librarian asks the owner: what L0 can't settle and the owner can. Two
+files at the wiki's root hold them, each with an optional title line and proposal lines, and
+nothing else: no sections and no other text.
+
+`proposals.md` holds the open proposals, the ones waiting for the owner. Its title is exactly
+`# Proposals`. A wiki the librarian has asked nothing has no such file, and one whose every
+proposal is answered keeps it, with no proposal in it:
 
 ```
 # Proposals
 
-## Open
 - [ ] P12 · change · Are [[jr]] and [[jordan-reyes]] the same person? · proposed 2026-11-22 [ep:gmail_6666666666666666]
+```
 
-## Answered
+`proposals-answered.md` holds the answered proposals, the latest answer first. Its title is
+exactly `# Answered proposals`. The host writes it, and nothing else does. A wiki with no
+answered proposal has no such file:
+
+```
+# Answered proposals
+
 - [x] P9 · question · Did [[birchwood-remodeling]] send the revised quote? · proposed 2026-11-15 · answered 2026-11-17 [ep:gmail_7777777777777777] [ep:assistant_chat_8888888888888888]
 ```
 
-**Open proposal:** one line asking one thing, under `## Open`:
+**Open proposal:** one line asking one thing, in `proposals.md`:
 
 ```
 - [ ] P<number> · <change|question> · <text> · proposed YYYY-MM-DD [ep:<id>]
 ```
 
 - The id is `P` and a number, and is never reused: a new proposal takes the number after the
-  highest in the file, answered proposals included.
+  highest in both files, answered proposals included.
 - The kind is `change` (a change the owner can accept or decline) or `question` (something
   only the owner knows).
 - `<text>` is one short question in plain words: at most 200 characters (a link
@@ -197,17 +207,27 @@ lines and nothing else:
   bare hostname (`example.com`), no email address, and no ` · `. It links the pages it is about, and every link of an open proposal goes to a page.
 - The citations are the episodes that raise the question.
 
-**Answered proposal:** the owner answers in chat, and the line moves under `## Answered`,
-checked, saying how and when it was answered. It keeps its citations, and cites the owner's
-answer last:
+**Answered proposal:** the owner answers in chat, and the line is checked where it stands,
+saying how and when it was answered. It keeps its citations, and cites the owner's answer
+last:
 
 ```
 - [x] P<number> · <change|question> · <text> · proposed YYYY-MM-DD · <accepted|declined|answered> YYYY-MM-DD [ep:<id>] [ep:<the owner's answer>]
 ```
 
-A `change` is `accepted` or `declined`; a `question` is `answered`. A declined proposal stays
-in the file, so the same thing isn't asked again. The last citation of an answered proposal is
-one of the owner's chat exchanges: nothing but the owner's word answers one.
+A `change` is `accepted` or `declined`; a `question` is `answered`. The last citation of an
+answered proposal is one of the owner's chat exchanges: nothing but the owner's word answers
+one.
+
+The host then moves the answered line to `proposals-answered.md`, to its place by the day it
+was answered, the latest first, and within a day the highest id first. So `proposals.md`
+holds an answered line only until the run that answered it ends. Every answered proposal
+stays on the answered page, a declined one included, so the same thing isn't asked again and
+its id isn't given out again.
+
+A wiki written before the answered page may hold both kinds in `proposals.md`, under two
+sections, `## Open` and `## Answered`. The host moves it to the two files the next time it
+runs, and both read the same until then.
 
 A proposal is a question, never evidence: it shows what is unsettled, and the episodes it
 cites are what to open. `index.md` opens with the number of open proposals.
@@ -234,8 +254,8 @@ slug without a page. The slug gets a page again once the owner engages with it o
 that day, a decision or loop names it, or the owner asks for one, and it then leaves this
 file.
 
-No page is named `index`, `proposals`, or `retired`: a link by one of those names goes to the
-file at the wiki's root.
+No page is named `index`, `proposals`, `proposals-answered`, or `retired`: a link by one of
+those names goes to the file at the wiki's root.
 
 ## Searching the wiki
 
@@ -251,6 +271,7 @@ expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root:
 | loops with a due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/` |
 | decisions still only proposed | `^- [0-9-]{10} · [^:]+: proposed ` | `topics/` |
 | what the librarian is waiting on the owner for | `^- \[ \] P[0-9]+ · ` | `proposals.md` |
+| what the owner has answered, and how | `^- \[x\] P[0-9]+ · ` | `proposals-answered.md` |
 | whether a slug's page was retired, and when | `^- <slug> · retired ` | `retired.md` |
 | who has an address, or a mail domain | the address or domain | `people/ orgs/` |
 | a page by another name | `^aliases: .*<name>`, ignoring case | `people/ orgs/ topics/` |

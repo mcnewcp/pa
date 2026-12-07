@@ -10,10 +10,15 @@ it stayed in bounds and lints the wiki; a session that leaves lint errors it can
 (observation: in the day logs; consolidation: in the pages) is resumed with the findings, at
 most twice. Consolidation is also given the open proposals (`proposals.md`, what dreaming has
 asked the owner), and may change that file in one way: by resolving a proposal the owner has
-answered. Then the host drops from `retired.md` each retired slug that has a page again,
-rewrites links to aliases, regenerates `index.md`,
-lints the whole wiki once more, and commits it with a message recording the run and lint's
-warnings. A librarian run never commits a wiki with a lint error.
+answered, where its line stands. Then the host drops from `retired.md` each retired slug that
+has a page again, files the proposals (each answered line moves to the answered page,
+`proposals-answered.md`, which no session may change), rewrites links to aliases, regenerates
+`index.md`, lints the whole wiki once more, and commits it with a message recording the run
+and lint's warnings. A librarian run never commits a wiki with a lint error.
+
+The host files the proposals once before the sessions too, so that a wiki in the old layout,
+with its answered proposals still in `proposals.md`, is in the new one before any session
+reads it. That is part of the run's one commit, like everything else the run does.
 
 A wiki can start a run with lint errors already committed (a rule tightened since, or a seeded
 wiki). Consolidation is handed those in the pages, and runs for them even when there's nothing
@@ -73,6 +78,7 @@ from pa_core.librarian.session import (
     SessionPaths,
     SessionResult,
     SessionRunner,
+    answered_page_problems,
     as_json,
     changed_paths,
     commit_fields,
@@ -88,13 +94,14 @@ from pa_core.librarian.session import (
     utc,
 )
 from pa_core.librarian.wiki import (
-    ANSWERED,
+    ANSWERED_PROPOSALS,
     DAYS,
     INDEX,
     PAGE_FOLDERS,
     PROPOSALS,
     Proposal,
     day_logs,
+    file_proposals,
     pages,
     parse_proposal,
     read_proposals,
@@ -204,6 +211,8 @@ def run_librarian(
     try:
         # Whatever an interrupted run left behind goes before this one starts.
         repository.discard()
+        # A wiki in the old layout is in the new one before lint or a session reads it.
+        file_proposals(tree)
         sessions: list[tuple[Phase, SessionResult]] = []
         thresholds = Thresholds(now.date(), page_threshold, loop_age_days)
         l0 = L0Metadata.of(store.envelopes())
@@ -238,6 +247,8 @@ def run_librarian(
                 )
         # A retired slug that has a page again is retired no longer.
         update_retired(tree, today=thresholds.today)
+        # A proposal consolidation resolved leaves the proposals page for the answered page.
+        file_proposals(tree)
         rewrite_alias_links(tree)
         write_index(tree)
         report = linter(tree)
@@ -467,15 +478,18 @@ def _consolidate(
     unfixable = {finding_key(e) for e in report.errors if not in_pages(e)}
 
     def fixable(finding: Finding) -> bool:
-        mine = _in_days(finding) or finding.path == PROPOSALS
+        mine = _in_days(finding) or finding.path in (PROPOSALS, ANSWERED_PROPOSALS)
         return in_pages(finding) or (mine and finding_key(finding) not in unfixable)
 
     def require_bounds() -> None:
         changed = changed_paths(before, tree_state(tree))
+        # A change to the answered page is no change out of bounds: the session is resumed
+        # to put it back (`lint_resolving`).
+        proposals = [path for path in (PROPOSALS, ANSWERED_PROPOSALS) if path in changed]
         outside = [
             path
             for path in changed
-            if path.partition("/")[0] not in (DAYS, *PAGE_FOLDERS) and path != PROPOSALS
+            if path.partition("/")[0] not in (DAYS, *PAGE_FOLDERS) and path not in proposals
         ]
         if outside:
             raise LibrarianRunError(
@@ -484,12 +498,15 @@ def _consolidate(
                 f"{', '.join(f'{f}/' for f in PAGE_FOLDERS)}, and resolve a proposal in "
                 f"{PROPOSALS}"
             )
-        if PROPOSALS in changed:
-            problems = _resolution_problems(as_committed, read_proposals(tree))
+        if proposals:
+            # Both files are weighed together: a proposal is in one of them, or it is gone.
+            problems = _resolution_problems(
+                as_committed, read_proposals(tree), rewritten=PROPOSALS in changed
+            )
             if problems:
                 raise LibrarianRunError(
-                    f"the consolidation session changed {PROPOSALS} other than by resolving a "
-                    "proposal:\n"
+                    f"the consolidation session changed {' and '.join(proposals)} other than "
+                    "by resolving a proposal:\n"
                     + "\n".join(f"  {problem}" for problem in problems)
                     + f"\nconsolidation may change {PROPOSALS} only by resolving an open "
                     "proposal from the owner's answer"
@@ -507,11 +524,16 @@ def _consolidate(
             )
 
     def lint_resolving(tree: Path) -> LintReport:
-        """The run's lint of the wiki, and the host's check of each proposal this session
-        resolved, as findings of the same kind: the session is resumed to fix either."""
+        """The run's lint of the wiki, and the host's checks of each proposal this session
+        resolved and of the answered page, which it may not change, as findings of the same
+        kind: the session is resumed to fix any of them."""
         found = linter(tree)
         stale = _stale_answers(as_committed, tree, earlier_exchanges)
-        return replace(found, errors=(*found.errors, *stale))
+        filed = [
+            Finding(ANSWERED_PROPOSALS, problem)
+            for problem in answered_page_problems(before, tree_state(tree))
+        ]
+        return replace(found, errors=(*found.errors, *stale, *filed))
 
     result = run_session(
         Phase.CONSOLIDATION,
@@ -528,14 +550,18 @@ def _consolidate(
     return Phase.CONSOLIDATION, result
 
 
-def _resolution_problems(as_committed: Sequence[Proposal], left: Sequence[Proposal]) -> list[str]:
-    """What's wrong with how a consolidation session changed `proposals.md`, from `as_committed`
-    (as last committed) to `left` (as the session left it).
+def _resolution_problems(
+    as_committed: Sequence[Proposal], left: Sequence[Proposal], *, rewritten: bool
+) -> list[str]:
+    """What's wrong with how a consolidation session changed the proposals, from `as_committed`
+    (as the session found them) to `left` (as it left them), each the proposals of both files
+    together (`read_proposals`): a proposal is in one of them, or it is gone.
 
     Consolidation only resolves: an open proposal may become an answered one, keeping its id,
     kind, text, proposed date, and citations, and citing the owner's answer after them. Every
     other proposal is there still, exactly as it was, and none is added: proposals are
-    dreaming's to add. A session that changed the file and resolved nothing has a problem too.
+    dreaming's to add. A session that `rewritten` `proposals.md` and resolved nothing has a
+    problem too.
     Lint judges the lines themselves, whether a resolved one's last citation is the owner's
     chat included, and `_stale_answers` whether that chat is in this run's batch.
     """
@@ -546,7 +572,7 @@ def _resolution_problems(as_committed: Sequence[Proposal], left: Sequence[Propos
     resolved = 0
     for was in as_committed:
         found = now.get(was.id, [])
-        # A line copied under Answered and left under Open too is lint's duplicate id.
+        # A line copied as answered and left open too is lint's duplicate id.
         answers = [proposal for proposal in found if proposal != was]
         if not found:
             problems.append(f"{was.id} was removed: put its line back as it was: `{was.line}`")
@@ -566,7 +592,7 @@ def _resolution_problems(as_committed: Sequence[Proposal], left: Sequence[Propos
         for name in now
         if name not in known
     ]
-    if not problems and not resolved:
+    if rewritten and not problems and not resolved:
         problems.append("no proposal was resolved")
     return problems
 
@@ -577,7 +603,8 @@ def _stale_answers(
     """What's wrong with the answers a consolidation session resolved proposals from: each
     proposal that was open in `as_committed` (the file as last committed) and is answered in the
     wiki at `tree`, citing as its answer one of `earlier_exchanges`, the owner's exchanges
-    that aren't in this run's batch.
+    that aren't in this run's batch. A session resolves a proposal where it stands, so this
+    reads `proposals.md` alone: the answered page is not the session's to change.
 
     Lint holds an answered proposal's last citation to one of the owner's exchanges, any of
     them. Only the host knows the batch: the owner answers a proposal after it was asked, in
@@ -771,9 +798,11 @@ def open_proposals_prompt(open_now: Sequence[Proposal], paths: SessionPaths) -> 
         "When one of this run's new observations is the owner's answer to one of them "
         "(an owner turn in a chat), apply the answer to the pages as CLAUDE.md's Corrections "
         "section describes, and resolve the proposal. Resolving a proposal is the one change "
-        f"you may make to that file: move its line under `## {ANSWERED}`, checked, saying how "
-        "and when it was answered, with the chat cited last and the rest of the line as it "
-        "was. Never add a proposal, and never change or remove any other line.",
+        "you may make to that file: check its box where its line stands, saying how and when "
+        "it was answered, with the chat cited last and the rest of the line as it was. Never "
+        "move the line, never add a proposal, and never change or remove any other line: the "
+        f"host moves an answered line to `{paths.wiki / ANSWERED_PROPOSALS}`, which is its "
+        "alone to write.",
     )
 
 

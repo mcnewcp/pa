@@ -9,6 +9,7 @@ It is a data root with a starting wiki and one stage of payloads, in
   and Jordan Reyes on two pages, each with an open loop, and a remodeler that owes a quote.
   Its `proposals.md` holds two open proposals, as a dreaming run would have left them: P1, a
   change ("Are JR and Jordan Reyes the same person?"), and P2, a question about the quote.
+  Nothing is answered yet, so it has no answered page.
 
 The owner's two exchanges are not files: the fictional owner's turns are in this module
 (`ASKING`, `ANSWERING`), and the assistant's replies are whatever an assistant gives. The
@@ -16,8 +17,9 @@ hand-run test asks the real assistant, over the seeded wiki; the fast tests use 
 written here. Either way each exchange is captured as the capture hooks would write it, so the
 librarian's run takes them from L0 like any chat.
 
-The run should leave P1 under Answered, accepted, citing the owner's answer last; the two
-pages merged into one that goes by both names and keeps both loops; and P2 open, as it was.
+The run should leave P1 on the answered page (`proposals-answered.md`, where the host files
+it), accepted, citing the owner's answer last; the two pages merged into one that goes by both
+names and keeps both loops; and P2 open on the proposals page, as it was.
 
 The fast tests check the fixture itself and its checks. The real assistant's turns and the
 real librarian's run are hand-run, since they use the real model.
@@ -44,12 +46,15 @@ from pa_core.librarian.lint import Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.run import RunOutcome, last_cursor
 from pa_core.librarian.wiki import (
+    ANSWERED_PROPOSALS,
     PROPOSALS,
     Page,
     Proposal,
     citations,
+    file_proposals,
     links,
     pages,
+    parse_proposal,
     read_proposals,
     slugify,
 )
@@ -223,6 +228,9 @@ def test_the_seeded_wiki_lints_clean_and_holds_two_open_proposals(tmp_path: Path
         ("P2", "question", True),
     ]
     assert read_proposals(wiki)[0].citations == tuple(ids[name] for name in P1_CITES)
+    # The wiki is in the layout a run leaves: the proposals page alone, with no sections.
+    assert "## " not in (wiki / PROPOSALS).read_text()
+    assert not (wiki / ANSWERED_PROPOSALS).exists()
     assert (wiki / "index.md").read_text().splitlines()[2] == "Open proposals: 2, in [[proposals]]"
 
 
@@ -302,14 +310,14 @@ Will drop off the tile saw by Nov 20. {ep:2026-11-05_daily-note}
 
 
 def resolved_proposals(how: str = "accepted", last: str = "answered") -> str:
-    """The starting `proposals.md` with P1 resolved: answered `how` on the day of the owner's
-    answer, citing `last` last."""
+    """The starting `proposals.md` with P1 resolved in place, as consolidation leaves it:
+    answered `how` on the day of the owner's answer, citing `last` last."""
     starting = (FIXTURE / "wiki" / PROPOSALS).read_text(encoding="utf-8")
     [opened] = [line for line in starting.splitlines() if " P1 · " in line]
     resolved = opened.replace("- [ ]", "- [x]").replace(
         "· proposed 2026-11-12 ", f"· proposed 2026-11-12 · {how} 2026-11-14 "
     )
-    return starting.replace(f"{opened}\n", "") + f"{resolved} {{ep:{last}}}\n"
+    return starting.replace(opened, f"{resolved} {{ep:{last}}}")
 
 
 def test_the_checks_pass_the_wiki_a_run_leaves_when_it_applies_the_answer(
@@ -336,6 +344,11 @@ def test_the_checks_pass_the_wiki_a_run_leaves_when_it_applies_the_answer(
     assert outcome.commit is not None
     wiki = DataRoot(root).wiki
     assert answer_problems(wiki, ids) == []
+    # The host filed the proposal the session resolved in place: the answered page starts
+    # with it, and the proposals page holds only what is still waiting.
+    assert [p.id for p in _proposals_in(wiki / PROPOSALS)] == ["P2"]
+    assert [p.id for p in _proposals_in(wiki / ANSWERED_PROPOSALS)] == ["P1"]
+    assert (wiki / ANSWERED_PROPOSALS).read_text().startswith("# Answered proposals\n\n- [x] P1 ")
     # The host finished the merge: the emptied page is gone, and its links go to the other.
     assert not (wiki / "people" / "jr.md").exists()
     assert "[[jordan-reyes|jr]]" in (wiki / "days" / "2026-11-05.md").read_text()
@@ -387,6 +400,8 @@ DEFECTS: dict[str, tuple[dict[str, str], list[str]]] = {
         ],
     ),
 }
+UNFILED = "P1 is answered, and still in proposals.md: the host files it on the answered page"
+"""What the checks say of a wiki whose answered proposal the host never moved."""
 
 
 @pytest.mark.parametrize("defect", DEFECTS, ids=list(DEFECTS))
@@ -402,6 +417,7 @@ def test_the_checks_find_each_way_the_run_could_fall_short(tmp_path: Path, defec
     left = {"people/jordan-reyes.md": MERGED_PAGE, PROPOSALS: resolved_proposals(), **changes}
     for path, text in left.items():
         (wiki / path).write_text(_cited(text, ids).replace("[[jr]]", "[[jordan-reyes|jr]]"))
+    file_proposals(wiki)
     index = wiki / "index.md"
     still_open = sum(proposal.is_open for proposal in read_proposals(wiki))
     index.write_text(
@@ -412,6 +428,14 @@ def test_the_checks_find_each_way_the_run_could_fall_short(tmp_path: Path, defec
     )
 
     assert answer_problems(wiki, ids) == expected
+
+
+def test_the_checks_find_an_answered_proposal_the_host_never_filed(tmp_path: Path):
+    ids = seed_proposal_answer_fixture(tmp_path)
+    wiki = DataRoot(tmp_path).wiki
+    (wiki / PROPOSALS).write_text(_cited(resolved_proposals(), ids))
+
+    assert UNFILED in answer_problems(wiki, ids)
 
 
 def test_the_checks_pass_a_good_assistants_replies(tmp_path: Path):
@@ -559,6 +583,13 @@ def answer_problems(wiki: Path, ids: Mapping[str, str]) -> list[str]:
     text = {path: path.read_text(encoding="utf-8") for path in sorted(wiki.rglob("*.md"))}
     asked = {proposal.id: proposal for proposal in read_proposals(wiki)}
     problems = _resolution_problems(asked, ids)
+    # The host files what the session resolved: nothing answered is left on the owner's page.
+    problems += [
+        f"{proposal.id} is answered, and still in {PROPOSALS}: the host files it on the "
+        "answered page"
+        for proposal in _proposals_in(wiki / PROPOSALS)
+        if not proposal.is_open
+    ]
 
     # The merge: one page, both names, both loops, the owner's answer cited, links rewritten.
     jordan = _page_with_address(found, JORDAN)
@@ -594,14 +625,22 @@ def answer_problems(wiki: Path, ids: Mapping[str, str]) -> list[str]:
     return problems
 
 
+def _proposals_in(file: Path) -> list[Proposal]:
+    """The proposals in one of the wiki's two proposals files, in its order; none when the
+    wiki has no such file."""
+    lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
+    return [proposal for proposal in map(parse_proposal, lines) if proposal is not None]
+
+
 def _resolution_problems(asked: Mapping[str, Proposal], ids: Mapping[str, str]) -> list[str]:
-    """How `proposals.md` falls short: P1 answered as accepted, on the day of the owner's
-    answer, keeping its citations and citing that answer last; P2 open as it was; no other."""
+    """How the proposals fall short, wherever their lines are: P1 answered as accepted, on the
+    day of the owner's answer, keeping its citations and citing that answer last; P2 open as
+    it was; no other."""
     problems: list[str] = []
     first, second = asked.get("P1"), asked.get("P2")
     answered_on = CHAT_CLOCK.date()
     if first is None:
-        problems.append("P1 is gone from proposals.md")
+        problems.append("P1 is gone from the proposals")
     elif first.answer is None:
         problems.append("P1 is still open")
     else:
@@ -617,12 +656,12 @@ def _resolution_problems(asked: Mapping[str, Proposal], ids: Mapping[str, str]) 
         if first.citations[:2] != tuple(ids[name] for name in P1_CITES):
             problems.append("P1 lost the episodes it cited")
     if second is None:
-        problems.append("P2 is gone from proposals.md")
+        problems.append("P2 is gone from the proposals")
     elif not second.is_open:
         problems.append("P2 is answered, though the owner said nothing about it")
     elif (second.text, second.citations) != (P2_TEXT, (ids["quote-promised"],)):
         problems.append(f"P2 was changed: {second.line}")
-    problems += [f"{name} was added to proposals.md" for name in asked if name not in ("P1", "P2")]
+    problems += [f"{name} was added to the proposals" for name in asked if name not in ("P1", "P2")]
     return problems
 
 

@@ -1187,11 +1187,12 @@ def test_a_link_to_a_retired_slug_lints_clean(data_root: Path):
     assert files[LAKEVIEW] == agency
     assert files[RETIRED] == retired_file(f"- nina-park · retired {TODAY}")
     assert fields(commit_messages(data_root)[0])["Lint-Warnings"] == "0"
-    # The next librarian run lints the same wiki, and commits.
+    # The next librarian run lints the same wiki, and commits. The host files the proposals
+    # page as it goes (#182): the proposal stands, and the sections the session wrote are gone.
     ingest(data_root, gift())
     script(data_root)
     assert run_librarian() == 0
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(ASKED)
+    assert wiki_files(data_root)[PROPOSALS] == f"# Proposals\n\n{ASKED}\n"
     assert fields(commit_messages(data_root)[0])["Lint-Warnings"] == "0"
 
 
@@ -1383,7 +1384,7 @@ def test_a_dreaming_run_that_gives_a_retired_slug_its_page_back_drops_it_from_re
     assert {NINA, RETIRED} <= set(changed)
 
 
-@pytest.mark.parametrize("name", ["index", "proposals", "retired"])
+@pytest.mark.parametrize("name", ["index", "proposals", "proposals-answered", "retired"])
 def test_a_page_cant_take_the_name_of_a_file_at_the_wikis_top_level(
     data_root: Path, capsys, name: str
 ):

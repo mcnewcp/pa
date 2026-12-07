@@ -90,7 +90,7 @@ irrelevant, and nothing outside `days/` changed.
 Write only pages, in `people/`, `orgs/`, and `topics/`. The day logs stay exactly as they are,
 and `index.md` is the host's. In `proposals.md` you may do one thing: resolve an open proposal
 the owner has answered, as Corrections describes. The prompt lists the open proposals when
-there are any.
+there are any. `proposals-answered.md` is the host's too: never write it.
 
 The prompt gives this run's new observations, the reference counts (how many distinct days
 each slug is linked on, whether the owner has engaged with it, and its page if it has one),
@@ -222,14 +222,17 @@ proposals, and `wiki-schema.md` gives a proposal's line, open and answered.
      a loop the owner wants kept open gets a cited Notes line on its page saying so.
    - **Answered**: fold what the owner said into the pages the proposal links, as you would
      any owner turn: a loop closed, a decision recorded, Current state rewritten.
-3. **Resolve the proposal** in `proposals.md`: move its line under `## Answered`, check its
-   box, and add how it was answered (`accepted` or `declined` for a `change`, `answered` for a
-   `question`) and the day of the owner's answer after its proposed date, citing the chat
-   last. Its id, kind, text, proposed date, and citations stay exactly as they were, links
-   included: the host rewrites a link whose page was merged away.
+3. **Resolve the proposal** in `proposals.md`, in place: leave its line where it stands,
+   check its box, and add how it was answered (`accepted` or `declined` for a `change`,
+   `answered` for a `question`) and the day of the owner's answer after its proposed date,
+   citing the chat last. Its id, kind, text, proposed date, and citations stay exactly as
+   they were, links included: the host rewrites a link whose page was merged away.
 
 That is the only change you make to `proposals.md`, and the host fails a run that makes any
-other. Never add a proposal: asking is dreaming's. Every other line stays as it is, and a
+other. Never move the resolved line: after your session the host moves it to
+`proposals-answered.md`, where the answered proposals are kept. That file is the host's alone
+to write, and a session that changes it is resumed to put it back, or its run is thrown away.
+Never add a proposal: asking is dreaming's. Every other line stays as it is, and a
 proposal the owner hasn't answered stays open, however old. Only an owner turn in a chat
 resolves a proposal, and only one among this run's new observations: mail or a note that
 seems to answer one is evidence for the pages like any other, and the host rejects an answered

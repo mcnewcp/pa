@@ -363,14 +363,15 @@ def test_a_dreaming_run_that_proposes_commits_the_proposal_and_its_outcome_names
     assert recorded["Dreaming-Proposed"] == "1"
     assert (recorded["Dreaming-Applied"], recorded["Dreaming-Dismissed"]) == ("0", "0")
     assert "judged 1 candidates (0 applied, 1 proposed, 0 dismissed)" in capsys.readouterr().out
-    # The next librarian run commits over the proposal, and leaves it as it is.
+    # The next librarian run commits over the proposal, and leaves its line as it is. The
+    # host files the page as it goes: the sections the session wrote are gone (#182).
     ingest(
         data_root,
         {"gmail/gift.eml": email(message_id="wedding-0003@example.net", subject="Gift")},
     )
     script(data_root)
     assert run_librarian() == 0
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal())
+    assert wiki_files(data_root)[PROPOSALS] == f"# Proposals\n\n{proposal()}\n"
 
 
 def test_a_proposed_outcome_naming_a_proposal_that_isnt_in_the_file_fails_the_run(
@@ -1065,7 +1066,8 @@ def test_a_cap_lowered_below_what_is_open_fails_no_run_that_adds_nothing(
     script(data_root)
     assert run_librarian() == 0
 
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(*questions(3))
+    # Every proposal is still open, on a page the host has filed (#182): its sections are gone.
+    assert wiki_files(data_root)[PROPOSALS] == "\n".join(["# Proposals", "", *questions(3), ""])
 
 
 # Proposals in every shape the schema allows: what the session writes, proposing P1.
