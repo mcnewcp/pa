@@ -1347,3 +1347,5 @@ def test_the_glossary_defines_a_proposal():
     assert entry is not None
     for said in ("`proposals.md`", "proposed change", "question", "answers in chat"):
         assert said in entry[1], said
+    # Where an answered one is kept (#182).
+    assert "An answered proposal is kept in `proposals-answered.md`" in entry[1]
