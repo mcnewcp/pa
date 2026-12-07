@@ -20,9 +20,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pa_core.librarian.wiki import open_proposals, read_proposals
+from pa_core.librarian.lint import Thresholds, lint
+from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.wiki import file_proposals, open_proposals, read_proposals
 from pa_core.normalizers.assistant_chat import encode_exchange, exchange_episode_id
+from pa_core.owner import Owner
 from pa_home.cli import main
+from pa_home.config import DataRoot
+from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.git_wiki import GitWikiRepository
 from pa_home.librarian_project import LIBRARIAN_PROJECT
 
@@ -361,7 +366,8 @@ def proposal_files(*opened: str, answered: tuple[str, ...] = (EARLIER,)) -> dict
 
 def old_layout(*opened: str, answered: tuple[str, ...] = (EARLIER,)) -> str:
     """`proposals.md` as it was before the answered page (#182): the `opened` lines under Open
-    and the `answered` ones under Answered, the earlier answer alone unless given."""
+    and the `answered` ones under Answered, the earlier answer alone unless given. Lint fails
+    it as it is, so the host files it first: only the tests of that write it."""
     return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", *answered, ""])
 
 
@@ -941,6 +947,9 @@ def test_a_proposal_answered_in_the_batch_leaves_the_proposals_page_for_the_answ
 
     assert run_librarian() == 0
 
+    # The session's own lint passed the line it resolved in place: it wasn't resumed.
+    assert "--resume" not in sessions(data_root, "consolidation")[-1]["argv"]
+    assert "Consolidation-Resumes: 0" in commit_messages(data_root)[0]
     files = wiki_files(data_root)
     # The owner's page holds what is still waiting, and the host filed the answered line
     # first on the answered page, exactly as consolidation wrote it.
@@ -1263,6 +1272,43 @@ def test_reading_proposals_returns_the_same_from_a_wiki_in_either_layout(tmp_pat
     assert set(read["old"]) == set(read["new"])
     assert open_proposals(old) == open_proposals(new)
     assert [proposal.line for proposal in open_proposals(new)] == [proposal(), INVITED]
+
+
+def lint_errors(data_root: Path, *, resolving: bool = False) -> list[str]:
+    """What lint finds wrong with the wiki under `data_root` as it stands, against its L0:
+    any host's lint, or, `resolving`, a consolidation session's own."""
+    root = DataRoot(data_root)
+    report = lint(
+        root.wiki,
+        l0=L0Metadata.of(FilesystemL0(root.l0).envelopes()),
+        owner=Owner(name="Argus McNevans", email_addresses=("argus@example.com",)),
+        thresholds=Thresholds(datetime.now(CHICAGO).date(), page_threshold=3, loop_age_days=30),
+        resolving=resolving,
+    )
+    return [str(error) for error in report.errors]
+
+
+def test_lint_fails_a_wiki_in_the_old_layout_until_its_proposals_are_filed(data_root: Path):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(proposal(), INVITED)})
+    holds_only = "the proposals page holds only its title, `# Proposals`, and open proposal lines"
+
+    errors = lint_errors(data_root)
+
+    # Each file has one meaning (#189): the proposals page has no sections, and no answered
+    # line.
+    assert errors == [
+        f"{PROPOSALS}:3: a section heading: {holds_only}, got '## Open'",
+        f"{PROPOSALS}:7: a section heading: {holds_only}, got '## Answered'",
+        f"{PROPOSALS}:8: P2 is answered: the proposals page holds only open proposals; an "
+        f"answered one is kept in `{ANSWERED_PAGE}`, which the host alone writes",
+    ]
+    # A consolidation session's own lint lets a line it resolved stand, and nothing more.
+    assert lint_errors(data_root, resolving=True) == errors[:2]
+    # Filing is what puts the wiki right, which is why every host files before it lints.
+    file_proposals(data_root / "wiki")
+    assert lint_errors(data_root) == []
+    assert lint_errors(data_root, resolving=True) == []
 
 
 # What an answered page holds that it may not, committed by hand beside a proposals page

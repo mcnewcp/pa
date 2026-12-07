@@ -500,6 +500,41 @@ def test_a_second_dreaming_run_of_a_copy_carries_on_from_the_first(data_root: Pa
     ]
 
 
+def test_a_copy_dreamed_before_the_answered_page_is_filed_by_its_next_dreaming_run(
+    data_root: Path, corpus: Path
+):
+    target = copy_of(eval_wiki_with_proposals(data_root, corpus, {}))
+    [observation] = sessions(data_root, "observation")
+    [room_list] = [e["id"] for e in observation["episodes"] if e["subject"] == "Room list"]
+    # The first run starts the copy, and leaves an old loop for the second to judge.
+    seating = f"- [ ] me → [[david-kim]]: the seating chart · promised 2026-08-25 [ep:{room_list}]"
+    left = CLOSED.replace("\n## Notes", f"{seating}\n\n## Notes")
+    script(data_root, dreaming=[{"write": TOPIC, "text": left}, {"outcomes": [APPLIED]}])
+    assert dream(target, "--corpus", corpus) == 0
+    # Its proposals as a dreaming run before the answered page left them, in the one file.
+    (target / "wiki" / "proposals.md").write_text(OLD_LAYOUT)
+    by_hand = (f"--work-tree={target / 'wiki'}", "-c", "user.name=Argus", "-c", "user.email=a@b.c")
+    git(target, *by_hand, "add", "-A")
+    git(target, *by_hand, "commit", "-m", "Lay the proposals out as they were")
+    script(data_root, dreaming=[{"outcomes": [DISMISSED]}])
+
+    assert dream(target, "--corpus", corpus) == 0
+
+    # A copy with history isn't started again, so the run itself filed them, in its commit:
+    # lint fails the old layout, and the run didn't fail.
+    assert [m.splitlines()[0] for m in commit_messages(target)] == [
+        "dreaming run: 1 candidates, 0 applied, 0 proposed, 1 dismissed",
+        "Lay the proposals out as they were",
+        "dreaming run: 1 candidates, 1 applied, 0 proposed, 0 dismissed",
+        "Start the copy to dream",
+        "Start the wiki",
+    ]
+    assert proposal_files(target / "wiki") == FILED
+    changed = git(target, "show", "--format=", "--name-only", "HEAD").split()
+    assert set(FILED) <= set(changed)
+    assert git(target, f"--work-tree={target / 'wiki'}", "status", "--porcelain") == ""
+
+
 def test_a_replay_target_that_was_dreamed_isnt_replayed_on(data_root: Path, corpus: Path, capsys):
     # Dreamed in place: the dreaming commit sits on the replay's last run, in its history.
     target = replayed(data_root, corpus)

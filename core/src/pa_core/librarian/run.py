@@ -14,7 +14,9 @@ answered, where its line stands. Then the host drops from `retired.md` each reti
 has a page again, files the proposals (each answered line moves to the answered page,
 `proposals-answered.md`, which no session may change), rewrites links to aliases, regenerates
 `index.md`, lints the whole wiki once more, and commits it with a message recording the run
-and lint's warnings. A librarian run never commits a wiki with a lint error.
+and lint's warnings. A librarian run never commits a wiki with a lint error. An answered line
+in `proposals.md` is one, to every lint but consolidation's own: there it is how a resolved
+proposal stands, until the host files it.
 
 The host files the proposals once before the sessions too, so that a wiki in the old layout,
 with its answered proposals still in `proposals.md`, is in the new one before any session
@@ -241,7 +243,9 @@ def run_librarian(
                         tree,
                         runner,
                         now,
-                        linter,
+                        # Consolidation resolves a proposal where it stands, in the proposals
+                        # page, and its own lint alone lets the answered line stand there.
+                        partial(linter, resolving=True),
                         committed,
                     )
                 )
@@ -454,7 +458,9 @@ def _consolidate(
 ) -> tuple[Phase, SessionResult]:
     """Runs the consolidation session. `earlier_exchanges` are the owner's exchanges that
     aren't in this run's batch: a proposal the session resolves cites none of them as its
-    answer (`_stale_answers`)."""
+    answer (`_stale_answers`). `linter` is the session's own lint, which lets an answered
+    line stand in `proposals.md` (`lint`'s `resolving`): the host files it after the session,
+    and the run's last lint lets none stand there."""
     report = linter(tree)
     as_committed = read_proposals(tree)
     open_now = [proposal for proposal in as_committed if proposal.is_open]
