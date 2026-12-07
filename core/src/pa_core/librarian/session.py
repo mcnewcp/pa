@@ -13,7 +13,7 @@
   `remove_merged_pages`.
 - **The open proposals** as a section of a prompt: `open_proposals_section`, which each
   phase ends with what it may do about them.
-- **The answered page**: `answered_page_problems`, what a session that changed it is told.
+- **The answered page**: `answered_page_findings`, what a session that changed it is told.
 - **The commit message's fields**: the `Field: value` paragraph that ends a run's commit
   message, which `commit_fields` reads back, and the figures written into it.
 """
@@ -369,30 +369,25 @@ def changed_paths(before: TreeState, after: TreeState) -> list[str]:
     )
 
 
-RESOLVED_IN_PLACE = (
-    f"A proposal is resolved where its line stands in `{PROPOSALS}`, and the host moves it to "
-    "the answered page"
-)
-"""What consolidation does about a proposal, in place of writing the answered page."""
-
-
-def answered_page_problems(
-    before: TreeState, after: TreeState, *, instead: str = RESOLVED_IN_PLACE
-) -> list[str]:
+def answered_page_findings(before: TreeState, after: TreeState, *, instead: str) -> list[Finding]:
     """What's wrong with what a session did to the answered page, `proposals-answered.md`,
-    between two states of the wiki (`tree_state`): one problem if it changed the page at all,
-    and none otherwise.
+    between two states of the wiki (`tree_state`), as findings of the kind lint reports, for
+    a phase to add to its session's lint: one if the session changed the page at all, and
+    none otherwise.
 
     The host alone writes that page (`pa_core.librarian.wiki.file_proposals`), so history
     stays what the owner answered. A session that changed it is told this, and resumed to put
     it back; a run whose session doesn't is failed. `instead` is what the session's phase
-    does about a proposal in place of writing the page: what consolidation does, unless given.
+    does about a proposal in place of writing the page, in the phase's own words.
     """
     if before.get(ANSWERED_PROPOSALS) == after.get(ANSWERED_PROPOSALS):
         return []
     return [
-        "this session changed the answered page, which the host alone writes: put "
-        f"`{ANSWERED_PROPOSALS}` back exactly as it was. {instead}"
+        Finding(
+            ANSWERED_PROPOSALS,
+            "this session changed the answered page, which the host alone writes: put "
+            f"`{ANSWERED_PROPOSALS}` back exactly as it was. {instead}",
+        )
     ]
 
 

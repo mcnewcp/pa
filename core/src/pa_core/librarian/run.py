@@ -80,7 +80,7 @@ from pa_core.librarian.session import (
     SessionPaths,
     SessionResult,
     SessionRunner,
-    answered_page_problems,
+    answered_page_findings,
     as_json,
     changed_paths,
     commit_fields,
@@ -101,6 +101,7 @@ from pa_core.librarian.wiki import (
     INDEX,
     PAGE_FOLDERS,
     PROPOSALS,
+    PROPOSALS_FILES,
     Proposal,
     day_logs,
     file_proposals,
@@ -109,6 +110,7 @@ from pa_core.librarian.wiki import (
     read_proposals,
     read_retired,
     reference_counts,
+    root_lines,
 )
 from pa_core.owner import Owner
 
@@ -462,8 +464,8 @@ def _consolidate(
     line stand in `proposals.md` (`lint`'s `resolving`): the host files it after the session,
     and the run's last lint lets none stand there."""
     report = linter(tree)
-    as_committed = read_proposals(tree)
-    open_now = [proposal for proposal in as_committed if proposal.is_open]
+    as_found = read_proposals(tree)
+    open_now = [proposal for proposal in as_found if proposal.is_open]
     prompt = (
         consolidation_prompt(
             observations,
@@ -487,14 +489,14 @@ def _consolidate(
     unfixable = {finding_key(e) for e in report.errors if not in_pages(e)}
 
     def fixable(finding: Finding) -> bool:
-        mine = _in_days(finding) or finding.path in (PROPOSALS, ANSWERED_PROPOSALS)
+        mine = _in_days(finding) or finding.path in PROPOSALS_FILES
         return in_pages(finding) or (mine and finding_key(finding) not in unfixable)
 
     def require_bounds() -> None:
         changed = changed_paths(before, tree_state(tree))
         # A change to the answered page is no change out of bounds: the session is resumed
         # to put it back (`lint_resolving`).
-        proposals = [path for path in (PROPOSALS, ANSWERED_PROPOSALS) if path in changed]
+        proposals = [path for path in PROPOSALS_FILES if path in changed]
         outside = [
             path
             for path in changed
@@ -510,7 +512,7 @@ def _consolidate(
         if proposals:
             # Both files are weighed together: a proposal is in one of them, or it is gone.
             problems = _resolution_problems(
-                as_committed, read_proposals(tree), rewritten=PROPOSALS in changed
+                as_found, read_proposals(tree), rewritten=PROPOSALS in changed
             )
             if problems:
                 raise LibrarianRunError(
@@ -537,11 +539,8 @@ def _consolidate(
         resolved and of the answered page, which it may not change, as findings of the same
         kind: the session is resumed to fix any of them."""
         found = linter(tree)
-        stale = _stale_answers(as_committed, tree, earlier_exchanges)
-        filed = [
-            Finding(ANSWERED_PROPOSALS, problem)
-            for problem in answered_page_problems(before, tree_state(tree))
-        ]
+        stale = _stale_answers(as_found, tree, earlier_exchanges)
+        filed = answered_page_findings(before, tree_state(tree), instead=RESOLVED_IN_PLACE)
         return replace(found, errors=(*found.errors, *stale, *filed))
 
     result = run_session(
@@ -559,12 +558,20 @@ def _consolidate(
     return Phase.CONSOLIDATION, result
 
 
+RESOLVED_IN_PLACE = (
+    f"A proposal is resolved where its line stands in `{PROPOSALS}`, and the host moves it to "
+    "the answered page"
+)
+"""What consolidation does about a proposal, in place of writing the answered page."""
+
+
 def _resolution_problems(
-    as_committed: Sequence[Proposal], left: Sequence[Proposal], *, rewritten: bool
+    as_found: Sequence[Proposal], left: Sequence[Proposal], *, rewritten: bool
 ) -> list[str]:
-    """What's wrong with how a consolidation session changed the proposals, from `as_committed`
-    (as the session found them) to `left` (as it left them), each the proposals of both files
-    together (`read_proposals`): a proposal is in one of them, or it is gone.
+    """What's wrong with how a consolidation session changed the proposals, from `as_found`
+    (as the session found them, the host having filed them first) to `left` (as it left
+    them), each the proposals of both files together (`read_proposals`): a proposal is in one
+    of them, or it is gone.
 
     Consolidation only resolves: an open proposal may become an answered one, keeping its id,
     kind, text, proposed date, and citations, and citing the owner's answer after them. Every
@@ -579,7 +586,7 @@ def _resolution_problems(
     for proposal in left:
         now.setdefault(proposal.id, []).append(proposal)
     resolved = 0
-    for was in as_committed:
+    for was in as_found:
         found = now.get(was.id, [])
         # A line copied as answered and left open too is lint's duplicate id.
         answers = [proposal for proposal in found if proposal != was]
@@ -595,7 +602,7 @@ def _resolution_problems(
             )
         else:
             problems.append(f"{was.id} was changed: put its line back as it was: `{was.line}`")
-    known = {proposal.id for proposal in as_committed}
+    known = {proposal.id for proposal in as_found}
     problems += [
         f"{name} was added: proposals are added by dreaming alone"
         for name in now
@@ -607,13 +614,14 @@ def _resolution_problems(
 
 
 def _stale_answers(
-    as_committed: Sequence[Proposal], tree: Path, earlier_exchanges: Collection[str]
+    as_found: Sequence[Proposal], tree: Path, earlier_exchanges: Collection[str]
 ) -> list[Finding]:
     """What's wrong with the answers a consolidation session resolved proposals from: each
-    proposal that was open in `as_committed` (the file as last committed) and is answered in the
-    wiki at `tree`, citing as its answer one of `earlier_exchanges`, the owner's exchanges
-    that aren't in this run's batch. A session resolves a proposal where it stands, so this
-    reads `proposals.md` alone: the answered page is not the session's to change.
+    proposal that was open in `as_found` (the proposals as the session found them) and is
+    answered in the wiki at `tree`, citing as its answer one of `earlier_exchanges`, the
+    owner's exchanges that aren't in this run's batch. A session resolves a proposal where it
+    stands, so this reads `proposals.md` alone: the answered page is not the session's to
+    change.
 
     Lint holds an answered proposal's last citation to one of the owner's exchanges, any of
     them. Only the host knows the batch: the owner answers a proposal after it was asked, in
@@ -621,13 +629,9 @@ def _stale_answers(
     episodes. An old exchange about something else, cited by a session that mail swayed,
     resolves nothing.
     """
-    was_open = {proposal.id for proposal in as_committed if proposal.is_open}
-    file = tree / PROPOSALS
-    if not file.is_file() or file.is_symlink():
-        return []
+    was_open = {proposal.id for proposal in as_found if proposal.is_open}
     stale: list[Finding] = []
-    lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
-    for number, line in enumerate(lines, start=1):
+    for number, line in enumerate(root_lines(tree, PROPOSALS) or (), start=1):
         proposal = parse_proposal(line)
         if proposal is None or proposal.is_open or proposal.id not in was_open:
             continue

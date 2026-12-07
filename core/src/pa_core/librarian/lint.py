@@ -98,6 +98,7 @@ from pa_core.librarian.wiki import (
     citations,
     day_of,
     is_page_name,
+    is_title,
     linked_days,
     links,
     pages,
@@ -482,7 +483,7 @@ def _proposals(
     files: Sequence[WikiFile], tree: Path, l0: L0Metadata, owner: Owner, *, resolving: bool
 ) -> Iterator[Finding]:
     """The proposals follow their schema, every line of both files: `proposals.md`
-    (`_proposals_page`) and `proposals-answered.md` (`_answered_page`), each holding only its
+    (`_PROPOSALS_PAGE`) and `proposals-answered.md` (`_ANSWERED_PAGE`), each holding only its
     fixed title and proposal lines, each proposal with its own id across both files, short
     plain text, and, while it's open, links that go to pages. An answered one cites one of
     `owner`'s chat exchanges last: only the owner's word closes a proposal.
@@ -505,9 +506,9 @@ def _proposals(
     # The answered page first: it is history, so of two lines with one id, the one to put
     # right is the proposals page's.
     if answered is not None:
-        yield from _answered_page(answered, lines)
+        yield from _proposal_lines(answered, _ANSWERED_PAGE, lines)
     if proposals is not None:
-        yield from _proposals_page(proposals, lines, resolving=resolving)
+        yield from _proposal_lines(proposals, _PROPOSALS_PAGE, lines, resolving=resolving)
 
 
 @dataclass
@@ -578,60 +579,56 @@ def _wrong_title(path: str, number: int, title: str, line: str) -> Finding:
     return Finding(path, f"its title is `{title}`, and nothing else, got {line!r}", number)
 
 
-def _proposals_page(file: WikiFile, lines: _ProposalLines, *, resolving: bool) -> Iterator[Finding]:
-    """`proposals.md` holds only its title and open proposal lines: no section heading, and
-    no answered proposal, which the host keeps in `proposals-answered.md`
-    (`wiki.file_proposals`). Unless `resolving`: a consolidation session resolves a proposal
-    where it stands, so its own lint lets an answered line stand here."""
+@dataclass(frozen=True)
+class _ProposalsFile:
+    """One of the two proposals files, as `_proposal_lines` holds it to its one meaning."""
 
-    def misfiled(proposal: Proposal) -> str | None:
-        if proposal.is_open or resolving:
-            return None
-        return (
-            f"{proposal.id} is answered: the proposals page holds only open proposals; an "
-            f"answered one is kept in `{ANSWERED_PROPOSALS}`, which the host alone writes"
-        )
-
-    yield from _proposal_lines(
-        file, PROPOSALS_TITLE, "the proposals page", "open proposal lines", misfiled, lines
-    )
+    title: str
+    """Its fixed title, the one line it may hold before its proposals."""
+    page: str
+    """What the file is called."""
+    holds: str
+    """The lines it may have."""
+    holds_open: bool
+    """Whether its proposals are the open ones, or the answered ones."""
+    misfiled: str
+    """What's wrong with a proposal that belongs in the other file, said after its id."""
 
 
-def _answered_page(file: WikiFile, lines: _ProposalLines) -> Iterator[Finding]:
-    """`proposals-answered.md` holds only its title and answered proposal lines: no open
-    proposal, which belongs in `proposals.md`, and no section heading. The host writes it
-    (`wiki.file_proposals`), so this fails only a file someone else changed."""
-
-    def misfiled(proposal: Proposal) -> str | None:
-        if not proposal.is_open:
-            return None
-        return (
-            f"{proposal.id} is open: the answered page holds only answered proposals; an open "
-            f"one is listed in `{PROPOSALS}`"
-        )
-
-    yield from _proposal_lines(
-        file,
-        ANSWERED_PROPOSALS_TITLE,
-        "the answered page",
-        "answered proposal lines",
-        misfiled,
-        lines,
-    )
+_PROPOSALS_PAGE = _ProposalsFile(
+    PROPOSALS_TITLE,
+    "the proposals page",
+    "open proposal lines",
+    holds_open=True,
+    misfiled=(
+        "is answered: the proposals page holds only open proposals; an answered one is kept "
+        f"in `{ANSWERED_PROPOSALS}`, which the host alone writes"
+    ),
+)
+"""`proposals.md` holds only its title and open proposal lines: no section heading, and no
+answered proposal, which the host keeps in `proposals-answered.md` (`wiki.file_proposals`)."""
+_ANSWERED_PAGE = _ProposalsFile(
+    ANSWERED_PROPOSALS_TITLE,
+    "the answered page",
+    "answered proposal lines",
+    holds_open=False,
+    misfiled=(
+        "is open: the answered page holds only answered proposals; an open one is listed in "
+        f"`{PROPOSALS}`"
+    ),
+)
+"""`proposals-answered.md` holds only its title and answered proposal lines: no open
+proposal, which belongs in `proposals.md`, and no section heading. The host writes it
+(`wiki.file_proposals`), so lint fails only a file someone else changed."""
 
 
 def _proposal_lines(
-    file: WikiFile,
-    title: str,
-    page: str,
-    holds: str,
-    misfiled: Callable[[Proposal], str | None],
-    lines: _ProposalLines,
+    file: WikiFile, kind: _ProposalsFile, lines: _ProposalLines, *, resolving: bool = False
 ) -> Iterator[Finding]:
-    """One of the two proposals files holds only its `title`, as its first line if at all,
-    and well-formed proposal lines (`lines.check`), none of them `misfiled`: what's wrong
-    with a proposal that belongs in the other file. `page` is what the file is called, and
-    `holds` the lines it may have."""
+    """`file`, the proposals file of `kind`, holds only its title, as its first line if at
+    all, and well-formed proposal lines (`lines.check`), none of them one that belongs in the
+    other file. Unless `resolving`: a consolidation session resolves a proposal where it
+    stands, so its own lint lets an answered line stand in `proposals.md`."""
     started = False
     for number, line in enumerate(file.lines, start=1):
         if not line.strip():
@@ -639,18 +636,18 @@ def _proposal_lines(
         if line.startswith("## "):
             yield Finding(
                 file.path,
-                f"a section heading: {page} holds only its title, `{title}`, and {holds}, "
-                f"got {line!r}",
+                f"a section heading: {kind.page} holds only its title, `{kind.title}`, and "
+                f"{kind.holds}, got {line!r}",
                 number,
             )
         elif not started and line.startswith("# "):
-            if line.rstrip() != title:
-                yield _wrong_title(file.path, number, title, line)
+            if not is_title(line, kind.title):
+                yield _wrong_title(file.path, number, kind.title, line)
         elif (proposal := parse_proposal(line)) is None:
             yield _malformed_proposal(file.path, number, line)
         else:
-            if problem := misfiled(proposal):
-                yield Finding(file.path, problem, number)
+            if proposal.is_open != kind.holds_open and not resolving:
+                yield Finding(file.path, f"{proposal.id} {kind.misfiled}", number)
             yield from lines.check(file.path, number, proposal)
         started = True
 
