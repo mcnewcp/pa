@@ -98,6 +98,7 @@ from pa_core.librarian.wiki import (
     citations,
     day_of,
     is_page_name,
+    is_title,
     linked_days,
     links,
     pages,
@@ -644,7 +645,7 @@ def _proposal_lines(
                 number,
             )
         elif not started and line.startswith("# "):
-            if line.rstrip() != title:
+            if not is_title(line, title):
                 yield _wrong_title(file.path, number, title, line)
         elif (proposal := parse_proposal(line)) is None:
             yield _malformed_proposal(file.path, number, line)

@@ -1103,6 +1103,23 @@ def test_the_host_drops_no_line_that_was_never_one_of_the_old_headings(
     assert tree_state(data_root / "wiki") == before
 
 
+def test_a_proposal_answered_in_the_batch_is_filed_under_a_title_with_a_space_after_it(
+    data_root: Path,
+):
+    run_with_pages(data_root)
+    # Lint reads a title without the spaces after it, so this answered page is a valid one.
+    spaced = answered_page(EARLIER).replace("# Answered proposals", "# Answered proposals  ")
+    commit_by_hand(data_root, {PROPOSALS: proposals_page(ROOM_LIST), ANSWERED_PAGE: spaced})
+    ingest(data_root, answer("On P1: he did, he wrote back on Monday."))
+    resolved = answered(ROOM_LIST, "answered", ANSWER)
+    script(data_root, consolidation=[resolving(resolved)])
+
+    assert run_librarian() == 0
+
+    # One title, the host's, and the new answer first under it.
+    assert wiki_files(data_root)[ANSWERED_PAGE] == answered_page(resolved, EARLIER)
+
+
 def test_a_failed_run_leaves_the_old_layout_as_it_was(data_root: Path, capsys):
     run_with_pages(data_root)
     commit_by_hand(data_root, {PROPOSALS: old_layout(proposal(), INVITED)})

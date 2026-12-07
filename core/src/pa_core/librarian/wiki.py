@@ -725,11 +725,11 @@ def file_proposals(tree: Path) -> None:
     `proposals-answered.md`, and drops the old layout's section headings, `## Open` and
     `## Answered`, however that layout let them be spaced.
 
-    The answered page holds its title, `# Answered proposals`, then the answered lines by the
-    day answered, newest first, then by id, highest first. A line moves as it is written. A
-    wiki with nothing answered gets no answered page, and `proposals.md` stays in place when
-    nothing is left open. A wiki already filed is left exactly as it is, so filing is safe to
-    repeat.
+    The answered page holds its title, `# Answered proposals`, once, as the host writes it,
+    then the answered lines by the day answered, newest first, then by id, highest first. A
+    line moves as it is written. A wiki with nothing answered gets no answered page, and
+    `proposals.md` stays in place when nothing is left open. A wiki already filed is left
+    exactly as it is, so filing is safe to repeat.
 
     It moves only those lines. Any other line is kept, in `proposals.md` where it is and on
     the answered page after the answered lines, for lint to fail if it has no place there: a
@@ -749,7 +749,7 @@ def file_proposals(tree: Path) -> None:
     if not moving:
         return
     standing = [line for line in answered_page or () if line.strip()]
-    if standing[:1] == [ANSWERED_PROPOSALS_TITLE]:
+    if standing and is_title(standing[0], ANSWERED_PROPOSALS_TITLE):
         standing = standing[1:]
     answered = sorted(
         (line for line in (*moving, *standing) if _is_answered(line)), key=_newest_answer_first
@@ -757,6 +757,13 @@ def file_proposals(tree: Path) -> None:
     others = [line for line in standing if not _is_answered(line)]
     filed = [ANSWERED_PROPOSALS_TITLE, "", *answered, *others]
     (tree / ANSWERED_PROPOSALS).write_text(_spaced(filed), encoding="utf-8")
+
+
+def is_title(line: str, title: str) -> bool:
+    """Whether `line`, the first of a proposals file, is its `title`: the title, with nothing
+    after it but space. Lint and `file_proposals` read a title the same way, so the host
+    never writes a second one above a title lint passed."""
+    return line.rstrip() == title
 
 
 def _root_lines(tree: Path, name: str, *, strict: bool = False) -> list[str] | None:
