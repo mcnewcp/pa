@@ -1159,7 +1159,8 @@ ASKED = (
 
 
 def proposals_file(*opened: str) -> str:
-    return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", ""])
+    """`proposals.md` holding the `opened` proposals: its title, then their lines."""
+    return "\n".join(["# Proposals", "", *opened, ""])
 
 
 def test_a_link_to_a_retired_slug_lints_clean(data_root: Path):
@@ -1187,12 +1188,11 @@ def test_a_link_to_a_retired_slug_lints_clean(data_root: Path):
     assert files[LAKEVIEW] == agency
     assert files[RETIRED] == retired_file(f"- nina-park · retired {TODAY}")
     assert fields(commit_messages(data_root)[0])["Lint-Warnings"] == "0"
-    # The next librarian run lints the same wiki, and commits. The host files the proposals
-    # page as it goes (#182): the proposal stands, and the sections the session wrote are gone.
+    # The next librarian run lints the same wiki, and commits: the proposal stands.
     ingest(data_root, gift())
     script(data_root)
     assert run_librarian() == 0
-    assert wiki_files(data_root)[PROPOSALS] == f"# Proposals\n\n{ASKED}\n"
+    assert wiki_files(data_root)[PROPOSALS] == proposals_file(ASKED)
     assert fields(commit_messages(data_root)[0])["Lint-Warnings"] == "0"
 
 

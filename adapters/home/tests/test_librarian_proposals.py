@@ -187,6 +187,8 @@ def flag(argv: list[str], name: str) -> str:
 TODAY = days_ago(0)
 DAVID, DAVE, TOPIC = "people/david-kim.md", "people/dave.md", "topics/wedding.md"
 PROPOSALS = "proposals.md"
+ANSWERED_PAGE = "proposals-answered.md"
+"""The answered page (#182): where the host files what the owner answered."""
 
 
 def loop(what: str = "the room list", opened: int = 1) -> str:
@@ -307,15 +309,33 @@ def proposal(
     return f"- [ ] P{number} · {kind} · {text} · proposed {TODAY} {cites}"
 
 
-def proposals_file(*opened: str, answered: tuple[str, ...] = ()) -> str:
-    """`proposals.md` holding the `opened` lines under Open and the `answered` ones under
-    Answered."""
+def proposals_page(*lines: str) -> str:
+    """`proposals.md` in its layout: its title, then `lines`, the open proposals."""
+    return "\n".join(["# Proposals", *(("", *lines) if lines else ())]) + "\n"
+
+
+def answered_page(*lines: str) -> str:
+    """`proposals-answered.md` as the host writes it: its title, then `lines`, the answered
+    proposals."""
+    return "\n".join(["# Answered proposals", "", *lines]) + "\n"
+
+
+def proposal_files(*opened: str, answered: tuple[str, ...] = ()) -> dict[str, str]:
+    """The wiki's proposals: the `opened` ones on the proposals page and the `answered` ones on
+    the answered page, which a wiki with nothing answered doesn't have."""
+    files = {PROPOSALS: proposals_page(*opened)}
+    return files | ({ANSWERED_PAGE: answered_page(*answered)} if answered else {})
+
+
+def old_layout(*opened: str, answered: tuple[str, ...] = ()) -> str:
+    """`proposals.md` as it was before the answered page (#182): the `opened` lines under Open
+    and the `answered` ones under Answered. Lint still reads it, and the host files it."""
     return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", *answered, ""])
 
 
-def proposing(*opened: str, answered: tuple[str, ...] = ()) -> dict:
+def proposing(*opened: str) -> dict:
     """The stand-in's action writing `proposals.md` with those lines."""
-    return {"write": PROPOSALS, "text": proposals_file(*opened, answered=answered)}
+    return {"write": PROPOSALS, "text": proposals_page(*opened)}
 
 
 def reporting(*outcomes: dict) -> dict:
@@ -347,7 +367,7 @@ def test_a_dreaming_run_that_proposes_commits_the_proposal_and_its_outcome_names
     ]
     # One commit, holding the proposal as the session wrote it; no page changed.
     assert commit_messages(data_root)[1:] == history
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal())
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal())
     assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
     changed = git(data_root, "show", "--format=", "--name-only", "HEAD").split()
     assert PROPOSALS in changed
@@ -363,15 +383,14 @@ def test_a_dreaming_run_that_proposes_commits_the_proposal_and_its_outcome_names
     assert recorded["Dreaming-Proposed"] == "1"
     assert (recorded["Dreaming-Applied"], recorded["Dreaming-Dismissed"]) == ("0", "0")
     assert "judged 1 candidates (0 applied, 1 proposed, 0 dismissed)" in capsys.readouterr().out
-    # The next librarian run commits over the proposal, and leaves its line as it is. The
-    # host files the page as it goes: the sections the session wrote are gone (#182).
+    # The next librarian run commits over the proposal, and leaves its line as it is.
     ingest(
         data_root,
         {"gmail/gift.eml": email(message_id="wedding-0003@example.net", subject="Gift")},
     )
     script(data_root)
     assert run_librarian() == 0
-    assert wiki_files(data_root)[PROPOSALS] == f"# Proposals\n\n{proposal()}\n"
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal())
 
 
 def test_a_proposed_outcome_naming_a_proposal_that_isnt_in_the_file_fails_the_run(
@@ -429,131 +448,133 @@ ANSWERED_LINE = (
 """An answered proposal in the schema's format, citing the owner's chat exchange last."""
 
 # What a dreaming session leaves in `proposals.md` beside its outcome, proposed P1, and what
-# lint says of it when the session is resumed.
+# lint says of it when the session is resumed. Each is written in the old layout, with its
+# two sections, which lint reads until it holds each file to one meaning (#189); the host
+# files what the resumed session leaves.
 LINT_ERRORS = {
     "a kind that is neither change nor question": (
-        proposals_file(proposal().replace("· change ·", "· merge ·")),
+        old_layout(proposal().replace("· change ·", "· merge ·")),
         f"{PROPOSALS}:4: malformed proposal: expected `- [ ] P<number> · <change|question> · ",
     ),
     "a line that isn't a proposal": (
-        proposals_file(proposal(), "Please answer by Friday."),
+        old_layout(proposal(), "Please answer by Friday."),
         f"{PROPOSALS}:5: malformed proposal",
     ),
     "a proposal that cites nothing": (
-        proposals_file(proposal(cites="").rstrip()),
+        old_layout(proposal(cites="").rstrip()),
         f"{PROPOSALS}:4: malformed proposal",
     ),
     "an id that isn't P and a number": (
-        proposals_file(proposal().replace("P1 ·", "Q1 ·")),
+        old_layout(proposal().replace("P1 ·", "Q1 ·")),
         f"{PROPOSALS}:4: malformed proposal",
     ),
     "a date that is no day": (
-        proposals_file(proposal().replace(f"proposed {TODAY}", "proposed 2026-02-30")),
+        old_layout(proposal().replace(f"proposed {TODAY}", "proposed 2026-02-30")),
         f"{PROPOSALS}:4: malformed proposal",
     ),
     "text holding the separator": (
-        proposals_file(proposal(text="Are they one · or two?")),
+        old_layout(proposal(text="Are they one · or two?")),
         f"{PROPOSALS}:4: malformed proposal",
     ),
     "a duplicate id": (
-        proposals_file(proposal(), proposal(text="Is [[dave]] David Kim?")),
+        old_layout(proposal(), proposal(text="Is [[dave]] David Kim?")),
         f"{PROPOSALS}:5: P1 is already the id of the proposal on line 4",
     ),
     "text over 200 characters": (
-        proposals_file(proposal(text=padded(201))),
+        old_layout(proposal(text=padded(201))),
         f"{PROPOSALS}:4: P1's text is 201 characters, more than the 200 a proposal may have",
     ),
     "a link shown under a name that takes it over 200 characters": (
-        proposals_file(proposal(text=padded(200).replace("[[dave]]", "[[dave|Davey]]"))),
+        old_layout(proposal(text=padded(200).replace("[[dave]]", "[[dave|Davey]]"))),
         f"{PROPOSALS}:4: P1's text is 201 characters, more than the 200 a proposal may have",
     ),
     "a URL": (
-        proposals_file(proposal(text=QUESTION + " See https://dave.example/rsvp")),
+        old_layout(proposal(text=QUESTION + " See https://dave.example/rsvp")),
         f"{PROPOSALS}:4: P1's text holds a URL (https://dave.example/rsvp)",
     ),
     "a URL without a scheme": (
-        proposals_file(proposal(text=QUESTION + " See www.dave.example")),
+        old_layout(proposal(text=QUESTION + " See www.dave.example")),
         f"{PROPOSALS}:4: P1's text holds a URL (www.dave.example)",
     ),
     "a host and a path": (
-        proposals_file(proposal(text=QUESTION + " See dave.example/rsvp")),
+        old_layout(proposal(text=QUESTION + " See dave.example/rsvp")),
         f"{PROPOSALS}:4: P1's text holds a URL (dave.example/rsvp)",
     ),
     "a bare hostname": (
-        proposals_file(proposal(text=QUESTION + " See dave.example")),
+        old_layout(proposal(text=QUESTION + " See dave.example")),
         f"{PROPOSALS}:4: P1's text holds a URL (dave.example)",
     ),
     "a hostname and a query": (
-        proposals_file(proposal(text=QUESTION + " See dave.example?rsvp=1")),
+        old_layout(proposal(text=QUESTION + " See dave.example?rsvp=1")),
         f"{PROPOSALS}:4: P1's text holds a URL (dave.example)",
     ),
     "an email address": (
-        proposals_file(proposal(text=QUESTION + " Write to rsvp@dave.example")),
+        old_layout(proposal(text=QUESTION + " Write to rsvp@dave.example")),
         f"{PROPOSALS}:4: P1's text holds a URL (rsvp@dave.example)",
     ),
     "a Markdown link": (
-        proposals_file(proposal(text="Are [[dave]] and [David](dave) the same person?")),
+        old_layout(proposal(text="Are [[dave]] and [David](dave) the same person?")),
         f"{PROPOSALS}:4: P1's text holds a URL (](dave))",
     ),
     "a citation to an episode that isn't in L0": (
-        proposals_file(proposal(cites="[ep:gmail_0000000000000000]")),
+        old_layout(proposal(cites="[ep:gmail_0000000000000000]")),
         f"{PROPOSALS}:4: cites gmail_0000000000000000, which isn't in L0",
     ),
     "a link that doesn't resolve": (
-        proposals_file(proposal(text="Are [[jordan-reyes]] and [[david-kim]] the same person?")),
+        old_layout(proposal(text="Are [[jordan-reyes]] and [[david-kim]] the same person?")),
         f"{PROPOSALS}:4: P1 links [[jordan-reyes]], which has no page",
     ),
     "a missing section": (
-        proposals_file(proposal()).replace("## Answered\n", ""),
+        old_layout(proposal()).replace("## Answered\n", ""),
         f"{PROPOSALS}:3: wrong sections: expected `## Open`, `## Answered`, in that order; got "
         "`## Open`",
     ),
     "another section": (
-        proposals_file(proposal()) + "\n## Declined\n",
+        old_layout(proposal()) + "\n## Declined\n",
         f"{PROPOSALS}:3: wrong sections",
     ),
     "a title of its own": (
-        proposals_file(proposal()).replace("# Proposals\n", "# Answer at dave.example\n"),
+        old_layout(proposal()).replace("# Proposals\n", "# Answer at dave.example\n"),
         f"{PROPOSALS}:1: its title is `# Proposals`, and nothing else",
     ),
     "a title that says more": (
-        proposals_file(proposal()).replace("# Proposals\n", "# Proposals, due Friday\n"),
+        old_layout(proposal()).replace("# Proposals\n", "# Proposals, due Friday\n"),
         f"{PROPOSALS}:1: its title is `# Proposals`, and nothing else",
     ),
     "text before the sections": (
-        proposals_file(proposal()).replace("# Proposals\n", "# Proposals\nAnswer in chat.\n"),
+        old_layout(proposal()).replace("# Proposals\n", "# Proposals\nAnswer in chat.\n"),
         f"{PROPOSALS}:2: text before its first section",
     ),
     "an open proposal under Answered": (
-        proposals_file(proposal(), answered=(proposal(2),)),
+        old_layout(proposal(), answered=(proposal(2),)),
         f"{PROPOSALS}:7: P2 is open, under `## Answered`",
     ),
     "an answered proposal under Open": (
-        proposals_file(proposal(), ANSWERED_LINE),
+        old_layout(proposal(), ANSWERED_LINE),
         f"{PROPOSALS}:5: P2 is answered, under `## Open`",
     ),
     "a checked proposal that says no answer": (
-        proposals_file(proposal(), answered=(proposal(2).replace("- [ ]", "- [x]"),)),
+        old_layout(proposal(), answered=(proposal(2).replace("- [ ]", "- [x]"),)),
         f"{PROPOSALS}:7: malformed proposal",
     ),
     "an unchecked proposal that says its answer": (
-        proposals_file(proposal(), ANSWERED_LINE.replace("- [x]", "- [ ]")),
+        old_layout(proposal(), ANSWERED_LINE.replace("- [x]", "- [ ]")),
         f"{PROPOSALS}:5: malformed proposal",
     ),
     "a question answered as a change is": (
-        proposals_file(proposal(), answered=(ANSWERED_LINE.replace("· answered", "· accepted"),)),
+        old_layout(proposal(), answered=(ANSWERED_LINE.replace("· answered", "· accepted"),)),
         f"{PROPOSALS}:7: malformed proposal",
     ),
     "a change answered as a question is": (
-        proposals_file(proposal(), answered=(ANSWERED_LINE.replace("question", "change"),)),
+        old_layout(proposal(), answered=(ANSWERED_LINE.replace("question", "change"),)),
         f"{PROPOSALS}:7: malformed proposal",
     ),
     "an answered proposal that cites no answer": (
-        proposals_file(proposal(), answered=(ANSWERED_LINE.removesuffix(f" [ep:{ANSWER}]"),)),
+        old_layout(proposal(), answered=(ANSWERED_LINE.removesuffix(f" [ep:{ANSWER}]"),)),
         f"{PROPOSALS}:7: malformed proposal",
     ),
     "an answered proposal whose last citation isn't the owner's chat": (
-        proposals_file(proposal(), answered=(ANSWERED_LINE.replace(ANSWER, HOTEL),)),
+        old_layout(proposal(), answered=(ANSWERED_LINE.replace(ANSWER, HOTEL),)),
         f"{PROPOSALS}:7: P2 is answered, but its last citation, {HOTEL}, isn't one of the "
         "owner's chat exchanges",
     ),
@@ -578,7 +599,7 @@ def test_a_lint_error_in_the_proposals_resumes_the_session_with_the_finding(
     assert "--resume" not in started["argv"]
     assert flag(resumed["argv"], "--resume") == "session-1"
     assert told in resumed["prompt"]
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal())
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal())
     assert fields(commit_messages(data_root)[0])["Dreaming-Resumes"] == "1"
 
 
@@ -625,7 +646,7 @@ def test_every_proposal_a_run_adds_is_named_by_an_outcome(data_root: Path):
 
     _, resumed = sessions(data_root, "dreaming")
     assert "P2 is new in proposals.md, but no outcome names it" in resumed["prompt"]
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal())
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal())
 
 
 LAPSED = "Close these 2 loops on [[wedding]] as lapsed? Nothing has come since."
@@ -661,7 +682,7 @@ def test_several_candidates_can_be_gathered_into_one_proposal(data_root: Path):
 
 def test_an_outcome_can_name_a_proposal_an_earlier_run_left_open(data_root: Path):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, {PROPOSALS: proposals_page(proposal())})
     history = commit_messages(data_root)
     # The owner hasn't answered yet, so the same duplicate is asked nothing new.
     script(data_root, dreaming=[reporting(proposed("P1"))])
@@ -670,7 +691,7 @@ def test_an_outcome_can_name_a_proposal_an_earlier_run_left_open(data_root: Path
 
     assert len(sessions(data_root, "dreaming")) == 1
     assert commit_messages(data_root)[1:] == history
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal())
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal())
 
 
 EARLIER = proposal(2, "Is [[dave]] invited to the wedding?", kind="question")
@@ -680,10 +701,11 @@ ANSWERED_EARLIER = ANSWERED_LINE.replace("P2 ·", "P5 ·")
 
 
 def earlier_proposals(data_root: Path) -> str:
-    """Commits a `proposals.md` holding P2, open, and P5, answered, and returns it."""
-    text = proposals_file(EARLIER, answered=(ANSWERED_EARLIER,))
-    commit_by_hand(data_root, {PROPOSALS: text})
-    return text
+    """Commits the proposals of a wiki that holds P2, open, and P5, answered, and returns its
+    `proposals.md`."""
+    files = proposal_files(EARLIER, answered=(ANSWERED_EARLIER,))
+    commit_by_hand(data_root, files)
+    return files[PROPOSALS]
 
 
 def test_the_session_gets_the_open_proposals_and_the_next_id(data_root: Path):
@@ -747,8 +769,8 @@ def test_a_proposals_id_is_never_reused_even_one_below_an_answered_proposals(dat
     )
 
 
-# What a dreaming session does to the proposals an earlier run left (P2, open, and P5,
-# answered) as it adds its own, and what it's told when it's resumed.
+# What a dreaming session does to the proposals page an earlier run left (P2, open; P5 is on
+# the answered page) as it adds its own, and what it's told when it's resumed.
 TAMPERED = {
     "an open proposal reworded": (
         lambda text: text.replace("invited to the wedding", "coming to the wedding"),
@@ -761,16 +783,14 @@ TAMPERED = {
         f"`{EARLIER}`",
     ),
     "an open proposal marked answered": (
-        lambda text: text.replace(EARLIER + "\n", "").replace(
-            ANSWERED_EARLIER,
-            ANSWERED_EARLIER + "\n" + ANSWERED_LINE.replace("Did [[david-kim]] send", "Is"),
+        lambda text: text.replace(
+            EARLIER,
+            EARLIER.replace("- [ ]", "- [x]").replace(
+                f"proposed {TODAY} ", f"proposed {TODAY} · answered {TODAY} "
+            )
+            + f" [ep:{ANSWER}]",
         ),
         "P2 was changed: a dreaming run only adds proposals.",
-    ),
-    "an answered proposal removed": (
-        lambda text: text.replace(ANSWERED_EARLIER + "\n", ""),
-        f"P5 was removed: a dreaming run only adds proposals. Put its line back as it was: "
-        f"`{ANSWERED_EARLIER}`",
     ),
 }
 
@@ -812,7 +832,7 @@ def test_a_template_suggestion_is_an_extra_outcome_with_no_candidate(data_root: 
     assert dream() == 0
 
     assert len(sessions(data_root, "dreaming")) == 1
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal(), SUGGESTION)
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal(), SUGGESTION)
     summary, listed, last = commit_messages(data_root)[0].split("\n\n")
     # The counts are of candidates; the suggestion is recorded beside them.
     assert summary == "dreaming run: 1 candidates, 0 applied, 1 proposed, 0 dismissed"
@@ -884,7 +904,7 @@ def test_an_outcome_for_no_candidate_is_one_template_suggestion_or_resumes_the_s
 
     _, resumed = sessions(data_root, "dreaming")
     assert told in resumed["prompt"]
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal())
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal())
 
 
 def questions(count: int, first: int = 1) -> list[str]:
@@ -922,7 +942,7 @@ def test_a_run_adds_at_most_five_proposals(data_root: Path):
     started, resumed = sessions(data_root, "dreaming")
     assert "You may add at most 5 in this run" in started["prompt"]
     assert "this run adds 6 proposals, more than the 5 a run may add" in resumed["prompt"]
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(*questions(5))
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(*questions(5))
     recorded = fields(commit_messages(data_root)[0])
     assert (recorded["Dreaming-Proposed"], recorded["Dreaming-Dismissed"]) == ("5", "2")
 
@@ -939,7 +959,7 @@ def test_the_cap_on_new_proposals_follows_the_configuration(
     started, resumed = sessions(data_root, "dreaming")
     assert "You may add at most 1 in this run" in started["prompt"]
     assert "this run adds 2 proposals, more than the 1 a run may add" in resumed["prompt"]
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(*questions(1))
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(*questions(1))
 
 
 NO_ROOM = {"candidate": "c02", "outcome": "dismissed", "no_room": True}
@@ -998,16 +1018,10 @@ def test_no_more_than_fifteen_proposals_are_open_at_once(data_root: Path):
     run_with_pages(data_root, aging_loops(2))
     # Fourteen are open; the one the owner answered doesn't count.
     standing = tuple(questions(14))
-    commit_by_hand(
-        data_root, {PROPOSALS: proposals_file(*standing, answered=(ANSWERED_FIFTEENTH,))}
-    )
+    commit_by_hand(data_root, proposal_files(*standing, answered=(ANSWERED_FIFTEENTH,)))
 
     def adding(count: int) -> list:
-        write, report = asking(count, 3, first=16, standing=standing)
-        write["text"] = proposals_file(
-            *standing, *questions(count, 16), answered=(ANSWERED_FIFTEENTH,)
-        )
-        return [write, report]
+        return asking(count, 3, first=16, standing=standing)
 
     script(data_root, dreaming=adding(2), dreaming_resume=adding(1))
 
@@ -1031,7 +1045,7 @@ def test_the_cap_on_open_proposals_follows_the_configuration(
     monkeypatch.setenv("PA_LIBRARIAN_OPEN_PROPOSALS", "2")
     run_with_pages(data_root, aging_loops(2))
     standing = tuple(questions(2))
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(*standing)})
+    commit_by_hand(data_root, {PROPOSALS: proposals_page(*standing)})
     script(
         data_root,
         dreaming=asking(1, 3, first=3, standing=standing),
@@ -1046,14 +1060,14 @@ def test_the_cap_on_open_proposals_follows_the_configuration(
         "3 proposals would be open, more than the 2 that may be open at once: 2 were open "
         "already, so add at most 0" in resumed["prompt"]
     )
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(*standing)
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(*standing)
 
 
 def test_a_cap_lowered_below_what_is_open_fails_no_run_that_adds_nothing(
     data_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     run_with_pages(data_root)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(*questions(3))})
+    commit_by_hand(data_root, {PROPOSALS: proposals_page(*questions(3))})
     monkeypatch.setenv("PA_LIBRARIAN_OPEN_PROPOSALS", "2")
     script(data_root, dreaming=[reporting(DISMISSED)])
 
@@ -1066,40 +1080,39 @@ def test_a_cap_lowered_below_what_is_open_fails_no_run_that_adds_nothing(
     script(data_root)
     assert run_librarian() == 0
 
-    # Every proposal is still open, on a page the host has filed (#182): its sections are gone.
-    assert wiki_files(data_root)[PROPOSALS] == "\n".join(["# Proposals", "", *questions(3), ""])
+    # Every proposal is still open.
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(*questions(3))
 
+
+BESIDE_ANSWERS = "beside the owner's earlier answers"
+"""The shape whose wiki has an answered page already, holding P2 and P1: the session adds P3."""
+EARLIER_ANSWERS = (
+    ANSWERED_LINE,
+    ANSWERED_LINE.replace("P2 · question", "P1 · change").replace("· answered", "· declined"),
+)
 
 # Proposals in every shape the schema allows: what the session writes, proposing P1.
 WELL_FORMED = {
-    "no title line": proposals_file(proposal()).removeprefix("# Proposals\n\n"),
-    "a question": proposals_file(
+    "no title line": proposals_page(proposal()).removeprefix("# Proposals\n\n"),
+    "a question": proposals_page(
         proposal(text="Did [[david-kim]] get the room list?", kind="question")
     ),
-    "a link shown under another name": proposals_file(
+    "a link shown under another name": proposals_page(
         proposal(text="Are [[dave|Dave]] and [[david-kim|David]] the same person?")
     ),
-    "text of exactly 200 characters": proposals_file(proposal(text=padded(200))),
-    "200 characters as the owner reads them, behind a piped link": proposals_file(
+    "text of exactly 200 characters": proposals_page(proposal(text=padded(200))),
+    "200 characters as the owner reads them, behind a piped link": proposals_page(
         proposal(text=padded(200).replace("[[david-kim]]", "[[david-kim|david-kim]]"))
     ),
-    "prose with abbreviations and figures": proposals_file(
+    "prose with abbreviations and figures": proposals_page(
         proposal(
             text="Is [[dave]] (a.k.a. D.K., i.e. the best man) due at 9 a.m. on Oct. 9, e.g. "
             "for the U.S. trip, at $1.5k vs. the 2.5 quoted? No..."
         )
     ),
-    "several citations": proposals_file(proposal(cites=f"[ep:{HOTEL}] [ep:{HOTEL}]")),
-    "no link at all": proposals_file(proposal(text="Who is the Dave that sent the room list?")),
-    "answered proposals below it": proposals_file(
-        proposal(3),
-        answered=(
-            ANSWERED_LINE,
-            ANSWERED_LINE.replace("P2 · question", "P1 · change").replace(
-                "· answered", "· declined"
-            ),
-        ),
-    ),
+    "several citations": proposals_page(proposal(cites=f"[ep:{HOTEL}] [ep:{HOTEL}]")),
+    "no link at all": proposals_page(proposal(text="Who is the Dave that sent the room list?")),
+    BESIDE_ANSWERS: proposals_page(proposal(3)),
 }
 
 
@@ -1107,16 +1120,19 @@ WELL_FORMED = {
 def test_a_well_formed_proposals_file_passes_lint(data_root: Path, shape: str):
     run_with_pages(data_root)
     written = WELL_FORMED[shape]
-    if "## Answered\n-" in written:
-        # The owner's answers are there already; the session adds P3 above them.
-        commit_by_hand(data_root, {PROPOSALS: written.replace(proposal(3) + "\n", "")})
-    new = "P3" if "## Answered\n-" in written else "P1"
+    earlier = proposal_files(answered=EARLIER_ANSWERS) if shape == BESIDE_ANSWERS else {}
+    if earlier:
+        # The owner's answers are there already; the session adds P3 to the proposals page.
+        commit_by_hand(data_root, earlier)
+    new = "P3" if earlier else "P1"
     script(data_root, dreaming=[{"write": PROPOSALS, "text": written}, reporting(proposed(new))])
 
     assert dream() == 0
 
     assert len(sessions(data_root, "dreaming")) == 1
-    assert wiki_files(data_root)[PROPOSALS] == written
+    files = wiki_files(data_root)
+    assert files[PROPOSALS] == written
+    assert files.get(ANSWERED_PAGE) == earlier.get(ANSWERED_PAGE)
 
 
 def test_a_wiki_with_no_proposals_file_still_lints_clean(data_root: Path):
@@ -1177,7 +1193,7 @@ def test_a_page_linked_only_from_a_proposal_is_still_an_orphan(data_root: Path):
 def test_after_a_merge_an_open_proposals_link_to_the_alias_goes_to_the_page(data_root: Path):
     written = pages()
     run_with_pages(data_root, written)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal())})
+    commit_by_hand(data_root, {PROPOSALS: proposals_page(proposal())})
     # L0 settles it after all: David Kim's page takes Dave's, which is emptied.
     merged = written[DAVID].replace(
         "## Notes\n", f"## Notes\nGoes by Dave, who sent the room list [ep:{HOTEL}].\n"
@@ -1196,7 +1212,7 @@ def test_after_a_merge_an_open_proposals_link_to_the_alias_goes_to_the_page(data
     assert len(sessions(data_root, "dreaming")) == 1
     files = wiki_files(data_root)
     assert DAVE not in files
-    assert files[PROPOSALS] == proposals_file(
+    assert files[PROPOSALS] == proposals_page(
         proposal(text="Are [[david-kim|dave]] and [[david-kim]] the same person?")
     )
 
@@ -1204,7 +1220,7 @@ def test_after_a_merge_an_open_proposals_link_to_the_alias_goes_to_the_page(data
 def test_a_proposal_at_the_length_cap_survives_the_merge_of_a_page_it_links(data_root: Path):
     written = pages()
     run_with_pages(data_root, written)
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(proposal(text=padded(200)))})
+    commit_by_hand(data_root, {PROPOSALS: proposals_page(proposal(text=padded(200)))})
     merged = written[DAVID].replace(
         "## Notes\n", f"## Notes\nGoes by Dave, who sent the room list [ep:{HOTEL}].\n"
     )
@@ -1223,7 +1239,7 @@ def test_a_proposal_at_the_length_cap_survives_the_merge_of_a_page_it_links(data
     # the name it shows, which the rewrite keeps.
     asked = padded(200).replace("[[dave]]", "[[david-kim|dave]]")
     assert len(asked) > 200
-    assert wiki_files(data_root)[PROPOSALS] == proposals_file(proposal(text=asked))
+    assert wiki_files(data_root)[PROPOSALS] == proposals_page(proposal(text=asked))
     # The next run still finds a wiki it can commit to.
     script(data_root, dreaming=[reporting(DISMISSED)])
     assert dream() == 0
@@ -1278,7 +1294,7 @@ def test_the_index_counts_only_the_proposals_the_owner_hasnt_answered(data_root:
     answered = ANSWERED_LINE.replace("P2 · question", "P1 · change").replace(
         "· answered", "· accepted"
     )
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(answered=(answered, ANSWERED_LINE))})
+    commit_by_hand(data_root, proposal_files(answered=(answered, ANSWERED_LINE)))
     ingest(
         data_root,
         {"gmail/gift.eml": email(message_id="wedding-0003@example.net", subject="Gift")},
@@ -1289,6 +1305,266 @@ def test_the_index_counts_only_the_proposals_the_owner_hasnt_answered(data_root:
     assert run_librarian() == 0
 
     assert index_opening(data_root) == ["# Index", "", "Open proposals: 0", ""]
+
+
+# The two files (#182): `proposals.md` holds what is waiting for the owner, and the host
+# files what the owner answered on `proposals-answered.md`.
+
+
+def earlier_answer(number: int, *, days: int) -> str:
+    """A proposal the owner answered `days` days ago."""
+    return ANSWERED_LINE.replace("P2 ·", f"P{number} ·").replace(
+        f"answered {days_ago(2)}", f"answered {days_ago(days)}"
+    )
+
+
+LAST_WEEKS = (earlier_answer(1, days=8), earlier_answer(5, days=2), earlier_answer(4, days=2))
+"""What the owner answered before the answered page, in the order the runs resolved them."""
+
+
+def test_a_dreaming_run_brings_a_wiki_in_the_old_layout_to_the_new_in_its_commit(data_root: Path):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(EARLIER, answered=LAST_WEEKS)})
+    history = commit_messages(data_root)
+    # The session adds its proposal as the last line of the page it was given, which has no
+    # sections by then: under the old `## Answered` it would have failed lint.
+    script(
+        data_root,
+        dreaming=[{"append": PROPOSALS, "text": proposal(6) + "\n"}, reporting(proposed("P6"))],
+    )
+
+    assert dream() == 0
+
+    [session] = sessions(data_root, "dreaming")
+    assert [asked["id"] for asked in session["proposals"]] == ["P2"]
+    first, fifth, fourth = LAST_WEEKS
+    files = wiki_files(data_root)
+    # The section headings are gone, and every answered line is on the answered page.
+    assert files[PROPOSALS] == proposals_page(EARLIER, proposal(6))
+    assert files[ANSWERED_PAGE] == answered_page(fifth, fourth, first)
+    assert index_opening(data_root)[2] == "Open proposals: 2, in [[proposals]]"
+    assert commit_messages(data_root)[1:] == history
+    changed = git(data_root, "show", "--format=", "--name-only", "HEAD").split()
+    assert {PROPOSALS, ANSWERED_PAGE} <= set(changed)
+    assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
+
+
+def test_a_dreaming_run_with_nothing_to_judge_leaves_the_old_layout_as_it_was(data_root: Path):
+    run_with_pages(data_root)
+    script(data_root, dreaming=[reporting(DISMISSED)])
+    assert dream() == 0
+    # The duplicate is dismissed, so the next run is offered nothing.
+    commit_by_hand(data_root, {PROPOSALS: old_layout(EARLIER, answered=LAST_WEEKS)})
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+
+    assert dream() == 0
+
+    # It did nothing, as ever: no session, no commit, and the old layout waits for a run.
+    # What the host filed before it looked for candidates is put back, not left uncommitted.
+    assert len(sessions(data_root, "dreaming")) == 1
+    assert tree_state(data_root / "wiki") == before
+    assert ANSWERED_PAGE not in wiki_files(data_root)
+    assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
+    assert commit_messages(data_root) == history
+
+
+def test_a_failed_dreaming_run_leaves_the_old_layout_as_it_was(data_root: Path, capsys):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(EARLIER, answered=LAST_WEEKS)})
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    # The session judges its candidate, and writes a file no session may.
+    stray = {"write": "notes.md", "text": "Remember the gift.\n"}
+    script(data_root, dreaming=[stray, reporting(DISMISSED)])
+    capsys.readouterr()
+
+    assert dream() != 0
+
+    assert "the dreaming session changed notes.md" in run_error(data_root)
+    # Nothing the host filed before the session is kept either.
+    assert tree_state(data_root / "wiki") == before
+    assert ANSWERED_PAGE not in wiki_files(data_root)
+    assert commit_messages(data_root) == history
+
+
+def test_with_every_proposal_answered_the_first_new_id_is_one_past_the_answered_pages_highest(
+    data_root: Path,
+):
+    run_with_pages(data_root)
+    first, fifth, fourth = LAST_WEEKS
+    commit_by_hand(data_root, proposal_files(answered=(fifth, fourth, first)))
+    script(data_root, dreaming=[proposing(proposal(6)), reporting(proposed("P6"))])
+
+    assert dream() == 0
+
+    [session] = sessions(data_root, "dreaming")
+    # Nothing is open, and the numbering doesn't start again at P1.
+    assert session["proposals"] == []
+    assert "number them from P6" in session["prompt"]
+    files = wiki_files(data_root)
+    assert files[PROPOSALS] == proposals_page(proposal(6))
+    assert files[ANSWERED_PAGE] == answered_page(fifth, fourth, first)
+
+
+def test_the_prompt_names_the_answered_page_as_where_the_answered_proposals_are(data_root: Path):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, proposal_files(EARLIER, answered=(ANSWERED_EARLIER,)))
+    script(data_root, dreaming=[reporting(DISMISSED)])
+
+    assert dream() == 0
+
+    [session] = sessions(data_root, "dreaming")
+    prompt = " ".join(session["prompt"].split())
+    assert (
+        f"The proposals the owner has answered are in `{data_root / 'wiki' / ANSWERED_PAGE}`"
+        in prompt
+    )
+    # It is where to look before asking, and the host's alone to write.
+    assert "Look there before you ask" in prompt
+    assert "Never write that file" in prompt
+    # The proposals page has no sections to add a line under.
+    assert "## Open`" not in prompt
+    assert f"add a line to `{data_root / 'wiki' / PROPOSALS}`" in prompt
+
+
+THE_HOSTS_ALONE = (
+    f"{ANSWERED_PAGE}: this session changed the answered page, which the host alone writes"
+)
+"""What the host says of a session that changed the answered page."""
+
+
+def retitling() -> list[dict]:
+    """What a dreaming session does that proposes P6 well and rewrites the answered page
+    without its title: every proposal is still there, lint passes the page, and it is no
+    longer the host's."""
+    return [
+        {"write": PROPOSALS, "text": proposals_page(EARLIER, proposal(6))},
+        {"write": ANSWERED_PAGE, "text": ANSWERED_EARLIER + "\n"},
+        reporting(proposed("P6")),
+    ]
+
+
+def test_a_dreaming_session_that_changed_the_answered_page_is_resumed_and_then_fails_the_run(
+    data_root: Path, capsys
+):
+    run_with_pages(data_root)
+    earlier_proposals(data_root)
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    script(data_root, dreaming=retitling(), dreaming_resume=retitling())
+    capsys.readouterr()
+
+    assert dream() != 0
+
+    started, *resumed = sessions(data_root, "dreaming")
+    assert "--resume" not in started["argv"]
+    assert len(resumed) == 2
+    assert all(THE_HOSTS_ALONE in session["prompt"] for session in resumed)
+    # A dreaming session is told what it may do instead, in its own terms.
+    assert "A dreaming run only adds proposals, as lines of `proposals.md`" in resumed[0]["prompt"]
+    error = run_error(data_root)
+    assert "the dreaming session left 1 lint errors after 2 resumes" in error
+    assert THE_HOSTS_ALONE in error
+    assert tree_state(data_root / "wiki") == before
+    assert commit_messages(data_root) == history
+
+
+def test_a_dreaming_session_resumed_for_changing_the_answered_page_can_put_it_back(
+    data_root: Path,
+):
+    run_with_pages(data_root)
+    earlier_proposals(data_root)
+    script(
+        data_root,
+        dreaming=retitling(),
+        dreaming_resume=[
+            {"write": ANSWERED_PAGE, "text": answered_page(ANSWERED_EARLIER)},
+            reporting(proposed("P6")),
+        ],
+    )
+
+    assert dream() == 0
+
+    assert fields(commit_messages(data_root)[0])["Dreaming-Resumes"] == "1"
+    files = wiki_files(data_root)
+    assert files[PROPOSALS] == proposals_page(EARLIER, proposal(6))
+    assert files[ANSWERED_PAGE] == answered_page(ANSWERED_EARLIER)
+    changed = git(data_root, "show", "--format=", "--name-only", "HEAD").split()
+    assert ANSWERED_PAGE not in changed
+
+
+# What a dreaming session that proposes P6 well does to the answered page, which holds P5,
+# and what it is told: no proposal vanishes, from either file.
+HISTORY_LOST = {
+    "an answered proposal removed": (
+        {"write": ANSWERED_PAGE, "text": "# Answered proposals\n"},
+        "P5 was removed: a dreaming run only adds proposals. Put its line back as it was: "
+        f"`{ANSWERED_EARLIER}`",
+    ),
+    "the answered page removed": (
+        {"delete": ANSWERED_PAGE},
+        "P5 was removed: a dreaming run only adds proposals. Put its line back as it was: "
+        f"`{ANSWERED_EARLIER}`",
+    ),
+    "an answered proposal changed": (
+        {"write": ANSWERED_PAGE, "text": answered_page(ANSWERED_EARLIER.replace(HOTEL, ANSWER))},
+        "P5 was changed: a dreaming run only adds proposals. Put its line back as it was: "
+        f"`{ANSWERED_EARLIER}`",
+    ),
+}
+
+
+@pytest.mark.parametrize("lost", HISTORY_LOST, ids=list(HISTORY_LOST))
+def test_a_proposal_missing_from_both_files_after_a_dreaming_session_fails_the_run(
+    data_root: Path, capsys, lost: str
+):
+    run_with_pages(data_root)
+    earlier_proposals(data_root)
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    action, told = HISTORY_LOST[lost]
+    # Resumed, the session reports its outcome again and puts nothing back.
+    script(
+        data_root,
+        dreaming=[proposing(EARLIER, proposal(6)), action, reporting(proposed("P6"))],
+        dreaming_resume=[reporting(proposed("P6"))],
+    )
+    capsys.readouterr()
+
+    assert dream() != 0
+
+    _, *resumed = sessions(data_root, "dreaming")
+    assert len(resumed) == 2
+    assert all(told in session["prompt"] for session in resumed)
+    assert all(THE_HOSTS_ALONE in session["prompt"] for session in resumed)
+    error = run_error(data_root)
+    assert "the dreaming session's final message can't be accepted after 2 resumes" in error
+    assert told in error
+    assert tree_state(data_root / "wiki") == before
+    assert commit_messages(data_root) == history
+
+
+def test_a_new_proposal_given_an_id_the_answered_page_holds_fails_the_run(data_root: Path, capsys):
+    run_with_pages(data_root)
+    earlier_proposals(data_root)
+    before, history = tree_state(data_root / "wiki"), commit_messages(data_root)
+    # P5 is the owner's, on the answered page; the session numbers its own proposal P5 too.
+    reusing = [proposing(EARLIER, proposal(5)), reporting(proposed("P5"))]
+    script(data_root, dreaming=reusing, dreaming_resume=reusing)
+    capsys.readouterr()
+
+    assert dream() != 0
+
+    _, *resumed = sessions(data_root, "dreaming")
+    assert len(resumed) == 2
+    told = (
+        "P5 is new, but ids up to P5 have been given out: an id is never reused, so number new "
+        "proposals from P6"
+    )
+    assert all(told in session["prompt"] for session in resumed)
+    # The answered line stands as it was, so the session isn't told to put it back.
+    assert "P5 was changed" not in resumed[0]["prompt"]
+    error = run_error(data_root)
+    assert told in error
+    assert tree_state(data_root / "wiki") == before
+    assert commit_messages(data_root) == history
 
 
 def dreaming_instructions(subsection: str | None = None) -> str:
@@ -1338,6 +1614,19 @@ def test_the_dreaming_instructions_widen_its_bounds_to_the_proposals():
     judging = dreaming_instructions("How to judge each kind")
     assert "When L0 shows neither, propose it" in judging
     assert "`proposed`" in dreaming_instructions("Outcomes")
+
+
+def test_the_dreaming_instructions_add_a_proposal_as_a_line_of_the_proposals_page():
+    instructions = dreaming_instructions()
+    proposing_rules = dreaming_instructions("When to propose")
+
+    # The proposals page has no sections (#182): a proposal is a line of it.
+    assert "Add each proposal as a line of `proposals.md`" in proposing_rules
+    assert "## Open`" not in instructions
+    assert "## Answered" not in instructions
+    # The answered page is the host's, like the other files only the host writes.
+    assert "`index.md`, `proposals-answered.md`, and `retired.md` are the host's" in instructions
+    assert "never write `proposals-answered.md`" in proposing_rules
 
 
 def test_the_glossary_defines_a_proposal():

@@ -273,7 +273,8 @@ def proposal(number: int, text: str = "Is [[kitchen]] still a project of yours?"
 
 
 def proposals_file(*opened: str) -> str:
-    return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", ""])
+    """`proposals.md` holding the `opened` proposals: its title, then their lines."""
+    return "\n".join(["# Proposals", "", *opened, ""])
 
 
 DISMISSED = {"candidate": "c01", "outcome": "dismissed"}
