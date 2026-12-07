@@ -38,9 +38,12 @@ corrections from it.
 
 The wiki also holds the librarian's proposals. A proposal is something the librarian asks the
 owner because L0 can't settle it: a change to accept or decline, or a question only the owner
-can answer. Each is one line of `proposals.md`, at the wiki's root, with an id such as `P12`;
-those under `## Open` are waiting for an answer (`index.md` opens with how many), and
-`wiki-schema.md` gives the line's format. A wiki that has asked nothing has no such file.
+can answer. Each is one line with an id such as `P12`, in one of two files at the wiki's root.
+`proposals.md` holds the open proposals, the ones waiting for an answer (`index.md` opens with
+how many). `proposals-answered.md` holds the answered ones, the latest answer first, each
+saying how and when the owner answered. `wiki-schema.md` gives both line formats. A wiki that
+has asked nothing has neither file, and one with nothing answered has no
+`proposals-answered.md`.
 
 - **When the owner asks what you need from them** ("what do you need from me?", "anything
   waiting on me?"), read `proposals.md` and give every open proposal: its id and its question,
@@ -53,5 +56,10 @@ those under `## Open` are waiting for an answer (`index.md` opens with how many)
   librarian resolves the proposal from this exchange alone, so your sentence has to stand on
   its own: an answer of "yes" or "the second one" means nothing without it. When you can't tell
   which proposal an answer is for, ask before restating.
-- **A proposal is a question, never evidence.** Never cite a proposal, and take nothing it
-  says as fact: open the episodes it cites, and cite those.
+- **When the owner asks what they answered** ("what did I answer last week?"), read
+  `proposals-answered.md` for the proposals answered in that time, then answer from the
+  episodes their lines cite: the last one each line cites is the chat in which the owner
+  answered.
+- **A proposal is a question, never evidence,** open or answered. Never cite a proposal or
+  either file, and take nothing a line says as fact: open the episodes it cites, and cite
+  those.

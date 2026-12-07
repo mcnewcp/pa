@@ -240,8 +240,8 @@ reproductions/f1/
   - `as_of`: when the questions are asked, after every payload's date.
   - `category`: one of ${categories}.
 - `wiki/`: a wiki to start from, only if the fault needs one, of at most ${most_wiki_files} files
-  laid out as `cut/wiki/` is: `days/`, `people/`, `orgs/`, `topics/`, `proposals.md`, and
-  `retired.md`. Leave `index.md` out: the release writes it.
+  laid out as `cut/wiki/` is: `days/`, `people/`, `orgs/`, `topics/`, `proposals.md`,
+  `proposals-answered.md`, and `retired.md`. Leave `index.md` out: the release writes it.
   - Cite a payload by file, `{ep:gmail/order.eml}`, where a real page cites
     `[ep:<episode_id>]`. The release works out the id.
   - It must pass the PA's lint, so write each page as `cut/wiki/` writes one of its type, with
