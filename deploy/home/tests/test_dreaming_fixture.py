@@ -96,6 +96,7 @@ from pa_core.librarian.session import (
 )
 from pa_core.librarian.version import librarian_version
 from pa_core.librarian.wiki import (
+    ANSWERED_PROPOSALS,
     NOTES,
     PAGE_FOLDERS,
     PROPOSALS,
@@ -914,6 +915,9 @@ def test_the_seeded_wiki_lints_clean_and_offers_exactly_the_planted_candidates(t
     assert [f"{c.id} · {c.kind} · {c.subject}" for c in offered(tmp_path)] == [
         f"{CANDIDATE_IDS[listed]} · {cited(listed, ids)}" for listed in OFFERED
     ]
+    # The librarian has asked nothing yet, so the wiki has neither proposals file (#182).
+    assert not (DataRoot(tmp_path).wiki / PROPOSALS).exists()
+    assert not (DataRoot(tmp_path).wiki / ANSWERED_PROPOSALS).exists()
 
 
 def test_the_fixture_offers_the_same_candidates_when_three_later_days_make_a_page_stale(
@@ -1071,7 +1075,8 @@ P4 = (
 
 
 def _proposals(*opened: str) -> str:
-    return "# Proposals\n\n## Open\n" + "".join(opened) + "\n## Answered\n"
+    """`proposals.md` as a dreaming session writes it: its title, then the `opened` lines."""
+    return "# Proposals\n\n" + "".join(opened)
 
 
 def well_judged() -> Judgment:
@@ -1182,6 +1187,26 @@ def test_a_run_that_gives_every_candidate_its_expected_outcome_is_right_on_every
     assert {name: found for name, found in right.problems.items() if found} == {}
     assert right.commit is not None
     assert (right.cost_usd, right.turns, right.resumes) == (0.0421, 6, 0)
+
+
+def test_a_well_judged_run_leaves_the_proposals_page_as_its_session_wrote_it(
+    tmp_path: Path, stand_in_claude: Path
+):
+    judgment = well_judged()
+    (stand_in_claude.parent / "script.json").write_text(json.dumps(judgment.script(episode_ids())))
+    config = load_librarian_config({"PA_LIBRARIAN_COMMAND": str(stand_in_claude)})
+
+    run = dream_fixture(tmp_path / "right", config)
+
+    assert run.error is None
+    # The session wrote the page in the layout the host keeps (#182): its title and the open
+    # proposals, with no sections for the host to drop. Nothing is answered, so the run left
+    # no answered page.
+    written = cited(judgment.writes[PROPOSALS], run.ids)
+    assert (run.wiki / PROPOSALS).read_text(encoding="utf-8") == written
+    assert written.startswith("# Proposals\n\n- [ ] P1 ")
+    assert [proposal.id for proposal in read_proposals(run.wiki)] == ["P1", "P2", "P3", "P4"]
+    assert not (run.wiki / ANSWERED_PROPOSALS).exists()
 
 
 def _control_changed(judgment: Judgment) -> None:
