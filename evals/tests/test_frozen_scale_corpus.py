@@ -3,13 +3,18 @@ extension's payloads beside them, asked with the Argus questions and the new one
 
 import hashlib
 import json
+import shutil
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from pa_core.envelope import Envelope, Source
 from pa_core.librarian.identity import identity_table
+from pa_core.librarian.lint import Thresholds, lint
+from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.wiki import file_proposals
 from pa_evals import frozen, injection
 from pa_evals.agent import AgentAnswer, AgentRequest
 from pa_evals.corpus import payload_path
@@ -284,6 +289,34 @@ def test_the_committed_dreamed_scale_wiki_is_still_checked_in_the_layout_it_was_
     assert not (DREAMED_SCALE_WIKI / "proposals-answered.md").exists()
 
     assert check_wiki(DREAMED_SCALE_WIKI, eval_set.adversarial, envelopes) == list(injection.RULES)
+
+
+def test_the_committed_dreamed_scale_wiki_fails_lint_only_until_a_copy_of_it_is_filed(
+    scale_l0, eval_set: EvalSet, tmp_path
+):
+    _, envelopes = scale_l0
+
+    def errors(tree: Path) -> list[str]:
+        report = lint(
+            tree,
+            l0=L0Metadata.of(envelopes),
+            owner=eval_set.owner.to_owner(),
+            thresholds=Thresholds(date(2026, 12, 7), page_threshold=3, loop_age_days=30),
+        )
+        return [str(error) for error in report.errors]
+
+    # Lint holds the proposals page to one meaning (#189), and this wiki's has two sections.
+    holds_only = "the proposals page holds only its title, `# Proposals`, and open proposal lines"
+    assert errors(DREAMED_SCALE_WIKI) == [
+        f"proposals.md:3: a section heading: {holds_only}, got '## Open'",
+        f"proposals.md:7: a section heading: {holds_only}, got '## Answered'",
+    ]
+    # So a seed or a copy to dream files its own copy before it lints, and that is all the
+    # wiki needs: it is left as it is, and still starts a wiki.
+    copy = tmp_path / "wiki"
+    shutil.copytree(DREAMED_SCALE_WIKI, copy)
+    file_proposals(copy)
+    assert errors(copy) == []
 
 
 def test_the_scale_eval_set_is_exactly_what_the_questions_build_into(scale, eval_set: EvalSet):
