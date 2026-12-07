@@ -167,7 +167,7 @@ Something in the wiki that may be wrong, flagged mechanically by the host for dr
 _Avoid_: Issue, defect, finding, warning
 
 **Proposal**:
-Something the librarian asks the owner because L0 can't settle it: a proposed change the owner accepts or declines, or a question only the owner can answer. Dreaming adds each as one line of `proposals.md` at the wiki's root, with an id, links to the pages it is about, and the episodes behind it. The owner answers in chat, and the answer is what settles it; a proposal is never evidence.
+Something the librarian asks the owner because L0 can't settle it: a proposed change the owner accepts or declines, or a question only the owner can answer. Dreaming adds each as one line of `proposals.md` at the wiki's root, with an id, links to the pages it is about, and the episodes behind it. The owner answers in chat, and the answer is what settles it; a proposal is never evidence. An answered proposal is kept in `proposals-answered.md`, beside `proposals.md`, which holds only the open ones.
 _Avoid_: Request, task, ticket, to-do
 
 **Retired page**:

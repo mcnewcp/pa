@@ -341,6 +341,9 @@ def test_the_instructions_say_what_a_reproduction_is_and_what_it_may_hold(
         assert part in instructions
     for source in ("gmail", "icloud_calendar", "obsidian", "assistant_chat"):
         assert f"`{source}/" in instructions
+    # Its starting wiki may hold each file a wiki keeps at its root, the answered page included.
+    for name in ("proposals.md", "proposals-answered.md", "retired.md"):
+        assert f"`{name}`" in instructions, name
     # A finding names its reproduction, or says from a fixed list why it has none.
     for reason in get_args(NoReproduction):
         assert f"`{reason}`" in instructions

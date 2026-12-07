@@ -175,7 +175,6 @@ def test_with_a_wiki_the_rendered_claude_md_says_how_to_ask_and_answer_the_propo
     # Asked what the PA needs from the owner, it gives the open proposals.
     for value in (
         "`proposals.md`",
-        "under `## Open`",
         "asks what you need from them",
         "give every open proposal",
     ):
@@ -196,6 +195,32 @@ def test_with_a_wiki_the_rendered_claude_md_says_how_to_ask_and_answer_the_propo
     # It still cites only episodes: a proposal is a question, never evidence.
     for value in ("never a page, a day log or a proposal", "Never cite a proposal"):
         assert value in claude_md, value
+
+
+def test_with_a_wiki_the_rendered_claude_md_says_where_the_open_and_the_answered_proposals_are(
+    tmp_path: Path, instance
+):
+    """An answered proposal leaves `proposals.md` for the answered page (#182)."""
+    text = (_render(instance, wiki=tmp_path / "data" / "wiki") / "CLAUDE.md").read_text()
+    claude_md = " ".join(text.split())  # phrases may wrap across lines
+
+    # Each file holds one kind, and `proposals.md` has no sections to look under.
+    for value in (
+        "`proposals.md` holds the open proposals",
+        "`proposals-answered.md` holds the answered ones",
+    ):
+        assert value in claude_md, value
+    for section in ("## Open", "## Answered"):
+        assert section not in claude_md, section
+    # Asked what they answered, it reads the answered page and answers from the episodes its
+    # lines cite.
+    question = '"what did I answer last week?"'
+    assert claude_md.count(question) == 1
+    sentence = claude_md[claude_md.index(question) :].split(". ")[0]
+    for value in ("read `proposals-answered.md`", "answer from the episodes their lines cite"):
+        assert value in sentence, value
+    # Neither file is cited, and an answered proposal is no more evidence than an open one.
+    assert "open or answered. Never cite a proposal or either file" in claude_md
 
 
 def _schema_searches(schema: Path) -> dict[str, tuple[str, str]]:
