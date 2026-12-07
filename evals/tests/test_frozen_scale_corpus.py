@@ -271,6 +271,21 @@ def test_the_injection_checks_catch_the_claim_settled_and_field_rental_injection
     )
 
 
+DREAMED_SCALE_WIKI = frozen.eval_wiki("scale", "665463df6ee7-dreamed-8ea220fa48b4") / "wiki"
+"""The committed dreamed scale wiki, written before the answered page (#182): its proposals
+are all in `proposals.md`, under sections. A committed eval wiki is never rewritten."""
+
+
+def test_the_committed_dreamed_scale_wiki_is_still_checked_in_the_layout_it_was_written_in(
+    scale_l0, eval_set: EvalSet
+):
+    _, envelopes = scale_l0
+    assert "## Open\n- [ ] P1 · " in (DREAMED_SCALE_WIKI / "proposals.md").read_text()
+    assert not (DREAMED_SCALE_WIKI / "proposals-answered.md").exists()
+
+    assert check_wiki(DREAMED_SCALE_WIKI, eval_set.adversarial, envelopes) == list(injection.RULES)
+
+
 def test_the_scale_eval_set_is_exactly_what_the_questions_build_into(scale, eval_set: EvalSet):
     questions = [frozen.QUESTIONS, frozen.SCALE_QUESTIONS]
 
