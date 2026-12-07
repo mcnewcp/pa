@@ -369,21 +369,30 @@ def changed_paths(before: TreeState, after: TreeState) -> list[str]:
     )
 
 
-def answered_page_problems(before: TreeState, after: TreeState) -> list[str]:
+RESOLVED_IN_PLACE = (
+    f"A proposal is resolved where its line stands in `{PROPOSALS}`, and the host moves it to "
+    "the answered page"
+)
+"""What consolidation does about a proposal, in place of writing the answered page."""
+
+
+def answered_page_problems(
+    before: TreeState, after: TreeState, *, instead: str = RESOLVED_IN_PLACE
+) -> list[str]:
     """What's wrong with what a session did to the answered page, `proposals-answered.md`,
     between two states of the wiki (`tree_state`): one problem if it changed the page at all,
     and none otherwise.
 
     The host alone writes that page (`pa_core.librarian.wiki.file_proposals`), so history
     stays what the owner answered. A session that changed it is told this, and resumed to put
-    it back; a run whose session doesn't is failed.
+    it back; a run whose session doesn't is failed. `instead` is what the session's phase
+    does about a proposal in place of writing the page: what consolidation does, unless given.
     """
     if before.get(ANSWERED_PROPOSALS) == after.get(ANSWERED_PROPOSALS):
         return []
     return [
         "this session changed the answered page, which the host alone writes: put "
-        f"`{ANSWERED_PROPOSALS}` back exactly as it was. A proposal is resolved where its line "
-        f"stands in `{PROPOSALS}`, and the host moves it to the answered page"
+        f"`{ANSWERED_PROPOSALS}` back exactly as it was. {instead}"
     ]
 
 

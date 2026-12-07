@@ -1433,8 +1433,10 @@ def test_consolidations_instructions_bound_it_to_resolving_proposals():
 def test_the_dreaming_instructions_never_ask_again_what_the_owner_answered():
     proposing_rules = instructions("Dreaming", "When to propose")
 
-    assert "what `## Answered` already holds" in proposing_rules
+    # The answered proposals are on the answered page (#182), which is where to look.
+    assert "what `proposals-answered.md` already holds" in proposing_rules
     assert "a declined proposal stays there so that it isn't proposed again" in proposing_rules
+    assert "## Answered" not in instructions("Dreaming")
 
 
 def test_the_schema_says_only_the_owners_chat_answers_a_proposal():
