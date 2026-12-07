@@ -723,7 +723,7 @@ def file_proposals(tree: Path) -> None:
     """Files the proposals of the wiki at `tree`, as the host does at the start of a run and
     again after its sessions: moves every answered line out of `proposals.md` to its place in
     `proposals-answered.md`, and drops the old layout's section headings, `## Open` and
-    `## Answered`.
+    `## Answered`, however that layout let them be spaced.
 
     The answered page holds its title, `# Answered proposals`, then the answered lines by the
     day answered, newest first, then by id, highest first. A line moves as it is written. A
@@ -741,11 +741,8 @@ def file_proposals(tree: Path) -> None:
     answered_page = _root_lines(tree, ANSWERED_PROPOSALS, strict=True)
     if proposals is None or (answered_page is None and _exists(tree / ANSWERED_PROPOSALS)):
         return
-    old_headings = {f"## {OPEN}", f"## {ANSWERED}"}
     moving = [line for line in proposals if _is_answered(line)]
-    kept = [
-        line for line in proposals if not _is_answered(line) and line.rstrip() not in old_headings
-    ]
+    kept = [line for line in proposals if not _is_answered(line) and not _is_old_heading(line)]
     if len(kept) == len(proposals):
         return
     (tree / PROPOSALS).write_text(_spaced(kept), encoding="utf-8")
@@ -780,6 +777,13 @@ def _root_lines(tree: Path, name: str, *, strict: bool = False) -> list[str] | N
 def _exists(path: Path) -> bool:
     """Whether anything is at `path`, a dangling symbolic link included."""
     return path.is_symlink() or path.exists()
+
+
+def _is_old_heading(line: str) -> bool:
+    """Whether `line` is one of the old layout's section headings, as that layout's lint read
+    one: `## `, then the section's name with any space around it. So every `proposals.md`
+    that was valid in the old layout loses both headings, and no other line is taken for one."""
+    return line.startswith("## ") and line.removeprefix("## ").strip() in (OPEN, ANSWERED)
 
 
 def _is_answered(line: str) -> bool:

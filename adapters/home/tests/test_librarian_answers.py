@@ -1060,6 +1060,49 @@ def test_a_run_brings_a_wiki_in_the_old_layout_to_the_new_in_its_commit(data_roo
     assert not {PROPOSALS, ANSWERED_PAGE} & set(changed)
 
 
+def test_a_run_drops_an_old_heading_written_with_extra_spaces(data_root: Path):
+    run_with_pages(data_root)
+    # The old layout's lint read a heading's name with the spaces around it stripped, so a
+    # wiki with these headings was a valid one.
+    written = (
+        old_layout(proposal(), INVITED)
+        .replace("## Open", "##  Open")
+        .replace("## Answered", "##   Answered \t")
+    )
+    commit_by_hand(data_root, {PROPOSALS: written})
+    ingest(data_root, gift())
+    script(data_root)
+
+    assert run_librarian() == 0
+
+    files = wiki_files(data_root)
+    assert files[PROPOSALS] == proposals_page(proposal(), INVITED)
+    assert files[ANSWERED_PAGE] == answered_page(EARLIER)
+
+
+NEVER_A_SECTION = ("## Declined", " ## Open", "## Opened", "### Open")
+"""Lines the old layout's lint never read as one of its two section headings."""
+
+
+@pytest.mark.parametrize("line", NEVER_A_SECTION)
+def test_the_host_drops_no_line_that_was_never_one_of_the_old_headings(
+    data_root: Path, capsys, line: str
+):
+    run_with_pages(data_root)
+    commit_by_hand(data_root, {PROPOSALS: old_layout(proposal()) + f"\n{line}\n"})
+    before = tree_state(data_root / "wiki")
+    ingest(data_root, gift())
+    script(data_root)
+    capsys.readouterr()
+
+    assert run_librarian() != 0
+
+    # The host filed the rest, and left the line where it was for lint, which fails the run.
+    assert f"{PROPOSALS}:5: " in run_error(data_root)
+    assert f"got {line!r}" in run_error(data_root)
+    assert tree_state(data_root / "wiki") == before
+
+
 def test_a_failed_run_leaves_the_old_layout_as_it_was(data_root: Path, capsys):
     run_with_pages(data_root)
     commit_by_hand(data_root, {PROPOSALS: old_layout(proposal(), INVITED)})
