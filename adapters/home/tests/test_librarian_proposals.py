@@ -1360,8 +1360,11 @@ def test_a_dreaming_run_with_nothing_to_judge_leaves_the_old_layout_as_it_was(da
     assert dream() == 0
 
     # It did nothing, as ever: no session, no commit, and the old layout waits for a run.
+    # What the host filed before it looked for candidates is put back, not left uncommitted.
     assert len(sessions(data_root, "dreaming")) == 1
     assert tree_state(data_root / "wiki") == before
+    assert ANSWERED_PAGE not in wiki_files(data_root)
+    assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
     assert commit_messages(data_root) == history
 
 
