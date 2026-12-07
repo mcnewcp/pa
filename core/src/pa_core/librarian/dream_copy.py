@@ -7,11 +7,16 @@ and with a dreamed copy of it. The copy is laid out as a replay target is
 
 A copy starts as a tree alone: an eval wiki is kept without its git directory, a cut holds its
 wiki as a bare tree, and a wiki no librarian built is nothing else. So its first
-dreaming run commits the tree as it is before anything else, with what its source
+dreaming run commits the tree before anything else, with what its source
 (`CopySource`) says of it: the version of the librarian whose runs built it, if one did, and a
 cut's cursor. The dreaming commit carries those forward as it does in the live wiki. The git
 directory then stays beside the copy, so a later dreaming run of the same copy finds the
 earlier ones in its history.
+
+That first commit holds the tree as it was copied, but for its proposals, which are filed
+first (`pa_core.librarian.wiki.file_proposals`): a copy of a wiki written before the answered
+page (spec #182) starts in the two files, as the live wiki is by then. Only the copy changes:
+what it was copied from is never written.
 
 The run itself is the live wiki's (`pa_core.librarian.dreaming.run_dreaming`), told the copy's
 as-of time as now, so it does to a copy whatever it does to the live wiki: a page it retires
@@ -55,6 +60,7 @@ from pa_core.librarian.session import (
     fields_paragraph,
     utc,
 )
+from pa_core.librarian.wiki import file_proposals
 from pa_core.owner import Owner
 
 
@@ -195,10 +201,16 @@ def run_copy_dreaming(
 
 
 def _start(repository: WikiRepository, source: CopySource) -> None:
-    """Commits the copy's tree as it is, unless its history already says where it's from: a
-    dreaming run starts by restoring the last commit, which must hold the copy."""
+    """Commits the copy's tree, unless its history already says where it's from: a dreaming
+    run starts by restoring the last commit, which must hold the copy.
+
+    The tree is committed as it is but for its proposals, which are filed first
+    (`file_proposals`): a copy of a wiki written before the answered page starts in the two
+    files, so the run lints and judges a wiki in the layout it will commit.
+    """
     if standing_runs(repository):
         return
+    file_proposals(repository.tree)
     fields = [
         (CURSOR_FIELD, source.cursor),
         (VERSION_FIELD, source.librarian_version),

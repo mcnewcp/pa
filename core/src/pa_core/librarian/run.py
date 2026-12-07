@@ -292,7 +292,9 @@ def seed_wiki(
     captured after. Returns the commit.
 
     Refuses a wiki that has runs or files already, and a seed that fails lint against `store`
-    for `owner` (the wiki is left as it was). `index.md` is regenerated.
+    for `owner` (the wiki is left as it was). The copy's proposals are filed before it is
+    linted (`file_proposals`), so a source written before the answered page seeds a wiki in
+    the two files; the source is never changed. `index.md` is regenerated.
     """
     if standing_runs(repository):
         raise WikiSeedError("the wiki already has runs; a seed starts a fresh wiki")
@@ -304,6 +306,7 @@ def seed_wiki(
         raise WikiSeedError("L0 has no episodes captured by then, so there is nothing to seed")
     try:
         shutil.copytree(source, tree, symlinks=True, dirs_exist_ok=True)
+        file_proposals(tree)
         write_index(tree)
         thresholds = Thresholds(now.date(), PAGE_THRESHOLD, LOOP_AGE_DAYS)
         report = lint(tree, l0=L0Metadata.of(store.envelopes()), owner=owner, thresholds=thresholds)

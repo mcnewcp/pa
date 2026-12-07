@@ -41,6 +41,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from pa_core.envelope import Source
+from pa_core.normalizers.assistant_chat import exchange_episode_id
 from pa_core.status import SourceStatus, Status, read_status, write_status
 from pa_home import librarian
 from pa_home.cli import main
@@ -2408,6 +2409,77 @@ def test_a_seed_starts_only_a_fresh_wiki_from_one_that_lints_clean(
 
     assert reason in capsys.readouterr().err
     assert (wiki_files(data_root) if (data_root / "wiki").exists() else {}) == before
+
+
+# A seed from an eval wiki written before the answered page (#182), whose `proposals.md` holds
+# the answered proposals too.
+
+STILL_HELD = (
+    f"- [ ] P2 · question · Is the hotel block still held? · proposed 2026-10-05 "
+    f"[ep:{HOTEL_EMAIL_ID}]"
+)
+"""An open proposal."""
+CHAT_ID = exchange_episode_id(
+    "5b0f3c2e-8d41-4a7e-9c16-2f7d0a9e4b13", "c4e1a7d2-3b9f-4e58-a061-7d2c9b8e1f40"
+)
+"""The id of the exchange `CHAT` holds, by its session and the owner's message."""
+ON_THE_24TH = (
+    "- [x] P1 · question · Is the wedding still on Oct 24? · proposed 2026-10-01 · "
+    f"answered 2026-10-08 [ep:{HOTEL_EMAIL_ID}] [ep:{CHAT_ID}]"
+)
+"""A proposal the owner answered, in that exchange."""
+OLD_LAYOUT = f"# Proposals\n\n## Open\n{STILL_HELD}\n\n## Answered\n{ON_THE_24TH}\n"
+"""`proposals.md` as it was laid out before the answered page."""
+FILED = {
+    "proposals.md": f"# Proposals\n\n{STILL_HELD}\n",
+    "proposals-answered.md": f"# Answered proposals\n\n{ON_THE_24TH}\n",
+}
+"""The same proposals as the host files them: the open one on the proposals page, the answered
+one on the answered page."""
+
+
+def eval_wiki_with_proposals(data_root: Path, tmp_path: Path, files: dict[str, str]) -> Path:
+    """An eval wiki over the hotel email and the owner's chat, whose tree holds `files` too,
+    as a dreamed eval wiki holds its proposals."""
+    ingest(data_root, {"gmail/hotel.eml": email(), "assistant_chat/answer.json": CHAT.read_bytes()})
+    source = eval_wiki(data_root, tmp_path)
+    for name, text in files.items():
+        (source / "wiki" / name).write_text(text)
+    return source
+
+
+def test_a_seed_from_an_eval_wiki_in_the_old_layout_commits_its_proposals_filed(
+    data_root: Path, tmp_path: Path
+):
+    source = eval_wiki_with_proposals(data_root, tmp_path, {"proposals.md": OLD_LAYOUT})
+    before = tree_state(source)
+
+    assert seed(str(source)) == 0
+
+    # The seeded wiki holds the open proposal on the proposals page, without sections, and
+    # the answered one on the answered page; its index counts the open one.
+    files = wiki_files(data_root)
+    assert {name: files.get(name) for name in FILED} == FILED
+    assert "Open proposals: 1, in [[proposals]]" in files["index.md"]
+    # That is the wiki the seed committed.
+    assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
+    assert {name: git(data_root, "show", f"HEAD:{name}") for name in FILED} == FILED
+    # The eval wiki it came from is as it was.
+    assert tree_state(source) == before
+
+
+def test_a_seed_from_an_eval_wiki_in_the_new_layout_leaves_its_proposals_as_they_are(
+    data_root: Path, tmp_path: Path
+):
+    source = eval_wiki_with_proposals(data_root, tmp_path, FILED)
+    before = tree_state(source)
+
+    assert seed(str(source)) == 0
+
+    files = wiki_files(data_root)
+    assert {name: files.get(name) for name in FILED} == FILED
+    assert git(data_root, f"--work-tree={data_root / 'wiki'}", "status", "--porcelain") == ""
+    assert tree_state(source) == before
 
 
 # Replaying a window of L0, for the backfill (#84)

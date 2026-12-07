@@ -95,6 +95,7 @@ from pa_core.librarian.wiki import (
     INDEX,
     ROOT_FILES,
     day_of,
+    file_proposals,
     is_page_name,
 )
 from pa_core.normalizers import payload_extension
@@ -549,7 +550,16 @@ def _read(directory: Path) -> Reproduction:
 def try_out(reproduction: Reproduction) -> Trial:
     """`reproduction`, ingested into a throwaway data root as the fictional owner's, with its
     questions' evidence and its wiki's citations resolved to the episodes its payloads ingest
-    to."""
+    to.
+
+    Its starting wiki is linted as a run would start from it: a throwaway copy, with its
+    proposals filed first (`pa_core.librarian.wiki.file_proposals`). So a wiki written before
+    the answered page (spec #182), whose `proposals.md` holds the answered proposals too, is
+    held to what the two files hold, and is released as it was left, in its one file. A
+    lint problem with a proposal of such a wiki names the proposal by id, and its line as it
+    is filed: another line than the one it was left on, and for an answered proposal the
+    answered page's.
+    """
     owner = FICTIONAL_OWNER
     form_problems = list(_expectation_problems(reproduction))
     asked, unread = _questions(reproduction)
@@ -591,6 +601,9 @@ def try_out(reproduction: Reproduction) -> Trial:
             for path, text in wiki.items():
                 (data_root.wiki / path).parent.mkdir(parents=True, exist_ok=True)
                 (data_root.wiki / path).write_text(text, encoding="utf-8")
+            # It is linted as a run would start from it, its proposals filed: this copy
+            # alone, since a reproduction is released and resolved as it was left.
+            file_proposals(data_root.wiki)
             write_index(data_root.wiki)
             index = (data_root.wiki / INDEX).read_text(encoding="utf-8")
             report = lint(
