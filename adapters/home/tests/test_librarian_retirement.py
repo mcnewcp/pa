@@ -1159,7 +1159,8 @@ ASKED = (
 
 
 def proposals_file(*opened: str) -> str:
-    return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", ""])
+    """`proposals.md` holding the `opened` proposals: its title, then their lines."""
+    return "\n".join(["# Proposals", "", *opened, ""])
 
 
 def test_a_link_to_a_retired_slug_lints_clean(data_root: Path):
@@ -1187,7 +1188,7 @@ def test_a_link_to_a_retired_slug_lints_clean(data_root: Path):
     assert files[LAKEVIEW] == agency
     assert files[RETIRED] == retired_file(f"- nina-park · retired {TODAY}")
     assert fields(commit_messages(data_root)[0])["Lint-Warnings"] == "0"
-    # The next librarian run lints the same wiki, and commits.
+    # The next librarian run lints the same wiki, and commits: the proposal stands.
     ingest(data_root, gift())
     script(data_root)
     assert run_librarian() == 0
@@ -1383,7 +1384,7 @@ def test_a_dreaming_run_that_gives_a_retired_slug_its_page_back_drops_it_from_re
     assert {NINA, RETIRED} <= set(changed)
 
 
-@pytest.mark.parametrize("name", ["index", "proposals", "retired"])
+@pytest.mark.parametrize("name", ["index", "proposals", "proposals-answered", "retired"])
 def test_a_page_cant_take_the_name_of_a_file_at_the_wikis_top_level(
     data_root: Path, capsys, name: str
 ):

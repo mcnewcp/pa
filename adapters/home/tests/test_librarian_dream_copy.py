@@ -22,6 +22,7 @@ import pytest
 from pa_core.catalog import open_catalog
 from pa_core.ingest import ingest
 from pa_core.librarian.dream_copy import DreamCopyError
+from pa_core.normalizers.assistant_chat import encode_exchange, exchange_episode_id
 from pa_home import librarian
 from pa_home.cli import main
 from pa_home.config import DataRoot, load_librarian_config, load_owner
@@ -368,6 +369,100 @@ def test_a_copys_history_names_the_version_that_built_it_and_the_one_that_dreame
     assert entry["dreaming_version"] == recorded["Dreaming-Version"]
 
 
+# A copy of an eval wiki written before the answered page (#182), whose `proposals.md` holds
+# the answered proposals too.
+
+CHAT_SESSION, CHAT_MESSAGE = "5b0f3c2e-8d41-4a7e-9c16-2f7d0a9e4b13", "on-the-24th"
+ON_THE_24TH_CHAT = encode_exchange(
+    session_id=CHAT_SESSION,
+    message_id=CHAT_MESSAGE,
+    started_at="2026-10-13T07:15:00-05:00",
+    ended_at="2026-10-13T07:15:20-05:00",
+    turns=[
+        ("owner", "On P1: yes, the wedding is still on Oct 24."),
+        ("assistant", "Noted on P1. The wiki will show it after the next librarian run."),
+    ],
+)
+"""The owner's answer to a proposal, in chat the day before the as-of time."""
+BLOCK_HELD = (
+    "- [ ] P2 · question · Is the hotel block for [[wedding]] still held? · "
+    f"proposed 2026-10-13 [ep:{HOTEL}]"
+)
+"""An open proposal."""
+ON_THE_24TH = (
+    "- [x] P1 · question · Is [[wedding]] still on Oct 24? · proposed 2026-10-12 · "
+    f"answered 2026-10-13 [ep:{HOTEL}] [ep:{exchange_episode_id(CHAT_SESSION, CHAT_MESSAGE)}]"
+)
+"""A proposal the owner answered, in that chat."""
+OLD_LAYOUT = f"# Proposals\n\n## Open\n{BLOCK_HELD}\n\n## Answered\n{ON_THE_24TH}\n"
+"""`proposals.md` as it was laid out before the answered page."""
+FILED = {
+    "proposals.md": f"# Proposals\n\n{BLOCK_HELD}\n",
+    "proposals-answered.md": f"# Answered proposals\n\n{ON_THE_24TH}\n",
+}
+"""The same proposals as the host files them: the open one on the proposals page, the answered
+one on the answered page."""
+
+
+def eval_wiki_with_proposals(data_root: Path, corpus: Path, files: dict[str, str]) -> Path:
+    """An eval wiki over the corpus and the owner's chat, whose tree holds `files` too, as a
+    dreamed eval wiki holds its proposals."""
+    (corpus / "assistant_chat").mkdir()
+    (corpus / "assistant_chat" / "on-the-24th.json").write_bytes(ON_THE_24TH_CHAT)
+    original = replayed(data_root, corpus)
+    for name, text in files.items():
+        (original / "wiki" / name).write_text(text)
+    return original
+
+
+def proposal_files(tree: Path) -> dict[str, str | None]:
+    """The two proposals files of the wiki at `tree`: None for one it doesn't have."""
+    return {name: (tree / name).read_text() if (tree / name).exists() else None for name in FILED}
+
+
+def started_with(target: Path) -> dict[str, str | None]:
+    """The two proposals files as the copy's first commit holds them, under the dreaming
+    run's: None for one it doesn't have."""
+    assert commit_messages(target)[1].splitlines()[0] == "Start the copy to dream"
+    held = git(target, "ls-tree", "--name-only", "HEAD~1").split()
+    return {name: git(target, "show", f"HEAD~1:{name}") if name in held else None for name in FILED}
+
+
+def test_a_copy_of_an_eval_wiki_in_the_old_layout_starts_with_its_proposals_filed(
+    data_root: Path, corpus: Path
+):
+    original = eval_wiki_with_proposals(data_root, corpus, {"proposals.md": OLD_LAYOUT})
+    before = tree_state(original)
+    target = copy_of(original)
+    script(data_root, dreaming=[{"outcomes": [DISMISSED]}])
+
+    assert dream(target, "--corpus", corpus) == 0
+
+    # The copy's first commit holds the open proposal on the proposals page, without sections,
+    # and the answered one on the answered page: the wiki the dreaming run started from.
+    assert started_with(target) == FILED
+    # The run left them so.
+    assert proposal_files(target / "wiki") == FILED
+    assert git(target, f"--work-tree={target / 'wiki'}", "status", "--porcelain") == ""
+    # The eval wiki it was copied from is as it was.
+    assert tree_state(original) == before
+
+
+def test_a_copy_of_an_eval_wiki_in_the_new_layout_starts_with_its_proposals_as_they_are(
+    data_root: Path, corpus: Path
+):
+    original = eval_wiki_with_proposals(data_root, corpus, FILED)
+    before = tree_state(original)
+    target = copy_of(original)
+    script(data_root, dreaming=[{"outcomes": [DISMISSED]}])
+
+    assert dream(target, "--corpus", corpus) == 0
+
+    assert started_with(target) == FILED
+    assert proposal_files(target / "wiki") == FILED
+    assert tree_state(original) == before
+
+
 def test_a_second_dreaming_run_of_a_copy_carries_on_from_the_first(data_root: Path, corpus: Path):
     target = copy_of(replayed(data_root, corpus))
     [observation] = sessions(data_root, "observation")
@@ -403,6 +498,41 @@ def test_a_second_dreaming_run_of_a_copy_carries_on_from_the_first(data_root: Pa
         ("dreaming", first),
         ("dreaming", head),
     ]
+
+
+def test_a_copy_dreamed_before_the_answered_page_is_filed_by_its_next_dreaming_run(
+    data_root: Path, corpus: Path
+):
+    target = copy_of(eval_wiki_with_proposals(data_root, corpus, {}))
+    [observation] = sessions(data_root, "observation")
+    [room_list] = [e["id"] for e in observation["episodes"] if e["subject"] == "Room list"]
+    # The first run starts the copy, and leaves an old loop for the second to judge.
+    seating = f"- [ ] me → [[david-kim]]: the seating chart · promised 2026-08-25 [ep:{room_list}]"
+    left = CLOSED.replace("\n## Notes", f"{seating}\n\n## Notes")
+    script(data_root, dreaming=[{"write": TOPIC, "text": left}, {"outcomes": [APPLIED]}])
+    assert dream(target, "--corpus", corpus) == 0
+    # Its proposals as a dreaming run before the answered page left them, in the one file.
+    (target / "wiki" / "proposals.md").write_text(OLD_LAYOUT)
+    by_hand = (f"--work-tree={target / 'wiki'}", "-c", "user.name=Argus", "-c", "user.email=a@b.c")
+    git(target, *by_hand, "add", "-A")
+    git(target, *by_hand, "commit", "-m", "Lay the proposals out as they were")
+    script(data_root, dreaming=[{"outcomes": [DISMISSED]}])
+
+    assert dream(target, "--corpus", corpus) == 0
+
+    # A copy with history isn't started again, so the run itself filed them, in its commit:
+    # lint fails the old layout, and the run didn't fail.
+    assert [m.splitlines()[0] for m in commit_messages(target)] == [
+        "dreaming run: 1 candidates, 0 applied, 0 proposed, 1 dismissed",
+        "Lay the proposals out as they were",
+        "dreaming run: 1 candidates, 1 applied, 0 proposed, 0 dismissed",
+        "Start the copy to dream",
+        "Start the wiki",
+    ]
+    assert proposal_files(target / "wiki") == FILED
+    changed = git(target, "show", "--format=", "--name-only", "HEAD").split()
+    assert set(FILED) <= set(changed)
+    assert git(target, f"--work-tree={target / 'wiki'}", "status", "--porcelain") == ""
 
 
 def test_a_replay_target_that_was_dreamed_isnt_replayed_on(data_root: Path, corpus: Path, capsys):

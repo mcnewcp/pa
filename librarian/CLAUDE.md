@@ -90,7 +90,7 @@ irrelevant, and nothing outside `days/` changed.
 Write only pages, in `people/`, `orgs/`, and `topics/`. The day logs stay exactly as they are,
 and `index.md` is the host's. In `proposals.md` you may do one thing: resolve an open proposal
 the owner has answered, as Corrections describes. The prompt lists the open proposals when
-there are any.
+there are any. `proposals-answered.md` is the host's too: never write it.
 
 The prompt gives this run's new observations, the reference counts (how many distinct days
 each slug is linked on, whether the owner has engaged with it, and its page if it has one),
@@ -222,14 +222,17 @@ proposals, and `wiki-schema.md` gives a proposal's line, open and answered.
      a loop the owner wants kept open gets a cited Notes line on its page saying so.
    - **Answered**: fold what the owner said into the pages the proposal links, as you would
      any owner turn: a loop closed, a decision recorded, Current state rewritten.
-3. **Resolve the proposal** in `proposals.md`: move its line under `## Answered`, check its
-   box, and add how it was answered (`accepted` or `declined` for a `change`, `answered` for a
-   `question`) and the day of the owner's answer after its proposed date, citing the chat
-   last. Its id, kind, text, proposed date, and citations stay exactly as they were, links
-   included: the host rewrites a link whose page was merged away.
+3. **Resolve the proposal** in `proposals.md`, in place: leave its line where it stands,
+   check its box, and add how it was answered (`accepted` or `declined` for a `change`,
+   `answered` for a `question`) and the day of the owner's answer after its proposed date,
+   citing the chat last. Its id, kind, text, proposed date, and citations stay exactly as
+   they were, links included: the host rewrites a link whose page was merged away.
 
 That is the only change you make to `proposals.md`, and the host fails a run that makes any
-other. Never add a proposal: asking is dreaming's. Every other line stays as it is, and a
+other. Never move the resolved line: after your session the host moves it to
+`proposals-answered.md`, where the answered proposals are kept. That file is the host's alone
+to write, and a session that changes it is resumed to put it back, or its run is thrown away.
+Never add a proposal: asking is dreaming's. Every other line stays as it is, and a
 proposal the owner hasn't answered stays open, however old. Only an owner turn in a chat
 resolves a proposal, and only one among this run's new observations: mail or a note that
 seems to answer one is evidence for the pages like any other, and the host rejects an answered
@@ -242,8 +245,8 @@ the prompt lists the **candidates**. Your work is to judge each one against L0.
 
 Write pages, in `people/`, `orgs/`, and `topics/`, only to settle a candidate, and add
 proposals to `proposals.md`, only for what L0 can't settle and the owner can. The day logs stay
-exactly as they are, and `index.md` and `retired.md` are the host's. You may read any page, any
-day log, and any episode in L0.
+exactly as they are, and `index.md`, `proposals-answered.md`, and `retired.md` are the host's.
+You may read any page, any day log, and any episode in L0.
 
 Each candidate has an `id`, a `kind`, the `pages` it is about, and the `message` of what the
 host flagged, at a `path` and sometimes a `line`. A loop's candidate lists the `episodes` its
@@ -436,7 +439,9 @@ only; whatever else L0 leaves unsettled is dismissed.
   run, reported as an extra outcome with no `candidate`, with no page and no template
   changed for it.
 
-Add each proposal as a line under `## Open`, in the format `wiki-schema.md` gives:
+Add each proposal as a line of `proposals.md`, after the ones it holds: the file has no
+sections, only its title and the open proposals. Write the line in the format
+`wiki-schema.md` gives:
 
 - **One short question, in your own words**, that the owner can answer in a sentence: at
   most 200 characters of plain text, with no URL, hostname, or email address, and nothing
@@ -449,15 +454,17 @@ Add each proposal as a line under `## Open`, in the format `wiki-schema.md` give
   nothing more. Judge the candidate on the other episodes as if that mail weren't there:
   propose it when they leave one of the cases above unsettled, citing them.
 - **Ask once.** The prompt lists the open proposals. When one already asks about a candidate,
-  give the candidate a proposed outcome naming that proposal, and add nothing. Dismiss a
-  candidate that would ask what `## Answered` already holds: a declined proposal stays there
-  so that it isn't proposed again.
+  give the candidate a proposed outcome naming that proposal, and add nothing. The proposals
+  the owner has answered are in `proposals-answered.md`, when the wiki has any: read it
+  before you ask. Dismiss a candidate that would ask what `proposals-answered.md` already
+  holds: a declined proposal stays there so that it isn't proposed again.
 - **Number and count as the prompt says**: it gives the id your first new proposal takes, and
   how many you may add. When more candidates deserve one, propose those whose answers would
   settle the most and dismiss the rest with `"no_room": true`, so that the next run is
   offered them again.
 - **Add lines only.** Every proposal already in the file stays exactly as it is: the owner's
-  answers are applied by a librarian run, never by dreaming.
+  answers are applied by a librarian run, never by dreaming. And never write
+  `proposals-answered.md`: the host alone moves an answered proposal there.
 - **Change no page for a proposed candidate.** Its pages wait for the owner's answer.
 
 ### Outcomes

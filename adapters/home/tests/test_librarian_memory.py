@@ -387,6 +387,8 @@ def test_a_dismissed_candidate_is_offered_again_after_thirty_days(data_root: Pat
 
 
 PROPOSALS = "proposals.md"
+ANSWERED_PAGE = "proposals-answered.md"
+"""Where the host files a proposal the owner answered (#182)."""
 ASKED = (
     f"- [ ] P1 · question · Is [[kitchen]] still a project of yours? "
     f"· proposed {days_ago(0)} [ep:{HOTEL}]"
@@ -395,8 +397,9 @@ ASKED = (
 CHAT = Path(__file__).parents[3] / "core/tests/fixtures/assistant_chat/single_exchange.json"
 
 
-def proposals_file(*opened: str, answered: tuple[str, ...] = ()) -> str:
-    return "\n".join(["# Proposals", "", "## Open", *opened, "", "## Answered", *answered, ""])
+def proposals_file(*opened: str) -> str:
+    """`proposals.md` holding the `opened` proposals: its title, then their lines."""
+    return "\n".join(["# Proposals", *(("", *opened) if opened else ()), ""])
 
 
 def commit_by_hand(data_root: Path, files: dict[str, str]) -> None:
@@ -430,7 +433,10 @@ def test_a_candidate_isnt_offered_while_a_proposal_about_it_is_open(data_root: P
     answered = ASKED.replace("[ ]", "[x]").replace(
         f" [ep:{HOTEL}]", f" · answered {days_ago(0)} [ep:{HOTEL}] [ep:{answer['id']}]"
     )
-    commit_by_hand(data_root, {PROPOSALS: proposals_file(answered=(answered,))})
+    commit_by_hand(
+        data_root,
+        {PROPOSALS: proposals_file(), ANSWERED_PAGE: f"# Answered proposals\n\n{answered}\n"},
+    )
     script(data_root, dreaming=dismissing())
     assert dream() == 0
     assert offered(data_root) == [[ORPHAN], [ORPHAN]]

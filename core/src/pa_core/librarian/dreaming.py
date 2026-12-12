@@ -8,14 +8,23 @@ asks), or dismissed. The session reports the outcomes as JSON in its final messa
 
 The run sits beside the librarian run (`pa_core.librarian.run`) and holds the wiki to the same
 bar, with the same parts: the session and its resume loop, lint after the session, the host's
-deterministic steps (removing merged and retired pages, rewriting links to aliases,
-regenerating `index.md`), and one commit, or the wiki back at its last commit if anything
-fails. It differs in what it asks and what it records:
+deterministic steps (removing merged and retired pages, filing the proposals, rewriting links
+to aliases, regenerating `index.md`), and one commit, or the wiki back at its last commit if
+anything fails. It differs in what it asks and what it records:
 
-- its prompt carries the candidates, the open proposals, and the retired slugs;
+- its prompt carries the candidates, the open proposals, where the answered ones are, and
+  the retired slugs;
 - the session may change only pages and `proposals.md`, and there only add proposals: each one
-  named by a proposed outcome, numbered above every id the file has held, and within the caps
-  on a run's new proposals and on how many are open at once;
+  named by a proposed outcome, numbered above every id either proposals file holds, and
+  within the caps on a run's new proposals and on how many are open at once. The host's
+  checks weigh both files together (`read_proposals`): every proposal the session found is
+  still there, in one file or the other, exactly as it was;
+- the session may never change the answered page, `proposals-answered.md`, which the host
+  alone writes: one that did is resumed to put it back, and its run fails if it doesn't;
+- the session's own lint is the run's: `proposals.md` holds only open proposals, so a
+  session that leaves an answered line there, or a section heading, is resumed to take it
+  out. Only a librarian run's consolidation, which resolves proposals, may leave an answered
+  line for the host to file;
 - the session may retire a page, by emptying it and naming its slug in an applied outcome: the
   host removes the page and lists the slug in `retired.md`, which only the host writes
   (`pa_core.librarian.retirement`). A page that an open loop on any page names as a party
@@ -36,6 +45,13 @@ fails. It differs in what it asks and what it records:
   the next librarian run, whose consolidation is handed it;
 - its commit carries the librarian's cursor and version forward from the last commit, so the
   next librarian run and a cut still find them there, and records the candidates and outcomes.
+
+The host files the proposals (`pa_core.librarian.wiki.file_proposals`) at the same two points
+as a librarian run does: once at the start, before the candidates are flagged, so that a wiki
+in the old layout, with its answered proposals still in `proposals.md`, is in the new one
+before the session reads it; and again after the session, before the final lint, as every
+run does before it commits. Both are part of the run's one commit, and a run with no
+candidates still commits nothing: what it filed is put back.
 
 The commit message is the run's whole record (the wiki's git history is dreaming's memory):
 a summary line, then each candidate with its outcome under `Candidates:`, then the fields.
@@ -79,6 +95,7 @@ from pa_core.librarian.lint import (
     QUIET_DAYS,
     STALE_LATER_DAYS,
     Finding,
+    LintReport,
     Thresholds,
     lint,
 )
@@ -104,6 +121,7 @@ from pa_core.librarian.session import (
     SessionPaths,
     SessionResult,
     SessionRunner,
+    answered_page_findings,
     as_json,
     changed_paths,
     commit_fields,
@@ -118,18 +136,21 @@ from pa_core.librarian.session import (
     utc,
 )
 from pa_core.librarian.wiki import (
+    ANSWERED_PROPOSALS,
     INDEX,
-    OPEN,
     OPEN_LOOPS,
     ORGANIZATION,
     OWNER,
     PAGE_FOLDERS,
     PROPOSALS,
+    PROPOSALS_FILES,
     RETIRED,
+    ROOT_FILES,
     Loop,
     Page,
     Proposal,
     citations,
+    file_proposals,
     pages,
     parse_loop,
     read_proposals,
@@ -312,6 +333,9 @@ def run_dreaming(
     try:
         # Whatever an interrupted run left behind goes before this one starts.
         repository.discard()
+        # A wiki in the old layout is in the new one before its candidates are flagged, and
+        # before lint or the session reads it.
+        file_proposals(tree)
         thresholds = settings.thresholds(now.date())
         l0 = L0Metadata.of(store.envelopes())
         offer = candidates(
@@ -324,6 +348,9 @@ def run_dreaming(
         )
         offered, waiting = offer.offered, len(offer.held_back)
         if not offered:
+            # A run with nothing to judge commits nothing: the wiki stays as last committed,
+            # the old layout included, for the next run that has something to commit.
+            repository.discard()
             return DreamingOutcome(held_back=waiting)
         linter = partial(lint, l0=l0, owner=owner, thresholds=thresholds)
         committed = Committed(linter(tree).errors)
@@ -331,6 +358,9 @@ def run_dreaming(
             offered, tree, runner, now, linter, committed, settings.proposal_caps, l0, owner
         )
         sessions.append((Phase.DREAMING, result))
+        # Filed again before the last lint, as every run is. The session's own lint let no
+        # answered line and no section heading stand, so this moves nothing of the session's.
+        file_proposals(tree)
         rewrite_alias_links(tree)
         write_index(tree)
         report = linter(tree)
@@ -433,16 +463,18 @@ def _dream(
     held to `l0`, for `owner` (`_closure_problems`)."""
     before = tree_state(tree)
     was = pages(tree)
-    as_committed = read_proposals(tree)
+    as_found = read_proposals(tree)
     retirements = _Retirements(tree, before, now.date())
     merges = _Merges(tree, before)
 
     def require_bounds() -> None:
         after = tree_state(tree)
+        # A change to the answered page is no change out of bounds: the session is resumed
+        # to put it back (`lint_with_answered_page`).
         outside = [
             path
             for path in changed_paths(before, after)
-            if path.partition("/")[0] not in PAGE_FOLDERS and path not in (PROPOSALS, RETIRED)
+            if path.partition("/")[0] not in PAGE_FOLDERS and path not in ROOT_FILES
         ]
         if retirements.changed_by_session(after):
             outside = sorted([*outside, RETIRED])
@@ -464,7 +496,7 @@ def _dream(
         retirements.undo()
         merges.remove()
         left = read_proposals(tree)
-        problems = _proposal_problems(as_committed, left, caps)
+        problems = _proposal_problems(as_found, left, caps)
         try:
             outcomes = _reported(attempt.final_message)
         except InvalidOutcomesError as error:
@@ -481,11 +513,11 @@ def _dream(
                 changed,
                 merged=merges.merged,
                 open_ids=[proposal.id for proposal in left if proposal.is_open],
-                added=[proposal.id for proposal in _added(as_committed, left)],
+                added=[proposal.id for proposal in _added(as_found, left)],
             )
         except InvalidOutcomesError as error:
             return Refused((*error.problems, *problems))
-        problems += _room_problems(outcomes, as_committed, left, caps)
+        problems += _room_problems(outcomes, as_found, left, caps)
         applied = [o for o in outcomes if isinstance(o, Applied)]
         claimed = {page for o in applied for page in o.pages}
         # A retired page left out of `pages` is a problem to resume for, above; it is claimed.
@@ -504,14 +536,22 @@ def _dream(
         in them, and of those only on the ones its run caused. An error the last commit
         already had is the next librarian run's: consolidation has a rule for it, and
         dreaming has rules only for its candidates."""
-        mine = in_pages(finding) or finding.path == PROPOSALS
+        mine = in_pages(finding) or finding.path in PROPOSALS_FILES
         return mine and not committed.had(finding)
+
+    def lint_with_answered_page(tree: Path) -> LintReport:
+        """The run's lint of the wiki, and the host's check of the answered page, which the
+        session may not change, as a finding of the same kind: the session is resumed to put
+        the page back."""
+        found = linter(tree)
+        changed = answered_page_findings(before, tree_state(tree), instead=ONLY_ADDS)
+        return replace(found, errors=(*found.errors, *changed))
 
     result, outcomes = run_reporting_session(
         Phase.DREAMING,
         dreaming_prompt(offered, runner.paths)
         + "\n"
-        + proposals_prompt(as_committed, caps, runner.paths)
+        + proposals_prompt(as_found, caps, runner.paths)
         + "\n"
         + retired_prompt(read_retired(tree), runner.paths),
         require_bounds,
@@ -519,7 +559,7 @@ def _dream(
         tree,
         runner,
         now,
-        linter,
+        lint_with_answered_page,
         committed,
         act_on_report=carry_out,
         reminder=OUTCOMES_REMINDER,
@@ -847,33 +887,52 @@ def _reopened(line: str) -> str:
     return line.replace("- [x]", "- [ ]", 1).rpartition(" · closed ")[0]
 
 
-def _added(as_committed: Sequence[Proposal], left: Sequence[Proposal]) -> list[Proposal]:
-    """The proposals in `left`, the file as a session left it, that weren't in `as_committed`,
-    the file as last committed, by their ids."""
-    known = {proposal.id for proposal in as_committed}
-    return [proposal for proposal in left if proposal.id not in known]
+ONLY_ADDS = (
+    f"A dreaming run only adds proposals, as lines of `{PROPOSALS}`, and reads the answered "
+    "page to ask nothing twice"
+)
+"""What dreaming does about the proposals, in place of writing the answered page."""
+
+
+def _added(as_found: Sequence[Proposal], left: Sequence[Proposal]) -> list[Proposal]:
+    """The proposals in `left`, both files as a session left them, that weren't in
+    `as_found`, both files as the session found them, the host having filed them first
+    (`read_proposals`): each one whose id is new, and each one given the id of a proposal
+    that still stands as it was, in either file. The second is an id given out again, which
+    `_proposal_problems` refuses."""
+    was = {proposal.id: proposal for proposal in as_found}
+    stands = {name for name, proposal in was.items() if proposal in left}
+    return [
+        proposal
+        for proposal in left
+        if proposal.id not in was or (proposal.id in stands and proposal != was[proposal.id])
+    ]
 
 
 def _proposal_problems(
-    as_committed: Sequence[Proposal], left: Sequence[Proposal], caps: ProposalCaps
+    as_found: Sequence[Proposal], left: Sequence[Proposal], caps: ProposalCaps
 ) -> list[str]:
-    """What's wrong with how a dreaming session changed `proposals.md`, from `as_committed` (as
-    last committed) to `left` (as it left it), whatever its outcomes say.
+    """What's wrong with how a dreaming session changed the proposals, from `as_found` (as
+    the session found them) to `left` (as it left them), whatever its outcomes say. Each is
+    the proposals of both files together (`read_proposals`): a proposal is in one of them, or
+    it is gone.
 
-    A dreaming run only adds proposals: every proposal that was there is there still, exactly
-    as it was. What it adds is numbered above every id the file held, so an id is never reused,
-    and stays within `caps`.
+    A dreaming run only adds proposals: every proposal that was there is there still, in one
+    file or the other, exactly as it was. What it adds is numbered above every id either file
+    holds, so an id is never reused, and stays within `caps`.
     """
     problems: list[str] = []
-    now = {proposal.id: proposal for proposal in reversed(left)}
-    for was in as_committed:
-        if now.get(was.id) != was:
+    now: dict[str, list[Proposal]] = defaultdict(list)
+    for proposal in left:
+        now[proposal.id].append(proposal)
+    for was in as_found:
+        if was not in now.get(was.id, ()):
             problems.append(
                 f"{was.id} was {'changed' if was.id in now else 'removed'}: a dreaming run only "
                 f"adds proposals. Put its line back as it was: `{was.line}`"
             )
-    highest = max((proposal.number for proposal in as_committed), default=0)
-    added = _added(as_committed, left)
+    highest = max((proposal.number for proposal in as_found), default=0)
+    added = _added(as_found, left)
     for proposal in added:
         if proposal.number <= highest:
             problems.append(
@@ -888,7 +947,7 @@ def _proposal_problems(
         )
     still_open = sum(proposal.is_open for proposal in left)
     if added and still_open > caps.open:
-        were_open = sum(proposal.is_open for proposal in as_committed)
+        were_open = sum(proposal.is_open for proposal in as_found)
         problems.append(
             f"{still_open} proposals would be open, more than the {caps.open} that may be open "
             f"at once: {were_open} were open already, so add at most "
@@ -900,16 +959,16 @@ def _proposal_problems(
 
 def _room_problems(
     outcomes: Sequence[Outcome],
-    as_committed: Sequence[Proposal],
+    as_found: Sequence[Proposal],
     left: Sequence[Proposal],
     caps: ProposalCaps,
 ) -> list[str]:
     """What's wrong with the candidates a session dismissed for lack of room (`no_room`),
-    given the proposals as last committed (`as_committed`) and as it left them (`left`): there
-    is none while the run may still add a proposal within `caps`. Such a dismissal isn't
-    remembered, so it must be what it says."""
-    were_open = sum(proposal.is_open for proposal in as_committed)
-    room = caps.room(were_open) - len(_added(as_committed, left))
+    given the proposals as the session found them (`as_found`) and as it left them (`left`):
+    there is none while the run may still add a proposal within `caps`. Such a dismissal
+    isn't remembered, so it must be what it says."""
+    were_open = sum(proposal.is_open for proposal in as_found)
+    room = caps.room(were_open) - len(_added(as_found, left))
     if room <= 0:
         return []
     return [
@@ -1034,8 +1093,8 @@ def check_outcomes(
         elif isinstance(outcome, Proposed) and outcome.proposal not in open_ids:
             problems.append(
                 f"{outcome.candidate} names {outcome.proposal}, which isn't an open proposal in "
-                f"{PROPOSALS}: a proposed outcome names the proposal you added for it under "
-                f"`## {OPEN}`, by its id"
+                f"{PROPOSALS}: a proposed outcome names the proposal you added for it, or "
+                "the one that already asks, by its id"
             )
         if not isinstance(outcome, Applied):
             continue
@@ -1113,16 +1172,15 @@ NO_ROOM_SAID = 'with `"no_room": true` in its outcome, so that the next run is o
 """How a prompt says to dismiss a candidate the run has no proposal left for."""
 
 
-def proposals_prompt(
-    as_committed: Sequence[Proposal], caps: ProposalCaps, paths: SessionPaths
-) -> str:
+def proposals_prompt(as_found: Sequence[Proposal], caps: ProposalCaps, paths: SessionPaths) -> str:
     """The proposals as a section of the dreaming session's prompt, under
-    `PROPOSALS_HEADING`: the open ones among `as_committed` (the file as last
-    committed) as a JSON block, how many the run may add within `caps`, and the id the first
-    one takes."""
-    open_now = [proposal for proposal in as_committed if proposal.is_open]
+    `PROPOSALS_HEADING`: the open ones among `as_found` (the proposals of both files, as
+    the session finds them) as a JSON block, where the answered ones are, how many the run
+    may add within `caps`, and the id the first one takes: one past the highest in both
+    files, so that a run after every proposal is answered doesn't start again at `P1`."""
+    open_now = [proposal for proposal in as_found if proposal.is_open]
     room = caps.room(len(open_now))
-    first = max((proposal.number for proposal in as_committed), default=0) + 1
+    first = max((proposal.number for proposal in as_found), default=0) + 1
     if room:
         may = (
             f"You may add at most {room} in this run ({len(open_now)} are open, and at most "
@@ -1140,10 +1198,13 @@ def proposals_prompt(
         open_now,
         paths,
         "A candidate that one of them already asks about gets a proposed outcome naming "
-        "it; never ask the same thing twice. For any other candidate CLAUDE.md says to "
-        f"propose, add a line under `## {OPEN}`, creating the file as `wiki-schema.md` "
-        f"describes it if the wiki has none. {may} Never change or remove a proposal that is "
-        "already in the file.",
+        "it; never ask the same thing twice. The proposals the owner has answered are in "
+        f"`{paths.wiki / ANSWERED_PROPOSALS}`, once there are any. Look there before you ask: "
+        "dismiss a candidate that would ask what one of them already holds, since a declined "
+        "proposal stays there. Never write that file: it is the host's alone. For any other "
+        f"candidate CLAUDE.md says to propose, add a line to `{paths.wiki / PROPOSALS}`, after "
+        "the proposals it holds, creating the file as `wiki-schema.md` describes it if the "
+        f"wiki has none. {may} Never change or remove a proposal that is already in the file.",
     )
 
 

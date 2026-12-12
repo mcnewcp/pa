@@ -15,13 +15,14 @@ import re
 import shutil
 import subprocess
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from pa_core.librarian.replay import DreamingLogEntry, append_to_run_log
+from pa_core.normalizers.assistant_chat import encode_exchange
 from pa_evals.agent import AgentAnswer, AgentRequest
 from pa_evals.cli import main
 from pa_evals.configurations import FILES_PLUS_WIKI
@@ -137,9 +138,10 @@ QUESTIONS = {
 @pytest.fixture
 def released(tmp_path: Path) -> Callable[..., Path]:
     """Makes a released reproduction for the finding `f1`: left as a session leaves one, with
-    the starting wiki unless told otherwise, and written as a release writes it."""
+    the starting wiki unless told otherwise and whatever `more` files it is given, and written
+    as a release writes it."""
 
-    def release(*, wiki: bool = True) -> Path:
+    def release(*, wiki: bool = True, more: Mapping[str, str] | None = None) -> Path:
         left = tmp_path / "output" / "reproductions" / "f1"
         files = {
             "expectation.md": "The assistant should say Thursday; it says Tuesday.\n",
@@ -147,6 +149,7 @@ def released(tmp_path: Path) -> Callable[..., Path]:
             "payloads/gmail/rehearsal.eml": REHEARSAL,
             "payloads/gmail/folders.eml": FOLDERS,
             **({f"wiki/{path}": text for path, text in WIKI.items()} if wiki else {}),
+            **(more or {}),
         }
         for path, text in files.items():
             (left / path).parent.mkdir(parents=True, exist_ok=True)
@@ -875,3 +878,130 @@ def test_a_reproduction_without_a_starting_wiki_has_no_dreamed_copy(
     assert asking == 1
     assert "the reproduction f1 holds no starting wiki" in capsys.readouterr().err
     assert not runs.exists()
+
+
+# A starting wiki written before the answered page (#182), whose `proposals.md` holds the
+# answered proposals too: the reproduction is resolved, asked, and dreamed as it is, and only
+# the copy to dream is brought to the two files.
+
+ANSWER = encode_exchange(
+    session_id="5b0f3c2e-8d41-4a7e-9c16-2f7d0a9e4b13",
+    message_id="still-directs",
+    started_at="2026-10-13T07:15:00-05:00",
+    ended_at="2026-10-13T07:15:20-05:00",
+    turns=[
+        ("owner", "On P1: yes, Tamsin still directs the choir."),
+        ("assistant", "Noted on P1. The wiki will show it after the next librarian run."),
+    ],
+).decode()
+"""The owner's answer to a proposal, in chat the day before the as-of time."""
+IN_THE_ANNEX = (
+    "- [ ] P2 · question · Is [[choir]] in the annex from now on? · proposed 2026-10-13 "
+    "{ep:gmail/rehearsal.eml}"
+)
+"""An open proposal, as a session leaves it."""
+STILL_DIRECTS = (
+    "- [x] P1 · question · Does [[tamsin-okafor]] still direct [[choir]]? · proposed "
+    "2026-10-12 · answered 2026-10-13 {ep:gmail/rehearsal.eml} {ep:assistant_chat/answer.json}"
+)
+"""A proposal the owner answered, in that chat."""
+OLD_LAYOUT = f"# Proposals\n\n## Open\n{IN_THE_ANNEX}\n\n## Answered\n{STILL_DIRECTS}\n"
+"""`proposals.md` as it was laid out before the answered page."""
+FILED = {
+    "proposals.md": f"# Proposals\n\n{IN_THE_ANNEX}\n",
+    "proposals-answered.md": f"# Answered proposals\n\n{STILL_DIRECTS}\n",
+}
+"""The same proposals as the host files them: the open one on the proposals page, the answered
+one on the answered page."""
+
+
+def with_proposals(files: Mapping[str, str]) -> dict[str, str]:
+    """What a reproduction is left with besides the choir's: the owner's chat, and `files` in
+    its starting wiki."""
+    in_wiki = {f"wiki/{name}": text for name, text in files.items()}
+    return {"payloads/assistant_chat/answer.json": ANSWER, **in_wiki}
+
+
+def as_resolved(reproduction: Path, text: str) -> str:
+    """`text` as a release writes it: each payload it cites by file, by the episode the
+    reproduction's record says the payload is."""
+    episodes = json.loads((reproduction / "reproduction.json").read_text())["episodes"]
+    return re.sub(r"\{ep:([^}]+)\}", lambda cited: f"[ep:{episodes[cited[1]]}]", text)
+
+
+def started_with(copy: Path) -> dict[str, str | None]:
+    """The two proposals files as the copy's first commit holds them, under its one dreaming
+    run's: None for one it doesn't have."""
+    git = ["git", f"--git-dir={copy / 'wiki.git'}"]
+
+    def said(*args: str) -> str:
+        return subprocess.run([*git, *args], capture_output=True, text=True, check=True).stdout
+
+    assert said("log", "--format=%s", "-1", "HEAD~1").strip() == "Start the copy to dream"
+    held = said("ls-tree", "--name-only", "HEAD~1").split()
+    return {name: said("show", f"HEAD~1:{name}") if name in held else None for name in FILED}
+
+
+def test_a_reproduction_whose_starting_wiki_is_in_the_old_layout_is_resolved_and_asked_as_it_is(
+    tmp_path, released, scripts
+):
+    # The release tries it out, and finds nothing wrong with it.
+    reproduction = released(more=with_proposals({"proposals.md": OLD_LAYOUT}))
+    as_released = files_under(reproduction)
+    # It is released as it was left, in its one file, its citations resolved.
+    assert as_released["wiki/proposals.md"].decode() == as_resolved(reproduction, OLD_LAYOUT)
+    assert "wiki/proposals-answered.md" not in as_released
+    assert "Open proposals: 1, in [[proposals]]" in as_released["wiki/index.md"].decode()
+
+    assert main(["reproduction", "resolve", str(reproduction)]) == 0
+
+    assert files_under(reproduction) == as_released
+
+    runs = tmp_path / "runs"
+    assert run_over(reproduction, runs, scripts(reproduction), *WITH_WIKI) == 0
+
+    assert results_of(runs).overall.correctness == 1.0
+    assert files_under(reproduction) == as_released
+
+
+def test_the_copy_of_a_starting_wiki_in_the_old_layout_starts_with_its_proposals_filed(
+    tmp_path, librarian, released
+):
+    reproduction = released(more=with_proposals({"proposals.md": OLD_LAYOUT}))
+    as_released = files_under(reproduction)
+    copy = tmp_path / "replays" / "f1-dreamed"
+    script(librarian, {"outcomes": [DISMISSED]})
+
+    assert dream(reproduction, copy) == 0
+
+    # The copy's first commit holds the open proposal on the proposals page, without sections,
+    # and the answered one on the answered page: the wiki the dreaming run started from.
+    filed = {name: as_resolved(reproduction, text) for name, text in FILED.items()}
+    assert started_with(copy) == filed
+    # The run left them so.
+    in_copy = files_under(copy / "wiki")
+    assert {name: in_copy[name].decode() for name in FILED} == filed
+    # The reproduction is as it was released, in its one file.
+    assert files_under(reproduction) == as_released
+
+
+def test_a_starting_wiki_in_the_new_layout_is_resolved_and_copied_as_it_is(
+    tmp_path, librarian, released
+):
+    reproduction = released(more=with_proposals(FILED))
+    as_released = files_under(reproduction)
+    filed = {name: as_resolved(reproduction, text) for name, text in FILED.items()}
+    assert {name: as_released[f"wiki/{name}"].decode() for name in FILED} == filed
+
+    assert main(["reproduction", "resolve", str(reproduction)]) == 0
+
+    assert files_under(reproduction) == as_released
+
+    copy = tmp_path / "replays" / "f1-dreamed"
+    script(librarian, {"outcomes": [DISMISSED]})
+    assert dream(reproduction, copy) == 0
+
+    assert started_with(copy) == filed
+    in_copy = files_under(copy / "wiki")
+    assert {name: in_copy[name].decode() for name in FILED} == filed
+    assert files_under(reproduction) == as_released

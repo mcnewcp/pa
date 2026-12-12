@@ -2,8 +2,9 @@
 
 The wiki is `index.md`, four folders of Markdown, `days/` (day logs, `YYYY-MM-DD.md`) and
 `people/`, `orgs/` and `topics/` (pages, `<slug>.md`), and the root files: `proposals.md`, what
-the librarian asks the owner, and `retired.md`, the slugs whose pages dreaming cleared (spec
-#140). Nothing else may exist in it.
+the librarian asks the owner, `proposals-answered.md`, what the owner has answered (spec #182),
+and `retired.md`, the slugs whose pages dreaming cleared (spec #140). Nothing else may exist in
+it.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -23,11 +25,16 @@ GIT_DIR = "wiki.git"
 INDEX = "index.md"
 """The generated index, at the wiki's top level."""
 PROPOSALS = "proposals.md"
-"""The proposals: what the librarian asks the owner, open and answered."""
+"""The proposals page: what the librarian asks the owner, and the owner hasn't answered yet."""
+ANSWERED_PROPOSALS = "proposals-answered.md"
+"""The answered page: every proposal the owner has answered, newest answer first. The host
+writes it (`file_proposals`); no session does."""
 RETIRED = "retired.md"
 """The retired slugs: each slug whose page dreaming cleared, with the day it was retired. The
 host writes it; no session does."""
-ROOT_FILES = (PROPOSALS, RETIRED)
+PROPOSALS_FILES = (PROPOSALS, ANSWERED_PROPOSALS)
+"""The two proposals files: a proposal is in one of them, open or answered."""
+ROOT_FILES = (*PROPOSALS_FILES, RETIRED)
 """The files at the wiki's top level beside the index, each with a line format of its own."""
 DAYS = "days"
 """The folder of day logs."""
@@ -566,9 +573,14 @@ def pages(tree: Path) -> list[Page]:
 # Proposals
 
 PROPOSALS_TITLE = "# Proposals"
-"""The one line `proposals.md` may hold before its sections."""
-OPEN, ANSWERED = "Open", "Answered"
-"""The sections of `proposals.md` (`## <name>`), in order."""
+"""The one line `proposals.md` may hold before its proposals."""
+ANSWERED_PROPOSALS_TITLE = "# Answered proposals"
+"""The title the host gives `proposals-answered.md`, and the one line it may hold before its
+proposals."""
+OLD_SECTIONS = ("Open", "Answered")
+"""The sections `proposals.md` had (`## <name>`), in order, while it held the answered
+proposals too: the old layout, which `file_proposals` brings to the two files. Neither file
+has a section now."""
 PROPOSAL_KINDS = {"change": ("accepted", "declined"), "question": ("answered",)}
 """Each kind of proposal, and how one of that kind can be answered: a proposed change is
 accepted or declined, and a question is answered."""
@@ -599,7 +611,8 @@ class Answer:
 
 @dataclass(frozen=True)
 class Proposal:
-    """One line of `proposals.md`: something the librarian asks the owner, open or answered."""
+    """One proposal line: something the librarian asks the owner, open (in `proposals.md`) or
+    answered (in `proposals-answered.md`)."""
 
     id: str
     """`P` and a number, such as `P12`: its own for good, never given to another proposal."""
@@ -639,7 +652,7 @@ class Proposal:
 
     @property
     def line(self) -> str:
-        """Its line in `proposals.md`, exactly as `parse_proposal` read it."""
+        """Its line in the wiki, exactly as `parse_proposal` read it."""
         answered = f" · {self.answer.how} {self.answer.day.isoformat()}" if self.answer else ""
         return (
             f"- [{'x' if self.answer else ' '}] {self.id} · {self.kind} · {self.text} · proposed "
@@ -682,19 +695,128 @@ def parse_proposal(line: str) -> Proposal | None:
 
 
 def read_proposals(tree: Path) -> tuple[Proposal, ...]:
-    """Every well-formed proposal in `proposals.md` of the wiki at `tree`, open and answered,
-    in the file's order; none when the wiki has no such file. Lint reports every other line."""
-    file = tree / PROPOSALS
-    if not file.is_file() or file.is_symlink():
-        return ()
-    text = file.read_text(encoding="utf-8", errors="replace")
-    return tuple(p for p in map(parse_proposal, text.splitlines()) if p is not None)
+    """Every well-formed proposal in the wiki at `tree`, open and answered, wherever it is:
+    those of `proposals.md`, in the file's order, then those of `proposals-answered.md`, in
+    its order. None when the wiki has neither file. Lint reports every other line.
+
+    So a wiki reads the same in either layout: the old one, with every proposal in
+    `proposals.md`, and the one `file_proposals` leaves.
+    """
+    return tuple(
+        proposal
+        for name in PROPOSALS_FILES
+        for proposal in map(parse_proposal, root_lines(tree, name) or ())
+        if proposal is not None
+    )
 
 
 def open_proposals(tree: Path) -> tuple[Proposal, ...]:
-    """The proposals the owner hasn't answered yet, in the wiki at `tree`, in the file's
-    order."""
+    """The proposals the owner hasn't answered yet, in the wiki at `tree`, in
+    `read_proposals`' order."""
     return tuple(proposal for proposal in read_proposals(tree) if proposal.is_open)
+
+
+def answered_proposals(tree: Path) -> tuple[Proposal, ...]:
+    """The proposals the owner has answered, in the wiki at `tree`, in `read_proposals`'
+    order: what is never asked again, and the ids that are never reused."""
+    return tuple(proposal for proposal in read_proposals(tree) if not proposal.is_open)
+
+
+def file_proposals(tree: Path) -> None:
+    """Files the proposals of the wiki at `tree`, as the host does at the start of a run and
+    again after its sessions: moves every answered line out of `proposals.md` to its place in
+    `proposals-answered.md`, and drops the old layout's section headings, `## Open` and
+    `## Answered`, however that layout let them be spaced.
+
+    The answered page holds its title, `# Answered proposals`, once, as the host writes it,
+    then the answered lines by the day answered, newest first, then by id, highest first. A
+    line moves as it is written. A wiki with nothing answered gets no answered page, and
+    `proposals.md` stays in place when nothing is left open. A wiki already filed is left
+    exactly as it is, so filing is safe to repeat.
+
+    It moves only those lines. Any other line is kept, in `proposals.md` where it is and on
+    the answered page after the answered lines, for lint to fail if it has no place there: a
+    file someone edited badly is put right by a person, never emptied by the host. A file
+    that isn't in the wiki's layout (a symbolic link, a directory, text that isn't UTF-8) is
+    left for lint as well, and then nothing is moved.
+    """
+    proposals = root_lines(tree, PROPOSALS, strict=True)
+    answered_page = root_lines(tree, ANSWERED_PROPOSALS, strict=True)
+    if proposals is None or (answered_page is None and _exists(tree / ANSWERED_PROPOSALS)):
+        return
+    # Each line is read once: with its place on the answered page, if it has one.
+    read = [(_place(line), line) for line in proposals]
+    kept = [line for place, line in read if place is None and not _is_old_heading(line)]
+    if len(kept) == len(proposals):
+        return
+    (tree / PROPOSALS).write_text(_spaced(kept), encoding="utf-8")
+    moving = [(place, line) for place, line in read if place is not None]
+    if not moving:
+        return
+    standing = [(_place(line), line) for line in answered_page or () if line.strip()]
+    if standing and is_title(standing[0][1], ANSWERED_PROPOSALS_TITLE):
+        standing = standing[1:]
+    stood = [(place, line) for place, line in standing if place is not None]
+    answered = [line for _, line in sorted((*moving, *stood), key=lambda placed: placed[0])]
+    others = [line for place, line in standing if place is None]
+    filed = [ANSWERED_PROPOSALS_TITLE, "", *answered, *others]
+    (tree / ANSWERED_PROPOSALS).write_text(_spaced(filed), encoding="utf-8")
+
+
+def is_title(line: str, title: str) -> bool:
+    """Whether `line`, the first of a proposals file, is its `title`: the title, with nothing
+    after it but space. Lint and `file_proposals` read a title the same way, so the host
+    never writes a second one above a title lint passed."""
+    return line.rstrip() == title
+
+
+def root_lines(tree: Path, name: str, *, strict: bool = False) -> list[str] | None:
+    """The lines of the root file `name` of the wiki at `tree`; None when the wiki has no such
+    file, or what is there is a symbolic link or a directory, which lint fails. Text that
+    isn't UTF-8, which lint fails too, is read as far as it can be, or not at all when
+    `strict`: what is read that way is never written back."""
+    file = tree / name
+    if file.is_symlink() or not file.is_file():
+        return None
+    try:
+        text = file.read_text(encoding="utf-8", errors="strict" if strict else "replace")
+    except UnicodeDecodeError:
+        return None
+    return text.splitlines()
+
+
+def _exists(path: Path) -> bool:
+    """Whether anything is at `path`, a dangling symbolic link included."""
+    return path.is_symlink() or path.exists()
+
+
+def _is_old_heading(line: str) -> bool:
+    """Whether `line` is one of the old layout's section headings, as that layout's lint read
+    one: `## `, then the section's name with any space around it. So every `proposals.md`
+    that was valid in the old layout loses both headings, and no other line is taken for one."""
+    return line.startswith("## ") and line.removeprefix("## ").strip() in OLD_SECTIONS
+
+
+def _place(line: str) -> tuple[int, int] | None:
+    """Where the answered proposal `line` holds goes on the answered page, as what its lines
+    are sorted by: the day answered, newest first, then the id, highest first. None for an
+    open proposal's line and for any other: neither has a place there."""
+    proposal = parse_proposal(line)
+    if proposal is None or proposal.answer is None:
+        return None
+    return -proposal.answer.day.toordinal(), -proposal.number
+
+
+def _spaced(lines: Sequence[str]) -> str:
+    """`lines` as a root file's text: no blank line at its start or its end, and never two
+    together."""
+    text: list[str] = []
+    for line in lines:
+        if line.strip() or (text and text[-1].strip()):
+            text.append(line)
+    while text and not text[-1].strip():
+        text.pop()
+    return "".join(f"{line}\n" for line in text)
 
 
 # Retired slugs
