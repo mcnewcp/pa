@@ -811,8 +811,9 @@ ob() { "$PA_VAULT_SYNC_DIR/bin/ob" "$@"; }
 # remote vaults names them, so it's dropped.
 vault_logged_in() { [[ -x $PA_VAULT_SYNC_DIR/bin/ob ]] && ob sync-list-remote --json >/dev/null 2>&1; }
 
-# vault_pull_only: the vault copy is set up to sync, pull-only.
-vault_pull_only() { "$PA_VAULT_SYNC_DIR/bin/pa-vault-sync" check "$PA_VAULT" >/dev/null 2>&1; }
+# vault_set_up: the vault copy is set up to sync in the mode vault.env expects: pull-only, which
+# is how these stages set it up, or two-way with conflicts merged once a view is named (#193).
+vault_set_up() { "$PA_VAULT_SYNC_DIR/bin/pa-vault-sync" check "$PA_VAULT" >/dev/null 2>&1; }
 
 # vault_daily_notes: the daily-notes folder vault.env names, if it has.
 vault_daily_notes() {
@@ -846,7 +847,7 @@ vault_stages() {
 stage "Subscribe to Obsidian Sync"
 say "The devbox reads your daily notes from a copy of your vault, which Obsidian's headless Sync"
 say "client keeps, pull-only. Sync is a subscription on your Obsidian account."
-if vault_logged_in && vault_pull_only; then
+if vault_logged_in && vault_set_up; then
   ok "the devbox already syncs the vault, so you're subscribed"
   pause
 else
@@ -858,7 +859,7 @@ fi
 
 # ── V2 ────────────────────────────────────────────────────────────────────
 stage "Move the vault from iCloud to Sync, on the Mac"
-if vault_pull_only; then
+if vault_set_up; then
   ok "the devbox already syncs the vault, so it's on Sync"
 else
   say "Obsidian advises against running Sync on a folder iCloud syncs too, since the two conflict."
@@ -887,7 +888,7 @@ pause
 
 # ── V3 ────────────────────────────────────────────────────────────────────
 stage "Switch the phone to Sync"
-if vault_pull_only; then
+if vault_set_up; then
   ok "the devbox already syncs the vault, so the phone is on Sync"
 else
   say "The Mac's move took the vault out of iCloud, so the phone's iCloud copy goes as iCloud"
@@ -932,8 +933,14 @@ pause
 
 # ── V6 ────────────────────────────────────────────────────────────────────
 stage "Set up the sync, pull-only"
-if vault_pull_only; then
-  ok "$PA_VAULT already syncs pull-only"
+if vault_set_up; then
+  ok "$PA_VAULT is already set up to sync"
+elif vault_view_named; then
+  # A move to two-way left half done: setting the sync up again, pull-only, isn't this stage's
+  # to decide.
+  printf '  %s✗ vault.env names a view, and %s doesn'"'"'t sync two-way with conflicts merged:%s\n' "$RED" "$PA_VAULT" "$RESET"
+  printf '  %s  finish the move or take the view out (deploy/home/README.md, The vault copy)%s\n' "$RED" "$RESET"
+  exit 1
 else
   say "The copy goes in $PA_VAULT, outside the data root, and is set to pull-only before it"
   say "first syncs: it downloads what your devices change and ignores any change made here, so"
@@ -945,7 +952,7 @@ else
   [[ -n $remote ]] || { printf '  %s✗ no vault named%s\n' "$RED" "$RESET"; exit 1; }
   run ob sync-setup --vault "$remote" --path "$PA_VAULT" --device-name "$PA_VAULT_DEVICE_NAME"
   run ob sync-config --path "$PA_VAULT" --mode pull-only >/dev/null
-  vault_pull_only || { printf '  %s✗ %s isn'"'"'t set up pull-only%s\n' "$RED" "$PA_VAULT" "$RESET"; exit 1; }
+  vault_set_up || { printf '  %s✗ %s isn'"'"'t set up pull-only%s\n' "$RED" "$PA_VAULT" "$RESET"; exit 1; }
   ok "$PA_VAULT syncs pull-only"
 fi
 printf '\n'
@@ -963,16 +970,16 @@ daily=${daily%/}
 if [[ -z $daily || $daily == /* || /$daily/ == */../* || $daily == *[\"\$\`\\]* ]]; then
   printf '  %s✗ give a folder inside the vault, such as Daily%s\n' "$RED" "$RESET"; exit 1
 fi
-# Double quotes, so both bash and a systemd EnvironmentFile read it.
-mkdir -p "$(dirname "$PA_VAULT_ENV")"
-(umask 077 && printf 'PA_VAULT_DIR="%s"\nPA_VAULT_DAILY_NOTES="%s"\n' "$PA_VAULT" "$daily" >"$PA_VAULT_ENV")
+# Its own two settings only: a view named since (PA_VAULT_VIEW) stays named.
+set_vault_daily_notes "$daily"
 ok "wrote PA_VAULT_DIR and PA_VAULT_DAILY_NOTES to $PA_VAULT_ENV"
 pause
 
 # ── V7 ────────────────────────────────────────────────────────────────────
 stage "Start the sync service"
 say "$PA_VAULT_SYNC_UNIT runs the client continuously, as you, at every boot. It can write only"
-say "the copy and its own state, and it refuses to run unless the vault is set up pull-only."
+say "the copy and its own state, and it refuses to run unless the vault is set up pull-only"
+say "(or two-way with conflicts merged, once vault.env names a view)."
 if systemctl is-enabled --quiet "$PA_VAULT_SYNC_UNIT" && systemctl is-active --quiet "$PA_VAULT_SYNC_UNIT"; then
   ok "$PA_VAULT_SYNC_UNIT is already running"
 else
@@ -1014,17 +1021,22 @@ else
   SKIPPED+=("the phone's edit didn't reach the devbox in 5 minutes: check deploy/home/check-vault-sync.sh")
 fi
 printf '\n'
-probe=$PA_VAULT/pa-pull-only-check.md
-note "Writing $(basename "$probe") into the copy, and giving Sync 2 minutes to (not) carry it…"
-printf 'Written on the devbox by the PA setup wizard. It must never reach your devices.\n' >"$probe"
-sleep 120
-step "On the phone and the Mac, search the vault for pa-pull-only-check."
-if confirm "Is it missing on both?"; then
-  ok "nothing written on the devbox reaches your devices"
+if vault_view_named; then
+  # Two-way (#193): a file written into the copy would reach the devices, as it now should.
+  note "vault.env names a view, so the copy syncs two-way: the pull-only check doesn't apply."
 else
-  SKIPPED+=("the devbox's file reached your devices: stop $PA_VAULT_SYNC_UNIT, and delete pa-pull-only-check on the Mac")
+  probe=$PA_VAULT/pa-pull-only-check.md
+  note "Writing $(basename "$probe") into the copy, and giving Sync 2 minutes to (not) carry it…"
+  printf 'Written on the devbox by the PA setup wizard. It must never reach your devices.\n' >"$probe"
+  sleep 120
+  step "On the phone and the Mac, search the vault for pa-pull-only-check."
+  if confirm "Is it missing on both?"; then
+    ok "nothing written on the devbox reaches your devices"
+  else
+    SKIPPED+=("the devbox's file reached your devices: stop $PA_VAULT_SYNC_UNIT, and delete pa-pull-only-check on the Mac")
+  fi
+  rm -f "$probe"
 fi
-rm -f "$probe"
 pause
 }
 
