@@ -207,14 +207,22 @@ finish() {
 #   spike-vault-two-way.sh --findings  print the findings so far
 #
 # What it does:
-# 1. Names a scratch folder of its own (SPIKE_VIEW) as the view's folder, installs the units
+# 1. Brings the copy level with the server, with the Sync unit stopped: the client runs once in
+#    its mirror-remote mode, which sends nothing, until a pass finds nothing to restore, remove
+#    or revert. A first two-way pass sends every difference between the copy and the server (a
+#    file the copy lacks is deleted on the owner's devices; a file only in the copy, or changed
+#    in it, is uploaded), so a copy that can't be shown level never goes two-way.
+# 2. Names a scratch folder of its own (SPIKE_VIEW) as the view's folder, installs the units
 #    with the fence, and runs a process confined as the capture unit is, which writes one file
 #    in the folder and must be refused outside it. If the fence doesn't hold it goes back,
 #    before anything syncs two-way.
-# 2. Switches the copy to two-way with conflicts merged, and restarts the Sync unit.
-# 3. Has the fenced process write, rewrite and delete files of fixed, fictional text in the
+# 3. Switches the copy to two-way with conflicts merged, restarts the Sync unit, and has the
+#    owner look at Sync's activity at once: anything this devbox sent outside the folder sends
+#    the spike back.
+# 4. Has the fenced process write, rewrite and delete files of fixed, fictional text in the
 #    folder while the owner ticks boxes on the phone, online and offline, and times each change.
-# 4. Goes back: pull-only again, no view named, the units as they were, check-vault-sync.sh.
+# 5. Goes back: pull-only again, no view named, the units as they were, the scratch folder out
+#    of the copy, check-vault-sync.sh.
 #
 # The capture and nightly units keep running the code they run today: the checkout their
 # installed units name (PA_JOBS_CHECKOUT, if given, must name the same one, and is taken on its
@@ -227,7 +235,9 @@ finish() {
 # `findings.md` (the same, under the ticket's questions), for the research note.
 #
 # Going back is safe to run at any point, and again: each step looks at how things are. A step
-# that fails stops the spike and says how to go back by hand.
+# that fails stops the spike and says how to go back by hand, as does Ctrl-C, a kill, or a
+# terminal that hangs up. That is also kept in SPIKE_DIR (`way-back`) until going back is done,
+# since a dropped connection shows nothing: run the spike in tmux.
 
 # The checkout the owner says the jobs run, if they name one (lib.sh defaults it to this one).
 GIVEN_JOBS_CHECKOUT=${PA_JOBS_CHECKOUT:-}
@@ -247,12 +257,17 @@ SPIKE_FINDINGS=$SPIKE_DIR/findings
 SPIKE_REPORT=$SPIKE_DIR/findings.md
 SPIKE_STATE=$SPIKE_DIR/state
 SPIKE_BEFORE=$SPIKE_DIR/outside-before
+SPIKE_WAY_BACK=$SPIKE_DIR/way-back
 # How long it waits for a change to arrive, how often it looks, and how long it gives Sync to
 # settle after the switch, in seconds (overridable for the tests).
 SPIKE_WAIT=${PA_SPIKE_WAIT:-300}
 SPIKE_POLL=${PA_SPIKE_POLL:-1}
 SPIKE_SETTLE=${PA_SPIKE_SETTLE:-60}
-SPIKE_STAGES=10
+# How long one mirror pass may take, in seconds, and how many passes the copy is given to come
+# level with the server.
+SPIKE_PASS=${PA_SPIKE_PASS:-900}
+SPIKE_PASSES=3
+SPIKE_STAGES=11
 BACK_STAGES=3
 
 # What the fenced process does, and how the spike reads its own files back. Every word it
@@ -473,33 +488,35 @@ def kept():
 
 
 def outside():
-    """Every file in the copy outside the scratch folder, hidden ones too, as a digest of its
-    path, its size and when it changed: what a later count is compared with. No name."""
+    """Every file in the copy outside the scratch folder, hidden ones too, as numbers alone: its
+    inode, its size, when its bytes changed and when its inode did (a rename changes that). It
+    is what a later count is compared with. Nothing in it is made from a name, so a guess at a
+    note's name can't be checked against it."""
     for directory, folders, names in os.walk(vault):
         if directory == vault and view in folders:
             folders.remove(view)
         for name in names:
-            path = os.path.join(directory, name)
             try:
-                found = os.lstat(path)
+                found = os.lstat(os.path.join(directory, name))
             except OSError:
                 continue
-            digest = hashlib.sha256(os.path.relpath(path, vault).encode()).hexdigest()
-            print(digest, found.st_size, found.st_mtime_ns)
+            print(found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
 
 
 def manifest(path):
     with open(path, encoding="ascii") as lines:
-        return {name: (int(size), changed) for name, size, changed in map(str.split, lines)}
+        return {inode: (int(size), *times) for inode, size, *times in map(str.split, lines)}
 
 
 def counted(path):
     files = manifest(path)
-    print(len(files), sum(size for size, _ in files.values()))
+    print(len(files), sum(size for size, *_ in files.values()))
 
 
 def compared(before, after):
-    """How many files `after` has that `before` hadn't, lacks that it had, and holds changed."""
+    """How many files `after` has that `before` hadn't, lacks that it had, and holds changed.
+    A file is known by its inode, so one replaced by a rename over it counts as one added and
+    one removed, and one renamed or written over in place as changed."""
     before, after = manifest(before), manifest(after)
     print(
         len(after.keys() - before.keys()),
@@ -678,6 +695,48 @@ client_set() {
     stop "the client refused: ob sync-config --path $PA_VAULT $*"
 }
 
+# mirror_pass runs the client once over the copy, with the Sync unit stopped and the client set
+# to mirror-remote. In that mode (the client's `_sync`, 0.0.14) it restores what the server
+# holds and the copy lacks, removes what only the copy holds, reverts what differs, and returns
+# before each of its four pushes: it sends nothing. Those three are just what a two-way pass
+# would send instead, as a deletion or an upload.
+#
+# It sets LEVEL_PASS to how the pass went:
+#   clean      the client ran to "Fully synced", did none of the three, and the copy is as it was
+#   drifted    it did some of the three
+#   changed    it did none, and the copy changed all the same (a device's change arrived)
+#   failed, timed-out
+# and adds what it did to LEVEL_RESTORED, LEVEL_REMOVED and LEVEL_REVERTED, counted from the
+# client's own lines. Those lines name the remote vault and every file touched, so they are
+# counted here and neither printed nor kept.
+mirror_pass() {
+  local said status=0 before=$SPIKE_DIR/pass-before after=$SPIKE_DIR/pass-after
+  local restored removed reverted
+  spike_py outside >"$before"
+  # The Sync unit's own umask, so a file it restores is as the unit would have written it.
+  said=$(umask 077 && timeout -k 10 "$SPIKE_PASS" "$PA_VAULT_SYNC_DIR/bin/ob" sync --path "$PA_VAULT" 2>&1) ||
+    status=$?
+  spike_py outside >"$after"
+  restored=$(grep -c '^Restoring ' <<<"$said" || true)
+  removed=$(grep -c '^Removing local-only ' <<<"$said" || true)
+  reverted=$(grep -c '^Reverting ' <<<"$said" || true)
+  LEVEL_RESTORED=$((LEVEL_RESTORED + restored))
+  LEVEL_REMOVED=$((LEVEL_REMOVED + removed))
+  LEVEL_REVERTED=$((LEVEL_REVERTED + reverted))
+  if ((status == 124)); then
+    LEVEL_PASS=timed-out
+  elif ((status != 0)) || ! grep -qx 'Fully synced' <<<"$said"; then
+    LEVEL_PASS=failed
+  elif ((restored + removed + reverted > 0)); then
+    LEVEL_PASS=drifted
+  elif [[ $(spike_py compared "$before" "$after") != "0 0 0" ]]; then
+    LEVEL_PASS=changed
+  else
+    LEVEL_PASS=clean
+  fi
+  rm -f "$before" "$after"
+}
+
 sync_running() { systemctl is-active --quiet "$PA_VAULT_SYNC_UNIT"; }
 # wrapper_accepts: the Sync wrapper would sync the copy as it's set up and as vault.env says.
 wrapper_accepts() { "$PA_VAULT_SYNC_DIR/bin/pa-vault-sync" check "$PA_VAULT" >/dev/null 2>&1; }
@@ -742,8 +801,9 @@ daily_notes() {
   # shellcheck source=/dev/null # vault.env, written by the wizard
   daily=$(source "$PA_VAULT_ENV" && printf '%s' "${PA_VAULT_DAILY_NOTES:-}")
   [[ -n $daily && -d $PA_VAULT/$daily ]] || { echo 0 0; return; }
-  find "$PA_VAULT/$daily" -mindepth 1 -name '.*' -prune -o -type f -name '*.md' -printf '%T@\n' |
-    sort -n | awk '{n++; last=$1} END {printf "%d %d\n", n, last}'
+  # A folder that can't be read is left out, as the check leaves it: the count goes on.
+  find "$PA_VAULT/$daily" -mindepth 1 -name '.*' -prune -o -type f -name '*.md' -printf '%T@\n' 2>/dev/null |
+    sort -n | awk '{n++; last=$1} END {printf "%d %d\n", n, last}' || true
 }
 a_daily_note_changed_since() { [[ $(daily_notes) != "$1" ]]; }
 
@@ -850,30 +910,57 @@ merged() {
 
 # Going back by hand
 
-way_back_by_hand() {
-  local jobs
-  jobs=$(remembered jobs_checkout)
-  printf '\n'
-  warn "The spike stopped. The vault copy may still be set two-way, with $SPIKE_VIEW named as the view."
-  say "To go back, run this. It's safe to run again:"
-  say "    $SPIKE_SCRIPT --back"
-  say "Or by hand, in this order:"
-  say "    sudo systemctl stop $PA_VAULT_SYNC_UNIT"
-  say "    $PA_VAULT_SYNC_DIR/bin/ob sync-config --path $PA_VAULT --mode pull-only >/dev/null"
-  say "    sed -i '/^PA_VAULT_VIEW=/d' $PA_VAULT_ENV"
-  say "    PA_JOBS_CHECKOUT=${jobs:-<the checkout the jobs run>} $DEPLOY_DIR/install-schedules.sh"
-  say "    sudo rm -f $SPIKE_UNIT_DIR/$SPIKE_UNIT && sudo systemctl daemon-reload"
-  say "    $DEPLOY_DIR/install-vault-sync.sh    # restarts $PA_VAULT_SYNC_UNIT"
-  say "    $DEPLOY_DIR/check-vault-sync.sh"
-  say "Then delete the folder $SPIKE_VIEW on the Mac or the phone, if it's there."
+# the_way_back prints how to go back, by the script and by hand.
+the_way_back() {
+  local jobs=${JOBS:-}
+  [[ -n $jobs ]] || jobs=$(remembered jobs_checkout)
+  cat <<WAY_BACK
+To go back, run this. It's safe to run again:
+    $SPIKE_SCRIPT --back
+Or by hand, in this order:
+    sudo systemctl stop $PA_VAULT_SYNC_UNIT
+    $PA_VAULT_SYNC_DIR/bin/ob sync-config --path $PA_VAULT --mode pull-only >/dev/null
+    sed -i '/^PA_VAULT_VIEW=/d' $PA_VAULT_ENV
+    PA_JOBS_CHECKOUT=${jobs:-<the checkout the jobs run>} $DEPLOY_DIR/install-schedules.sh
+    sudo rm -f $SPIKE_UNIT_DIR/$SPIKE_UNIT && sudo systemctl daemon-reload
+    $DEPLOY_DIR/install-vault-sync.sh    # restarts $PA_VAULT_SYNC_UNIT
+    $DEPLOY_DIR/check-vault-sync.sh
+Then delete the folder $SPIKE_VIEW on the Mac or the phone, if it's there.
+WAY_BACK
 }
 
-# spike_ends: a spike that stops with something changed and not yet undone says how to go back.
+# way_back_by_hand says it, and keeps it in SPIKE_WAY_BACK: a terminal that hung up shows nothing.
+way_back_by_hand() {
+  local line
+  printf '\n'
+  if [[ -n ${BACK_BEGUN:-} ]]; then
+    warn "Going back stopped part-way. $PA_VAULT_SYNC_UNIT may be stopped, and the copy not yet pull-only."
+  else
+    warn "The spike stopped. The vault copy may still be set two-way, with $SPIKE_VIEW named as the view."
+  fi
+  while IFS= read -r line; do
+    say "$line"
+  done < <(the_way_back)
+  { spike_dir && the_way_back >"$SPIKE_WAY_BACK"; } 2>/dev/null || true
+}
+
+# spike_ends: a spike that stops with something changed and not yet undone says how to go
+# back. So does going back that stops once it has begun, whether or not a spike was under way.
 spike_ends() {
   local status=$?
-  if ((status != 0)) && [[ -n $(remembered started) && -z $(remembered finished) ]]; then
+  ((status != 0)) || return 0
+  if [[ -n ${BACK_BEGUN:-} ]] || [[ -n $(remembered started) && -z $(remembered finished) ]]; then
     way_back_by_hand
   fi
+}
+
+# stopped_by_a_signal: Ctrl-C, a kill, or the terminal hanging up (a dropped SSH session) all
+# end the spike through spike_ends, so none leaves the copy two-way without a word.
+stopped_by_a_signal() {
+  trap spike_ends EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
 }
 
 # The findings, under the ticket's questions
@@ -899,6 +986,16 @@ render_findings() {
     value=${found[${key}_seconds]:-}
     printf -- '- %s: %s%s\n' "$label" "${found[$key]:-not measured}" "${value:+, after $value seconds}"
   done <<'FINDINGS'
+|Before the switch: the copy against the server, by the client's mirror mode, which sends nothing
+copy_level|A mirror pass ran to the end, found nothing to restore, remove or revert, and left the copy as it was
+level_passes|Mirror passes run
+level_last_pass|How the last one went (clean; drifted: it still found differences; changed: the copy changed with none found; failed; timed-out)
+level_restored|Files and folders the client restored: on the server and missing from the copy, which a two-way pass deletes on the devices
+level_removed|Files and folders it removed: in the copy alone, which a two-way pass uploads
+level_reverted|Files it reverted: differing from the server's, which a two-way pass uploads
+level_added_in_copy|Files added to the copy outside the scratch folder by all of that, counted by inode
+level_removed_in_copy|Files removed
+level_changed_in_copy|Files changed
 |The fence: a process confined as pa-capture.service is installed
 fence_wrote_inside|It wrote a file inside the scratch folder
 fence_refused_outside|Its write outside the folder was refused as a read-only filesystem refuses
@@ -937,14 +1034,20 @@ by_rename_whole_on_phone|The phone showed one file, with the earlier tick kept
 by_rename_copy_as_written|The copy still held what the host wrote
 stray_files_on_mac|Of a hidden file and a .tmp file left in the folder throughout, the ones the Mac's folder listed (neither, hidden, temporary, both)
 |6. Does switching to two-way send anything from the devbox that the devices didn't have?
-outside_files_before|Files in the copy outside the scratch folder, before the switch
+outside_files_before|Files in the copy outside the scratch folder, once level, before the switch
 outside_bytes_before|Their size
+outside_files_first_pass|Files there right after the first two-way pass
+outside_bytes_first_pass|Their size
+outside_added_first_pass|Files added since the copy was level (by inode: the owner's own changes count, and a file replaced by a rename is one added and one removed)
+outside_removed_first_pass|Files removed
+outside_changed_first_pass|Files changed
+first_pass_activity_outside_scratch|What Sync's activity on the Mac showed from this devbox outside the scratch folder right after that pass, by the owner (nothing, something, unsure)
 outside_files_two_way|Files there at the end of the two-way stretch
 outside_bytes_two_way|Their size
-outside_added_two_way|Files added since the switch (the owner's own changes count)
+outside_added_two_way|Files added since the copy was level
 outside_removed_two_way|Files removed
 outside_changed_two_way|Files changed
-device_activity_outside_scratch|What Sync's activity on the Mac showed from this devbox outside the scratch folder, by the owner (nothing, something, unsure)
+device_activity_outside_scratch|What Sync's activity showed from this devbox outside the scratch folder over the whole stretch, by the owner (nothing, something, unsure)
 |7. Does the client report both its mode and its conflict strategy?
 conflict_strategy_before|The conflict strategy it reported before the spike set one (merge, conflict, unset, unknown)
 client_reports_mode|Set two-way, it reports its mode as bidirectional
@@ -960,7 +1063,7 @@ scratch_delete_arrived|The scratch folder, deleted on a device, left the copy (y
 scratch_files_left|Files left in it then, which the spike removed
 outside_files_after_back|Files in the copy outside the scratch folder, after going back
 outside_bytes_after_back|Their size
-outside_added_after_back|Files added since before the switch (the owner's own changes count)
+outside_added_after_back|Files added since the copy was level (the owner's own changes count)
 outside_removed_after_back|Files removed
 outside_changed_after_back|Files changed
 daily_notes_after_back|Daily notes in the copy
@@ -1007,17 +1110,89 @@ stage_before() {
   ok "the capture and nightly units run $JOBS, and keep running it"
   printf '\n'
   say "This spike switches the vault copy on this devbox to two-way Sync for about half an hour,"
-  say "then switches it back. While it's two-way, anything changed in the copy reaches your"
-  say "devices, so the PA's jobs are first fenced to one scratch folder, $SPIKE_VIEW, and the"
-  say "fence is tested before the switch. Everything written is fixed, fictional text in that"
-  say "folder. Keep the phone and the Mac at hand, with Obsidian open on the vault, and don't"
-  say "run it while the nightly job runs."
+  say "then switches it back."
+  printf '\n'
+  say "What the first two-way pass can do: the client sends every difference it finds between"
+  say "the copy and the server. A file it once downloaded that the copy now lacks is deleted on"
+  say "your devices, and a file only in the copy, or changed in it, is uploaded. So, in order:"
+  say "  1. The copy is brought level with the server, in the client's mirror mode, which sends"
+  say "     nothing: whatever in the copy isn't on the server is removed from the copy, and a"
+  say "     file that differs is replaced by the server's. The spike goes on only once a pass"
+  say "     in that mode finds nothing left to do."
+  say "  2. The PA's jobs are fenced to one scratch folder, $SPIKE_VIEW, and the fence is tested."
+  say "  3. Right after the switch you look at Sync's activity, and the spike goes back at once"
+  say "     if this devbox sent anything outside that folder."
+  say "If something in your notes does go wrong, Sync's version history is the way back."
+  printf '\n'
+  say "Everything the spike writes is fixed, fictional text in $SPIKE_VIEW. Keep the phone and"
+  say "the Mac at hand, with Obsidian open on the vault, and don't run it while the nightly job"
+  say "runs. Run it in tmux, so a dropped connection doesn't end it half-way. If it does stop,"
+  say "this goes back: $SPIKE_SCRIPT --back"
   say "It prints counts, times, and yes or no, and keeps them in $SPIKE_DIR."
   printf '\n'
   confirm "Switch the vault copy to two-way for the length of the spike?" ||
     { say "Nothing was changed."; exit 0; }
   run sudo -v
   record conflict_strategy_before "$conflicts"
+  pause
+}
+
+# stage_level brings the copy level with the server before it can go two-way, and shows that it
+# is. A first two-way pass sends every difference it finds: a file the copy lacks is deleted on
+# the owner's devices, and a file only in the copy, or changed in it, is uploaded. A copy that
+# can't be shown level goes back to pull-only, and never syncs two-way.
+stage_level() {
+  local pass=0 start=$SPIKE_DIR/level-start now=$SPIKE_DIR/level-now added removed changed
+  stage "Bring the copy level with the server"
+  if [[ $(finding copy_level) == yes ]]; then
+    ok "measured already: the copy was level"
+    pause
+    return
+  fi
+  say "Two-way, the client sends every difference between the copy and the server. So it runs"
+  say "first in its mirror mode, which only downloads: it brings back what the copy lacks,"
+  say "removes what only the copy holds, and puts back what differs, until a pass finds nothing"
+  say "to do. The Sync unit stays stopped from here until the copy goes two-way."
+  remember jobs_checkout "$JOBS"
+  remember started "$(date +%s)"
+  run sudo systemctl stop "$PA_VAULT_SYNC_UNIT"
+  spike_py outside >"$start"
+  client_set --mode mirror-remote
+  LEVEL_PASS="" LEVEL_RESTORED=0 LEVEL_REMOVED=0 LEVEL_REVERTED=0
+  while ((pass < SPIKE_PASSES)); do
+    pass=$((pass + 1))
+    note "Pass $pass: the client syncs once, mirroring (what it prints names files, and is dropped)…"
+    mirror_pass
+    case $LEVEL_PASS in
+      clean) ok "pass $pass found nothing to do, and left the copy as it was" ;;
+      drifted) ok "pass $pass brought the copy nearer the server" ;;
+      changed) ok "pass $pass found no difference, and a change arrived from a device meanwhile" ;;
+      *) bad "pass $pass $LEVEL_PASS" ;;
+    esac
+    [[ $LEVEL_PASS == drifted || $LEVEL_PASS == changed ]] || break
+  done
+  client_set --mode pull-only
+  spike_py outside >"$now"
+  read -r added removed changed < <(spike_py compared "$start" "$now")
+  rm -f "$start" "$now"
+  record level_passes "$pass"
+  record level_last_pass "$LEVEL_PASS"
+  record level_restored "$LEVEL_RESTORED"
+  record level_removed "$LEVEL_REMOVED"
+  record level_reverted "$LEVEL_REVERTED"
+  record level_added_in_copy "$added"
+  record level_removed_in_copy "$removed"
+  record level_changed_in_copy "$changed"
+  ok "by the client's count it restored $LEVEL_RESTORED, removed $LEVEL_REMOVED and reverted $LEVEL_REVERTED; in the copy $added files were added, $removed removed, $changed changed"
+  if [[ $LEVEL_PASS != clean ]]; then
+    record copy_level no
+    bad "the copy can't be shown level with the server, so a two-way pass could send something of its own"
+    say "Going back now: the copy never went two-way."
+    pause
+    back_stages
+    exit 1
+  fi
+  record copy_level yes
   count_outside before
   pause
 }
@@ -1030,9 +1205,7 @@ stage_fence() {
     pause
     return
   fi
-  say "The Sync unit stops while the fence goes in: nothing syncs two-way until it has held."
-  remember jobs_checkout "$JOBS"
-  remember started "$(date +%s)"
+  say "The Sync unit stays stopped while the fence goes in: nothing syncs two-way until it has held."
   jobs_before=$(jobs_run)
   run sudo systemctl stop "$PA_VAULT_SYNC_UNIT"
   set_env_value "$PA_VAULT_ENV" PA_VAULT_VIEW "$SPIKE_VIEW"
@@ -1075,30 +1248,63 @@ stage_fence() {
   pause
 }
 
+# what_the_devbox_sent KEY asks the owner what Sync's activity shows from this devbox outside
+# the scratch folder, and records one of the spike's words for it.
+what_the_devbox_sent() {
+  step "On the Mac, open Obsidian's Settings → Sync → Sync activity → View."
+  step "Look for anything since the spike began that isn't in $SPIKE_VIEW, above all from the"
+  step "  device $PA_VAULT_DEVICE_NAME: an upload, a deletion, a rename."
+  choose "$1" "What did this devbox send outside $SPIKE_VIEW?" \
+    "nothing:nothing outside the folder came from $PA_VAULT_DEVICE_NAME" \
+    "something:something outside the folder came from it" \
+    "unsure:the activity doesn't say"
+}
+
 stage_switch() {
   local mode conflicts
   stage "Switch the copy to two-way"
-  if [[ $(finding sync_unit_running_two_way) == yes ]]; then
+  if recorded first_pass_activity_outside_scratch; then
     ok "switched already"
     sync_running || run sudo systemctl start "$PA_VAULT_SYNC_UNIT"
     pause
     return
   fi
-  client_set --mode bidirectional --conflict-strategy merge
-  read -r mode conflicts < <(client_setup) || stop "the client no longer reports how the copy syncs"
-  record client_reports_mode "$(yes_or_no test "$mode" = bidirectional)"
-  record client_reports_conflict_strategy "$(yes_or_no test "$conflicts" = merge)"
-  ok "the client reports its mode: $(finding client_reports_mode); its conflict strategy: $(finding client_reports_conflict_strategy)"
-  run "$DEPLOY_DIR/install-vault-sync.sh"
-  record wrapper_accepts_two_way "$(yes_or_no wrapper_accepts)"
-  [[ $(finding wrapper_accepts_two_way) == yes ]] ||
-    stop "the Sync wrapper refuses the copy as it's set up now, so nothing syncs"
-  sync_running || run sudo systemctl start "$PA_VAULT_SYNC_UNIT"
-  record sync_unit_running_two_way "$(yes_or_no wait_for 60 sync_running)"
-  [[ $(finding sync_unit_running_two_way) == yes ]] || stop "$PA_VAULT_SYNC_UNIT didn't start"
-  ok "$PA_VAULT_SYNC_UNIT syncs the copy two-way, conflicts merged"
-  note "Giving Sync $SPIKE_SETTLE seconds for its first two-way pass…"
-  sleep "$SPIKE_SETTLE"
+  if [[ $(finding sync_unit_running_two_way) == yes ]]; then
+    ok "switched already: what the first pass sent is still to look at"
+    sync_running || run sudo systemctl start "$PA_VAULT_SYNC_UNIT"
+  else
+    # Before the client is set two-way: from here on the folder may reach a device.
+    remember switched "$(date +%s)"
+    client_set --mode bidirectional --conflict-strategy merge
+    read -r mode conflicts < <(client_setup) || stop "the client no longer reports how the copy syncs"
+    record client_reports_mode "$(yes_or_no test "$mode" = bidirectional)"
+    record client_reports_conflict_strategy "$(yes_or_no test "$conflicts" = merge)"
+    ok "the client reports its mode: $(finding client_reports_mode); its conflict strategy: $(finding client_reports_conflict_strategy)"
+    run "$DEPLOY_DIR/install-vault-sync.sh"
+    record wrapper_accepts_two_way "$(yes_or_no wrapper_accepts)"
+    [[ $(finding wrapper_accepts_two_way) == yes ]] ||
+      stop "the Sync wrapper refuses the copy as it's set up now, so nothing syncs"
+    sync_running || run sudo systemctl start "$PA_VAULT_SYNC_UNIT"
+    record sync_unit_running_two_way "$(yes_or_no wait_for 60 sync_running)"
+    [[ $(finding sync_unit_running_two_way) == yes ]] || stop "$PA_VAULT_SYNC_UNIT didn't start"
+    ok "$PA_VAULT_SYNC_UNIT syncs the copy two-way, conflicts merged"
+    note "Giving Sync $SPIKE_SETTLE seconds for its first two-way pass…"
+    sleep "$SPIKE_SETTLE"
+  fi
+  # The first reading, before the spike writes anything more: the copy by counts, which can't
+  # show what was sent, and Sync's own activity, which can.
+  count_outside first_pass
+  printf '\n'
+  say "The first two-way pass is done. Before anything else, look at what it sent."
+  what_the_devbox_sent first_pass_activity_outside_scratch
+  if [[ $(finding first_pass_activity_outside_scratch) == something ]]; then
+    bad "this devbox sent something outside $SPIKE_VIEW"
+    say "Going back now. Sync's version history, in Obsidian on the Mac or the phone, restores"
+    say "a note it changed or deleted."
+    pause
+    back_stages
+    exit 1
+  fi
   pause
 }
 
@@ -1235,13 +1441,8 @@ stage_sent() {
     record sync_unit_restarts "$restarts"
   fi
   printf '\n'
-  step "On the Mac, open Obsidian's Settings → Sync → Sync activity → View."
-  step "Look for anything since the spike began that isn't in $SPIKE_VIEW, above all from the"
-  step "  device $PA_VAULT_DEVICE_NAME: an upload, a deletion, a rename."
-  choose device_activity_outside_scratch "What did this devbox send outside $SPIKE_VIEW?" \
-    "nothing:nothing outside the folder came from $PA_VAULT_DEVICE_NAME" \
-    "something:something outside the folder came from it" \
-    "unsure:the activity doesn't say"
+  say "A second look at what this devbox sent, now over the whole two-way stretch."
+  what_the_devbox_sent device_activity_outside_scratch
   pause
 }
 
@@ -1257,6 +1458,8 @@ back_stages() {
     stop "vault.env names a view's folder that won't do, which isn't the spike's: going back from it isn't the spike's to do"
   [[ -z $view || $view == "$SPIKE_VIEW" ]] ||
     stop "vault.env names a view that isn't the spike's scratch folder: going back from it isn't the spike's to do"
+  # From here it changes things, so stopping part-way says how to finish by hand.
+  BACK_BEGUN=yes
   run sudo systemctl stop "$PA_VAULT_SYNC_UNIT"
   client_set --mode pull-only
   if [[ -n $view ]]; then
@@ -1282,17 +1485,24 @@ back_stages() {
   stage "Delete the scratch folder on a device"
   if [[ ! -d $PA_VAULT/$SPIKE_VIEW ]]; then
     ok "$SPIKE_VIEW isn't in the copy"
-  elif [[ $(finding sync_unit_running_two_way) != yes ]]; then
+  elif [[ -z $(remembered switched) ]]; then
+    # `switched` is set before the client is first set two-way, so without it nothing here
+    # ever synced the folder.
     remove_the_scratch_folder
-    ok "removed $SPIKE_VIEW from the copy: it never synced, so no device has it"
+    ok "removed $SPIKE_VIEW from the copy: the copy never went two-way, so no device has it"
   else
     say "The copy is pull-only again, so the deletion arrives as any change of yours does."
     step "On the Mac or the phone, delete the folder $SPIKE_VIEW in Obsidian."
     printf '  %sPress Enter once you'"'"'ve deleted it (type s first to leave that for later):%s ' "$BOLD" "$RESET"
     reply
+    # Whatever the answer, the folder leaves the copy: a file in it that never reached a
+    # device gets no deletion from one, and left here it would be sent by a later two-way.
     if [[ $REPLY == [sS]* ]]; then
       record scratch_delete_arrived skipped
-      warn "$SPIKE_VIEW stays in the copy and on your devices until you delete it on one"
+      record scratch_files_left "$(field files "$(spike_py left)")"
+      remove_the_scratch_folder
+      warn "removed $SPIKE_VIEW from the copy. It stays on your devices until you delete it there:"
+      warn "delete the folder $SPIKE_VIEW on the Mac or the phone"
     elif wait_for "$SPIKE_WAIT" sync_emptied_the_scratch_folder; then
       record scratch_delete_arrived yes
       record scratch_delete_arrived_seconds "$WAITED"
@@ -1302,7 +1512,9 @@ back_stages() {
     else
       record scratch_delete_arrived no
       record scratch_files_left "$(field files "$(spike_py left)")"
-      warn "the deletion hasn't reached the copy in $SPIKE_WAIT seconds: $SPIKE_VIEW stays in the copy until it does"
+      remove_the_scratch_folder
+      warn "no deletion reached the copy in $SPIKE_WAIT seconds, so the spike removed $SPIKE_VIEW from it."
+      warn "If it's still on a device, delete the folder $SPIKE_VIEW on the Mac or the phone"
     fi
   fi
   pause
@@ -1335,7 +1547,8 @@ back_stages() {
     record daily_note_edit_arrived no
     bad "no daily note changed in the copy in $SPIKE_WAIT seconds"
   fi
-  rm -f "$SPIKE_BEFORE"
+  rm -f "$SPIKE_BEFORE" "$SPIKE_WAY_BACK"
+  BACK_BEGUN=""
   if [[ -z $(remembered started) ]]; then
     # No spike had begun, so these are no spike's findings, and the spike is still to run.
     rm -rf -- "$SPIKE_DIR"
@@ -1347,8 +1560,7 @@ back_stages() {
 }
 
 whole_spike() {
-  trap spike_ends EXIT
-  trap 'exit 130' INT TERM
+  stopped_by_a_signal
   if [[ -n $(remembered finished) ]]; then
     show_findings
     stop "the spike already ran, and went back. To run it afresh, move $SPIKE_DIR away first"
@@ -1356,6 +1568,7 @@ whole_spike() {
   if [[ -n $(remembered started) ]]; then
     printf '\n'
     warn "A spike is under way: it stopped part-way."
+    note "Going back alone is also: $SPIKE_SCRIPT --back"
     pick "Carry on with it, or go back now?" \
       "continue:carry on with what isn't measured yet" \
       "back:go back to pull-only now"
@@ -1366,6 +1579,7 @@ whole_spike() {
     fi
   fi
   stage_before
+  stage_level
   stage_fence
   stage_switch
   stage_host_write
@@ -1398,8 +1612,7 @@ case ${1:-} in
     ;;
   --back)
     TOTAL_STAGES=$BACK_STAGES
-    trap spike_ends EXIT
-    trap 'exit 130' INT TERM
+    stopped_by_a_signal
     back_stages
     ;;
   --findings) show_findings ;;

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import getpass
+import hashlib
 import json
 import os
 import re
@@ -337,13 +338,79 @@ if argv[:1] == ["--version"]:
     print(os.environ.get("STAND_IN_CLIENT_VERSION", ""))
     sys.exit()
 stored = os.environ["STAND_IN_CLIENT_CONFIG"]
-if argv[0] != "sync-config":
+if argv[0] not in ("sync-config", "sync"):
     sys.exit(f"the stand-in client doesn't run {argv[0]}")
 if not os.path.exists(stored):
     print(f"No sync configuration found for {argv[argv.index('--path') + 1]}", file=sys.stderr)
     sys.exit(3)
 with open(stored) as source:
     config = json.load(source)
+if argv[0] == "sync":
+    # One pass, as the client's source has it (0.0.14): it prints the configuration, then a
+    # line for each file it touches, by name, and "Fully synced" before it exits. In
+    # mirror-remote it restores what the server holds and the copy lacks, removes what only
+    # the copy holds, and reverts what differs, leaving alone what starts with a dot at the
+    # vault's root. The server is the folder `server` beside the stand-in devbox, when the
+    # test made one; with none, the copy is level with it.
+    import filecmp, shutil, time
+    root, vault = os.environ["STAND_IN_ROOT"], argv[argv.index("--path") + 1]
+    mode = config.get("syncMode") or "bidirectional"
+    if "--continuous" in argv or mode != "mirror-remote":
+        sys.exit(f"the stand-in client only syncs once, mirroring: not {mode}")
+    with open(os.path.join(root, "sync-state")) as state:
+        if state.read().strip() == "active":
+            print("Another sync instance is already running for this vault.", file=sys.stderr)
+            sys.exit(1)
+    print("Starting sync:")
+    print(f"  Vault: {config['vaultName']} ({config['vaultId']})")
+    print(f"  Location: {config['vaultPath']}")
+    how = os.environ.get("STAND_IN_MIRROR", "")
+    if how == "fails":
+        print("Sync failed: Error: Failed to download file, no data.", file=sys.stderr)
+        sys.exit(1)
+    if how == "hangs":
+        time.sleep(30)
+    def files(top):
+        found = set()
+        for directory, folders, names in os.walk(top):
+            if directory == top:
+                folders[:] = [folder for folder in folders if not folder.startswith(".")]
+                names = [name for name in names if not name.startswith(".")]
+            found |= {os.path.relpath(os.path.join(directory, name), top) for name in names}
+        return found
+    server = os.path.join(root, "server")
+    if os.path.isdir(server):
+        theirs, ours = files(server), files(vault)
+        for path in sorted(theirs - ours):
+            print("Restoring", path)
+            print("Downloading", path)
+            os.makedirs(os.path.dirname(os.path.join(vault, path)), exist_ok=True)
+            shutil.copy2(os.path.join(server, path), os.path.join(vault, path))
+            print("Downloaded", path)
+        for path in sorted(ours - theirs):
+            print("Removing local-only file", path)
+            os.unlink(os.path.join(vault, path))
+            folder = os.path.dirname(path)
+            if folder and not os.listdir(os.path.join(vault, folder)):
+                print("Removing local-only folder", folder)
+                os.rmdir(os.path.join(vault, folder))
+        for path in sorted(theirs & ours):
+            if not filecmp.cmp(os.path.join(server, path), os.path.join(vault, path), False):
+                print("Reverting", path)
+                print("Downloading", path)
+                shutil.copy2(os.path.join(server, path), os.path.join(vault, path))
+                print("Downloaded", path)
+    page = os.path.join(vault, "Stand-in folder", "stand-in-page.md")
+    if how == "never-level":
+        # A file that differs again at every pass.
+        print("Reverting Stand-in folder/stand-in-page.md")
+        os.utime(page, ns=(time.time_ns(), time.time_ns()))
+    if how == "always-changing":
+        # A device's edit arrives during every pass: nothing drifted, and the copy changed.
+        print("Downloading Stand-in folder/stand-in-page.md")
+        os.utime(page, ns=(time.time_ns(), time.time_ns()))
+    print("Fully synced")
+    sys.exit()
 if "--mode" in argv:
     mode = argv[argv.index("--mode") + 1]
     # As the client stores it: a two-way vault has no mode.
@@ -720,6 +787,7 @@ def the_owner(devbox: Devbox) -> dict[str, Step]:
 
     return {
         "go ahead": Step("for the length of the spike? [y/N]", "y"),
+        "nothing sent at first": Step("Type one of them:", "nothing"),
         "the list shows on the phone": Step("Press Enter the moment spike-list shows there"),
         "the kept file is there too": Step("Is spike-kept there too", "y"),
         "the list is on the Mac": Step("Does the Mac show spike-list", "y"),
@@ -777,6 +845,23 @@ def test_the_spike_measures_each_question_and_goes_back(devbox: Devbox):
     timed = {key for key in findings if key.endswith("_seconds")}
     assert all(findings[key].isdigit() for key in timed)
     assert {key: value for key, value in findings.items() if key not in timed} == {
+        # The copy against the server, before the switch
+        "copy_level": "yes",
+        "level_passes": "1",
+        "level_last_pass": "clean",
+        "level_restored": "0",
+        "level_removed": "0",
+        "level_reverted": "0",
+        "level_added_in_copy": "0",
+        "level_removed_in_copy": "0",
+        "level_changed_in_copy": "0",
+        # Right after the switch
+        "outside_files_first_pass": "3",
+        "outside_bytes_first_pass": "35",
+        "outside_added_first_pass": "0",
+        "outside_removed_first_pass": "0",
+        "outside_changed_first_pass": "0",
+        "first_pass_activity_outside_scratch": "nothing",
         # The fence
         "fence_wrote_inside": "yes",
         "fence_refused_outside": "yes",
@@ -884,11 +969,187 @@ def test_a_tick_that_changes_more_of_its_line_than_the_box_still_counts_and_is_t
     assert findings["in_place_copy_as_written"] == "yes"
 
 
-# The fence comes first
+# The copy is level with the server before it goes two-way
 
 
 def set_two_way(calls: list[list[str]]) -> list[list[str]]:
     return [call for call in calls if "bidirectional" in call]
+
+
+def how_the_client_was_run(devbox: Devbox) -> list[str]:
+    """Each mode the client was set to and each sync it ran, in order."""
+    return [
+        "sync" if call[0] == "sync" else call[call.index("--mode") + 1]
+        for call in devbox.client_calls()
+        if call[0] == "sync" or "--mode" in call
+    ]
+
+
+def test_the_copy_is_levelled_in_a_mode_that_sends_nothing_before_the_fence_and_the_switch(
+    devbox: Devbox,
+):
+    """The first two-way pass sends every difference between the copy and the server, so the
+    client first mirrors the server, once, with the Sync unit stopped."""
+    run = Run(devbox)
+    play(run, the_owner(devbox), to="nothing sent at first")
+    run.until("Press Enter the moment spike-list shows there")
+    sudo = [" ".join(call) for call in devbox.sudo_calls()]
+    run.interrupt()
+
+    assert how_the_client_was_run(devbox) == ["mirror-remote", "sync", "pull-only", "bidirectional"]
+    [once] = [call for call in devbox.client_calls() if call[0] == "sync"]
+    assert once == ["sync", "--path", str(devbox.vault)]
+    said = run.said
+    assert said.index("Bring the copy level with the server") < said.index("Fence the scratch")
+    assert sudo.index("systemctl stop pa-vault-sync.service") < sudo.index(
+        "systemctl start pa-spike-fenced.service"
+    )
+
+
+def a_copy_that_drifted(devbox: Devbox) -> dict[str, str]:
+    """A copy that holds a file the server lacks (as the wizard's pull-only probe would be,
+    left behind), lacks one the server holds, and holds one that differs. What the server
+    holds is returned."""
+    server = {
+        "Daily/2026-10-01.md": "a stand-in note\n",
+        "Stand-in folder/stand-in-page.md": "a stand-in line, as the devices have it\n",
+        "Stand-in folder/another stand-in page.md": "a stand-in page the copy lacks\n",
+    }
+    for path, text in server.items():
+        (devbox.root / "server" / path).parent.mkdir(parents=True, exist_ok=True)
+        (devbox.root / "server" / path).write_text(text)
+    (devbox.vault / "pa-pull-only-check.md").write_text("Written on the devbox.\n")
+    (devbox.vault / "Stand-in drafts").mkdir()
+    (devbox.vault / "Stand-in drafts" / "stand-in-draft.md").write_text("only in the copy\n")
+    return server
+
+
+def test_a_copy_that_drifted_is_brought_level_and_what_that_took_is_counted(devbox: Devbox):
+    server = a_copy_that_drifted(devbox)
+
+    run = Run(devbox)
+    play(run, the_owner(devbox), to="nothing sent at first")
+    run.until("Press Enter the moment spike-list shows there")
+    in_the_copy = devbox.outside_the_scratch_folder()
+    run.interrupt()
+
+    # The copy holds what the server holds, and its own hidden files, which never sync.
+    assert in_the_copy == {**server, ".obsidian/app.json": "{}\n"}
+    findings = devbox.findings()
+    assert {key: value for key, value in findings.items() if key.startswith("level_")} == {
+        "level_passes": "2",
+        "level_last_pass": "clean",
+        "level_restored": "1",
+        "level_removed": "3",  # two files and the folder one of them left empty
+        "level_reverted": "1",
+        "level_added_in_copy": "1",
+        "level_removed_in_copy": "2",
+        "level_changed_in_copy": "1",
+    }
+    assert findings["copy_level"] == "yes"
+    assert (findings["outside_files_before"], findings["outside_added_first_pass"]) == ("4", "0")
+    assert how_the_client_was_run(devbox) == [
+        *("mirror-remote", "sync", "sync", "pull-only"),
+        "bidirectional",
+    ]
+    # The client names each file it touches, and the configuration: none of it is said or kept.
+    kept = [path.read_text() for path in devbox.spike_dir.iterdir()]
+    for text in (run.said, *kept):
+        for kept_out in (*KEPT_OUT, "pa-pull-only-check", "0123abcd", "Restoring", "Reverting"):
+            assert kept_out not in text, kept_out
+
+
+@pytest.mark.parametrize(
+    ("mirror", "passes", "last_pass"),
+    [
+        ("never-level", "3", "drifted"),
+        ("always-changing", "3", "changed"),
+        ("fails", "1", "failed"),
+        ("hangs", "1", "timed-out"),
+    ],
+)
+def test_a_copy_that_cant_be_shown_level_never_goes_two_way(
+    devbox: Devbox, mirror: str, passes: str, last_pass: str
+):
+    """What can't be shown level could send something to the owner's devices: go back."""
+    steps = the_owner(devbox)
+    run = Run(devbox, STAND_IN_MIRROR=mirror, PA_SPIKE_PASS="1" if mirror == "hangs" else "60")
+    play(run, steps, to="go ahead")
+    run.until("the copy can't be shown level with the server")
+    play(run, {"edit a daily note": steps["edit a daily note"]})
+    status = run.ends()
+
+    assert status == 1
+    findings = devbox.findings()
+    assert findings["copy_level"] == "no"
+    assert (findings["level_passes"], findings["level_last_pass"]) == (passes, last_pass)
+    assert set_two_way(devbox.client_calls()) == []
+    assert "fence_wrote_inside" not in findings
+    assert not devbox.scratch.exists()
+    assert "named pa-two-way-spike" not in run.said
+    assert devbox.is_as_it_was()
+    assert findings["back_check_passed"] == "yes"
+    for kept_out in KEPT_OUT:
+        assert kept_out not in run.said
+
+
+def test_going_back_after_the_copy_was_levelled_starts_the_sync_unit_again(devbox: Devbox):
+    run = Run(devbox)
+    play(run, the_owner(devbox), to="go ahead")
+    run.until("Fence the scratch folder")
+    run.until("Now a process confined")
+    run.interrupt()
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+    assert not devbox.scratch.exists()
+
+
+# Right after the switch
+
+
+def test_anything_this_devbox_sent_outside_the_folder_at_first_sends_the_spike_back_at_once(
+    devbox: Devbox,
+):
+    steps = the_owner(devbox)
+    steps["nothing sent at first"].reply = "something"
+    run = Run(devbox)
+    play(run, steps, to="nothing sent at first")
+    play(run, {name: steps[name] for name in ("delete the scratch folder", "edit a daily note")})
+    status = run.ends()
+
+    assert status == 1
+    findings = devbox.findings()
+    assert findings["first_pass_activity_outside_scratch"] == "something"
+    assert "Sync's version history" in run.said[run.said.index("Going back now") :]
+    assert "--fenced write" not in run.said
+    assert "host_write_reached_phone" not in findings
+    assert devbox.is_as_it_was()
+    assert findings["back_check_passed"] == "yes"
+
+
+def test_a_spike_stopped_before_that_question_was_answered_asks_it_again(devbox: Devbox):
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="go ahead")
+    run.until(steps["nothing sent at first"].prompt)
+    run.interrupt()
+
+    again = Run(devbox)
+    again.until("Type one of them:")
+    again.answer("continue")
+    play(again, {"nothing sent at first": steps["nothing sent at first"]})
+    again.until(steps["the list shows on the phone"].prompt)
+    again.interrupt()
+
+    assert devbox.findings()["first_pass_activity_outside_scratch"] == "nothing"
+    assert len(set_two_way(devbox.client_calls())) == 1
+    assert how_the_client_was_run(devbox).count("sync") == 1
+
+
+# The fence comes first
 
 
 def test_the_fenced_process_runs_as_the_capture_unit_is_installed_but_for_what_it_runs(
@@ -896,7 +1157,7 @@ def test_the_fenced_process_runs_as_the_capture_unit_is_installed_but_for_what_i
 ):
     """Its confinement is the installed capture unit's, word for word: nothing restates it."""
     run = Run(devbox)
-    play(run, the_owner(devbox), to="go ahead")
+    play(run, the_owner(devbox), to="nothing sent at first")
     run.until("Press Enter the moment spike-list shows there")
 
     fenced_unit = (devbox.run_systemd / "pa-spike-fenced.service").read_text().splitlines()
@@ -913,7 +1174,7 @@ def test_the_fenced_process_runs_as_the_capture_unit_is_installed_but_for_what_i
 
 def test_the_fence_is_proved_before_anything_syncs_two_way(devbox: Devbox):
     run = Run(devbox)
-    play(run, the_owner(devbox), to="go ahead")
+    play(run, the_owner(devbox), to="nothing sent at first")
     run.until("Press Enter the moment spike-list shows there")
     sudo = [" ".join(call) for call in devbox.sudo_calls()]
     run.interrupt()
@@ -1051,7 +1312,7 @@ def test_the_owner_can_decline_before_anything_changes(devbox: Devbox):
 def test_the_jobs_units_are_installed_to_run_the_checkout_they_already_run(devbox: Devbox):
     """The live jobs run the checkout the devbox keeps, not the one that holds the spike."""
     run = Run(devbox)
-    play(run, the_owner(devbox), to="go ahead")
+    play(run, the_owner(devbox), to="nothing sent at first")
     run.until("Press Enter the moment spike-list shows there")
     jobs, granted = devbox.jobs(), devbox.granted_in_the_copy()
     run.interrupt()
@@ -1083,7 +1344,7 @@ def test_a_checkout_named_that_the_jobs_dont_run_is_refused_before_anything_chan
 
 def test_naming_the_checkout_the_jobs_run_changes_nothing_of_the_spike(devbox: Devbox):
     run = Run(devbox, PA_JOBS_CHECKOUT=str(devbox.kept_checkout))
-    play(run, the_owner(devbox), to="go ahead")
+    play(run, the_owner(devbox), to="nothing sent at first")
     run.until("Press Enter the moment spike-list shows there")
     jobs = devbox.jobs()
     run.interrupt()
@@ -1143,13 +1404,90 @@ def test_a_spike_interrupted_says_how_to_go_back_by_hand(devbox: Devbox):
         assert line in by_hand, line
     steps = [by_hand.index(line) for line in ("systemctl stop", "--mode pull-only", "sed -i")]
     assert steps == sorted(steps)
+    # And kept where a terminal that's gone can't lose it.
+    kept = (devbox.spike_dir / "way-back").read_text()
+    assert f"{SPIKE} --back" in kept
+    assert "sudo systemctl stop pa-vault-sync.service" in kept
+
+
+def test_a_terminal_that_hangs_up_leaves_the_way_back_on_the_devbox(devbox: Devbox):
+    """A dropped SSH session: nobody reads what the spike prints, so it keeps it."""
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="tick on the phone")
+    run.until("Press Enter the moment it reads Version 2")
+
+    run.process.send_signal(signal.SIGHUP)
+    status = run.ends()
+    again = Run(devbox)
+    again.until("Type one of them:")
+    again.interrupt()
+
+    assert status == 129
+    assert f"{SPIKE} --back" in (devbox.spike_dir / "way-back").read_text()
+    assert "A spike is under way" in again.said
+    assert f"{SPIKE} --back" in again.said
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert not (devbox.spike_dir / "way-back").exists()
+    assert devbox.is_as_it_was()
+
+
+@pytest.mark.parametrize(
+    "failing",
+    ["systemctl stop pa-vault-sync.service", "restart pa-vault-sync.service"],
+    ids=["stopping the unit", "starting it again"],
+)
+def test_going_back_that_fails_with_no_spike_under_way_still_says_how_by_hand(
+    devbox: Devbox, failing: str
+):
+    """`--back` stops the Sync unit first: failing after that, it leaves nothing syncing."""
+    failed = Run(devbox, "--back", STAND_IN_SUDO_FAILS=failing)
+    status = failed.ends()
+
+    assert status == 1
+    by_hand = failed.said[failed.said.index("To go back") :]
+    assert f"PA_JOBS_CHECKOUT={devbox.kept_checkout} {DEPLOY}/install-schedules.sh" in by_hand
+    assert f"{DEPLOY}/install-vault-sync.sh" in by_hand
+
+
+def test_the_spike_says_what_the_first_two_way_pass_can_do_before_it_asks(devbox: Devbox):
+    run = Run(devbox)
+    run.until("for the length of the spike? [y/N]")
+    run.answer("n")
+    run.ends()
+
+    opening = " ".join(run.said.split())
+    assert "Sync's version history" in opening
+    assert "tmux" in opening
+    assert "isn't on the server is removed from the copy" in opening
+    assert changed_nothing(devbox)
+
+
+def test_a_folder_of_daily_notes_that_cant_be_read_doesnt_stop_going_back(devbox: Devbox):
+    """As check-vault-sync.sh counts them: what can't be read is left out, and the count goes on."""
+    locked = devbox.vault / "Daily" / "A stand-in folder"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        run = the_spike(devbox)
+    finally:
+        locked.chmod(0o700)
+
+    assert run.status == 0, run.said
+    assert devbox.findings()["daily_notes_after_back"] == "1"
+    assert devbox.findings()["daily_note_edit_arrived"] == "yes"
 
 
 def going_back(devbox: Devbox, **env: str) -> Run:
     """`--back`, with the owner deleting the scratch folder and editing a daily note if asked."""
     owner = the_owner(devbox)
     run = Run(devbox, "--back", **env)
-    if devbox.scratch.exists() and "sync_unit_running_two_way" in devbox.findings():
+    state = devbox.spike_dir / "state"
+    switched = state.exists() and "switched=" in state.read_text()
+    if devbox.scratch.exists() and switched:
         play(run, {"delete the scratch folder": owner["delete the scratch folder"]})
     play(run, {"edit a daily note": owner["edit a daily note"]})
     run.ends()
@@ -1230,7 +1568,7 @@ def test_going_back_that_fails_at_a_step_says_how_to_finish_by_hand_and_can_be_r
 
     assert status == 1
     assert "failed: " in failed.said
-    assert f"{SPIKE} --back" in failed.said[failed.said.index("The spike stopped.") :]
+    assert f"{SPIKE} --back" in failed.said[failed.said.index("Going back stopped part-way.") :]
     assert back.status == 0, back.said
     assert devbox.is_as_it_was()
     assert devbox.check().returncode == 0
@@ -1266,14 +1604,19 @@ def test_the_owner_can_leave_deleting_the_scratch_folder_and_the_daily_note_for_
     findings = devbox.findings()
     assert findings["scratch_delete_arrived"] == "skipped"
     assert findings["daily_note_edit_arrived"] == "skipped"
-    assert "scratch_files_left" not in findings
-    # Still on the devices, so still in the copy: only a device's deletion takes it out of both.
-    assert devbox.scratch.is_dir()
+    assert findings["scratch_files_left"] == "2"
+    # Out of the copy all the same: left there, it would be sent again by a later two-way.
+    assert not devbox.scratch.exists()
+    assert f"delete the folder {SCRATCH} on the Mac or the phone" in run.said
     assert devbox.is_as_it_was()
     assert devbox.check().returncode == 0
 
 
-def test_a_deletion_that_doesnt_arrive_leaves_the_scratch_folder_and_says_so(devbox: Devbox):
+def test_a_deletion_that_never_arrives_doesnt_leave_the_scratch_folder_in_the_copy(
+    devbox: Devbox,
+):
+    """Going back soon after a write leaves files no device ever had: no deletion comes for
+    them, and left in the copy they would be sent when a real view goes two-way."""
     steps = the_owner(devbox)
     steps["delete the scratch folder"] = Step("Press Enter once you've deleted it")
 
@@ -1283,7 +1626,39 @@ def test_a_deletion_that_doesnt_arrive_leaves_the_scratch_folder_and_says_so(dev
     findings = devbox.findings()
     assert findings["scratch_delete_arrived"] == "no"
     assert findings["scratch_files_left"] == "2"
-    assert devbox.scratch.is_dir()
+    assert not devbox.scratch.exists()
+    assert f"delete the folder {SCRATCH} on the Mac or the phone" in run.said
+    assert devbox.is_as_it_was()
+    assert devbox.check().returncode == 0
+
+
+def test_going_back_asks_for_the_folder_on_a_device_once_the_copy_may_have_synced_two_way(
+    devbox: Devbox,
+):
+    """A spike killed between the Sync unit's two-way restart and the note that it ran: the
+    folder may be on the devices, so going back doesn't say it never synced."""
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="nothing sent at first")
+    run.until(steps["the list shows on the phone"].prompt)
+    run.interrupt()
+    findings = devbox.spike_dir / "findings"
+    findings.write_text(
+        "".join(
+            line
+            for line in findings.read_text().splitlines(keepends=True)
+            if not line.startswith(("sync_unit_running_two_way=", "first_pass_"))
+        )
+    )
+
+    back = Run(devbox, "--back")
+    play(back, {name: steps[name] for name in ("delete the scratch folder", "edit a daily note")})
+    status = back.ends()
+
+    assert status == 0, back.said
+    assert "it never synced" not in back.said
+    assert devbox.findings()["scratch_delete_arrived"] == "yes"
+    assert not devbox.scratch.exists()
 
 
 def test_what_sync_left_behind_in_the_scratch_folder_is_counted_and_removed(devbox: Devbox):
@@ -1535,7 +1910,7 @@ def test_the_spike_prints_and_keeps_no_name_or_line_of_the_vault_copy_nor_the_cl
     """Counts, sizes, times, and yes or no: whatever a check prints can reach an issue."""
     steps = the_owner(devbox)
     run = Run(devbox)
-    play(run, steps, to="go ahead")
+    play(run, steps, to="nothing sent at first")
     run.until("A file the host writes")
     kept_meanwhile = {path.name: path.read_text() for path in devbox.spike_dir.iterdir()}
     following = list(steps)[list(steps).index("the list shows on the phone") :]
@@ -1549,11 +1924,17 @@ def test_the_spike_prints_and_keeps_no_name_or_line_of_the_vault_copy_nor_the_cl
     for text in (run.said, *kept.values(), *kept_meanwhile.values()):
         for kept_out in (*KEPT_OUT, "0123abcd", "app.json"):
             assert kept_out not in text, kept_out
-    # What it keeps of the copy's files while it runs: a digest of each path, a size and a time.
-    assert all(
-        re.fullmatch(r"[0-9a-f]{64} \d+ \d+", line)
-        for line in kept_meanwhile["outside-before"].splitlines()
-    )
+    # What it keeps of the copy's files while it runs: numbers alone, a line a file.
+    manifest = kept_meanwhile["outside-before"].splitlines()
+    assert len(manifest) == 3
+    assert all(re.fullmatch(r"\d+( \d+){3}", line) for line in manifest)
+    # And nothing made from a file's name, which a guess at the name could be checked against.
+    names = [str(path.relative_to(devbox.vault)) for path in devbox.vault.rglob("*")]
+    names += [path.name for path in devbox.vault.rglob("*")]
+    for text in (*kept.values(), *kept_meanwhile.values()):
+        for name in names:
+            for digest in (hashlib.sha256, hashlib.sha1, hashlib.md5):
+                assert digest(name.encode()).hexdigest() not in text
     assert stat.S_IMODE(devbox.spike_dir.stat().st_mode) == 0o700
 
 
@@ -1564,8 +1945,9 @@ def test_the_findings_are_kept_under_the_tickets_questions_for_the_research_note
 
     report = (devbox.spike_dir / "findings.md").read_text()
     headings = [line.removeprefix("## ") for line in report.splitlines() if line.startswith("## ")]
-    assert headings[0].startswith("The fence")
-    assert [heading[:2] for heading in headings[1:]] == [
+    assert headings[0].startswith("Before the switch: the copy against the server")
+    assert headings[1].startswith("The fence")
+    assert [heading[:2] for heading in headings[2:]] == [
         *("1.", "2.", "3.", "3,", "4.", "5.", "6.", "7.", "8."),
     ]
     listed = [line for line in report.splitlines() if line.startswith("- ")]
