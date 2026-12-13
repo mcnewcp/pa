@@ -28,6 +28,9 @@ ReadWritePaths=-@DATA@/inbox -@DATA@/l0 -@DATA@/catalog -@DATA@/state -@DATA@/st
 ReadWritePaths=-@DATA@/wiki -@DATA@/wiki.git
 ReadWritePaths=-@BACKUP_REPOSITORY@ -@RESTIC_CACHE@
 ReadWritePaths=/tmp
+# The fence (#193): of the vault copy it writes the view's folder alone, and only once vault.env
+# names one. The grant is rendered on the next line, and with no view there is none.
+@VAULT_VIEW@
 PrivateDevices=yes
 NoNewPrivileges=yes
 ProtectKernelTunables=yes

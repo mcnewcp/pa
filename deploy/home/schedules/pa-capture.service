@@ -20,6 +20,9 @@ TimeoutStartSec=30min
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=-@DATA@/inbox -@DATA@/l0 -@DATA@/catalog -@DATA@/state -@DATA@/status -@DATA@/pa.lock
+# The fence (#193): of the vault copy it writes the view's folder alone, and only once vault.env
+# names one. The grant is rendered on the next line, and with no view there is none.
+@VAULT_VIEW@
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes

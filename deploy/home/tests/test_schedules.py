@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -70,8 +71,34 @@ def settings(name: str, home: Path) -> dict[str, list[str]]:
 
 
 def writable(name: str, home: Path) -> set[str]:
-    """What the service may write, as paths ("-" only lets a missing one be)."""
-    return {path.removeprefix("-") for path in settings(name, home)["ReadWritePaths"]}
+    """What the service may write, as paths ("-" only lets a missing one be), read as systemd
+    reads the setting: words apart at spaces, a quoted word whole, and %% a percent sign."""
+    granted: set[str] = set()
+    for line in rendered(name, home).splitlines():
+        if line.startswith("ReadWritePaths="):
+            for word in shlex.split(line.removeprefix("ReadWritePaths=")):
+                granted.add(word.removeprefix("-").replace("%%", "%"))
+    return granted
+
+
+def name_a_view(home: Path, view: str, daily_notes: str = "Daily") -> None:
+    """vault.env as the wizard writes it, naming the view's folder `view` beside the daily notes."""
+    vault_env = Path(value("PA_VAULT_ENV", home))
+    vault_env.parent.mkdir(parents=True, exist_ok=True)
+    vault_env.write_text(
+        f'PA_VAULT_DIR="{value("PA_VAULT", home)}"\n'
+        f'PA_VAULT_DAILY_NOTES="{daily_notes}"\n'
+        f'PA_VAULT_VIEW="{view}"\n'
+    )
+
+
+def in_the_vault_copy(paths: set[str], home: Path) -> set[str]:
+    """Those of `paths` that are the vault copy, in it, or hold it. The test's home is under /tmp,
+    which the nightly job writes; the devbox user's isn't."""
+    vault = value("PA_VAULT", home)
+    return {
+        path for path in paths - {"/tmp"} if os.path.commonpath([path, vault]) in (path, vault)
+    }
 
 
 # The schedules
@@ -158,6 +185,33 @@ def test_the_jobs_run_as_the_devbox_user_from_this_checkout(home: Path):
     assert nightly["ExecStart"] == [str(DEPLOY / "nightly.sh")]
 
 
+def a_checkout(tmp_path: Path) -> Path:
+    """Another checkout, as the devbox keeps one: its jobs' scripts and its venv's `pa`."""
+    checkout = tmp_path / "kept-checkout"
+    for script in ("deploy/home/capture.sh", "deploy/home/nightly.sh", ".venv/bin/pa"):
+        (checkout / script).parent.mkdir(parents=True, exist_ok=True)
+        executable(checkout / script, "#!/bin/sh\n")
+    return checkout
+
+
+@pytest.mark.parametrize("service", ["pa-capture.service", "pa-nightly.service"])
+def test_the_jobs_can_run_another_checkouts_code_under_this_ones_confinement(
+    tmp_path: Path, home: Path, service: str
+):
+    """PA_JOBS_CHECKOUT (#194): a checkout ahead of the one the devbox keeps installs its fence,
+    and the jobs keep running the code they ran."""
+    checkout = a_checkout(tmp_path)
+    name_a_view(home, "Wiki")
+    here = rendered(service, home)
+
+    there = lib(f"render_schedule_unit {service}", home, {"PA_JOBS_CHECKOUT": str(checkout)})
+
+    script = service.removeprefix("pa-").removesuffix(".service") + ".sh"
+    assert f"ExecStart={checkout}/deploy/home/{script}\n" in there
+    assert there == here.replace(str(DEPLOY), f"{checkout}/deploy/home")
+    assert str(DEPLOY) not in there
+
+
 # Confinement
 
 
@@ -197,6 +251,173 @@ def test_neither_job_can_write_the_credentials_the_vault_copy_or_the_code(home: 
         for kept in read_only:
             assert os.path.commonpath([path, kept]) not in (path, kept), (path, kept)
     assert settings(service, home)["ProtectHome"] == ["read-only"]
+
+
+# The fence (#193): of the vault copy, the jobs write the view's folder and nothing else.
+
+SERVICES = ("pa-capture.service", "pa-nightly.service")
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_with_a_view_named_the_jobs_write_its_folder_and_nothing_else_in_the_vault_copy(
+    home: Path, service: str
+):
+    without = writable(service, home)
+    name_a_view(home, "Wiki")
+
+    granted = writable(service, home)
+
+    assert granted == without | {f"{value('PA_VAULT', home)}/Wiki"}
+    assert in_the_vault_copy(granted, home) == {f"{value('PA_VAULT', home)}/Wiki"}
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_with_no_view_named_the_jobs_write_nothing_in_the_vault_copy(home: Path, service: str):
+    """As before the fence, and as after the way back: vault.env names the daily notes alone."""
+    before = rendered(service, home)
+    vault_env = Path(value("PA_VAULT_ENV", home))
+    vault_env.parent.mkdir(parents=True)
+    vault_env.write_text(f'PA_VAULT_DIR="{value("PA_VAULT", home)}"\nPA_VAULT_DAILY_NOTES="Daily"\n')
+
+    assert in_the_vault_copy(writable(service, home), home) == set()
+    assert rendered(service, home) == before
+    assert "@VAULT_VIEW@" not in before
+
+
+@pytest.mark.parametrize("view", ["Wiki view", "PA/The wiki, 100% mine", "Wiki's & co"])
+@pytest.mark.parametrize("service", SERVICES)
+def test_a_views_folder_with_a_space_in_its_name_is_granted_exactly(
+    home: Path, service: str, view: str
+):
+    """One path to systemd, whatever its name holds: never the folders its words would name."""
+    name_a_view(home, view)
+
+    assert in_the_vault_copy(writable(service, home), home) == {f"{value('PA_VAULT', home)}/{view}"}
+
+
+def refusal(name: str, home: Path) -> str:
+    """Why rendering the unit `name` was refused; it printed no unit."""
+    result = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail; source "{LIB}"; render_schedule_unit {name}'],
+        capture_output=True,
+        text=True,
+        env={"HOME": str(home), "USER": "owner", "PATH": "/usr/bin:/bin"},
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout
+    assert result.stdout == ""
+    return result.stderr
+
+
+@pytest.mark.parametrize(
+    ("view", "why"),
+    [
+        ("", "is empty"),
+        ("/srv/wiki", "is an absolute path"),
+        ("/", "is an absolute path"),
+        ("..", "climbs out of the vault"),
+        ("../pa-home/wiki", "climbs out of the vault"),
+        ("Wiki/../../pa-home", "climbs out of the vault"),
+        ("Wiki/..", "climbs out of the vault"),
+    ],
+)
+@pytest.mark.parametrize("service", SERVICES)
+def test_a_views_folder_that_is_empty_absolute_or_climbs_out_of_the_vault_is_refused(
+    home: Path, service: str, view: str, why: str
+):
+    name_a_view(home, view)
+
+    assert f"PA_VAULT_VIEW in {value('PA_VAULT_ENV', home)} {why}" in refusal(service, home)
+
+
+@pytest.mark.parametrize(
+    ("view", "why"),
+    [
+        (".", "isn't a folder's plain path"),
+        ("./Wiki", "isn't a folder's plain path"),
+        ("Wiki/", "isn't a folder's plain path"),
+        ("Wiki//Pages", "isn't a folder's plain path"),
+        (".obsidian", "is hidden, or in a hidden folder"),
+        (".obsidian/plugins", "is hidden, or in a hidden folder"),
+        ("Wiki/.trash", "is hidden, or in a hidden folder"),
+    ],
+)
+def test_a_views_folder_that_is_the_vault_itself_or_obsidians_own_is_refused(
+    home: Path, view: str, why: str
+):
+    """A path that comes to the vault itself would grant all of it, and a hidden folder is
+    where Obsidian keeps its settings and its plugins' code."""
+    name_a_view(home, view)
+
+    assert f"PA_VAULT_VIEW in {value('PA_VAULT_ENV', home)} {why}" in refusal(
+        "pa-capture.service", home
+    )
+
+
+@pytest.mark.parametrize(
+    ("view", "daily_notes"),
+    [("Daily", "Daily"), ("Journal", "Journal/Daily"), ("Journal/Daily/Wiki", "Journal/Daily")],
+)
+def test_a_views_folder_that_overlaps_the_daily_notes_is_refused(
+    home: Path, view: str, daily_notes: str
+):
+    """The fence would let the jobs write the owner's daily notes, or the notes' folder would
+    hold the wiki's day logs (#183, story 15)."""
+    name_a_view(home, view, daily_notes)
+
+    assert "is the daily-notes folder, holds it, or is in it" in refusal("pa-capture.service", home)
+
+
+def test_a_views_folder_beside_the_daily_notes_with_a_longer_name_is_granted(home: Path):
+    name_a_view(home, "Daily wiki", daily_notes="Daily")
+
+    assert in_the_vault_copy(writable("pa-capture.service", home), home) == {
+        f"{value('PA_VAULT', home)}/Daily wiki"
+    }
+
+
+@pytest.mark.parametrize("view", ['Wiki\\"quoted\\"', "Wiki\\\\Pages", "Wiki\tPages"])
+def test_a_views_folder_systemd_couldnt_be_given_exactly_is_refused(home: Path, view: str):
+    """A quote or a backslash would end or bend the quoted path, and vault.env can't hold them
+    as the wizard writes it either."""
+    name_a_view(home, view)
+
+    assert "holds a quote, a backslash or a control character" in refusal(
+        "pa-capture.service", home
+    )
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_a_refused_views_folder_is_never_printed(home: Path, unit: str):
+    """The folder's name is the owner's, and what a script says of it can reach an issue."""
+    name_a_view(home, "../Stand-in view")
+
+    assert "Stand-in" not in refusal(unit, home)
+
+
+@requires_systemd_analyze
+def test_systemd_reads_a_views_folder_with_a_space_in_its_name_as_one_path(
+    tmp_path: Path, home: Path
+):
+    """systemd warns of a path that isn't absolute, which is what it would make of the second
+    word of a name it had split."""
+    name_a_view(home, "Wiki view/100% mine")
+    units = tmp_path / "units"
+    units.mkdir()
+    for name in UNITS:
+        text = rendered(name, home).replace("User=owner", f"User={os.getuid()}")
+        (units / name).write_text(text)
+
+    result = subprocess.run(
+        ["systemd-analyze", "verify", *(str(units / name) for name in UNITS)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for name in UNITS:
+        assert name not in result.stderr
 
 
 def test_the_nightly_job_writes_the_wiki_and_the_backup_too(home: Path):
@@ -549,6 +770,63 @@ def test_installing_puts_each_unit_in_place_and_reloads_systemd(
     assert (data / "pa.lock").is_file()
 
 
+def test_installing_with_a_view_named_makes_its_folder_for_the_jobs_to_write(
+    installer: Any, instance: dict[str, str], home: Path
+):
+    """A path missing when a job starts stays read-only to it, and the job can't make a folder
+    in the vault copy itself."""
+    vault = Path(value("PA_VAULT", home))
+    (vault / "Daily").mkdir(parents=True)
+    name_a_view(home, "PA/Wiki view")
+
+    result = install(installer, instance)
+
+    assert result.returncode == 0, result.stderr
+    assert (vault / "PA" / "Wiki view").is_dir()
+    assert sorted(path.name for path in vault.iterdir()) == ["Daily", "PA"]
+
+
+def test_installing_with_no_view_named_leaves_the_vault_copy_alone(
+    installer: Any, instance: dict[str, str], home: Path
+):
+    vault = Path(value("PA_VAULT", home))
+    (vault / "Daily").mkdir(parents=True)
+
+    result = install(installer, instance)
+
+    assert result.returncode == 0, result.stderr
+    assert [path.name for path in vault.iterdir()] == ["Daily"]
+
+
+def test_installing_with_a_view_named_needs_the_vault_copy(
+    installer: Any, instance: dict[str, str], home: Path
+):
+    """Never a vault copy made here, with no client to keep it and not the client's mode."""
+    name_a_view(home, "Wiki")
+
+    result = install(installer, instance)
+
+    assert result.returncode == 1
+    assert "run install-vault-sync.sh first" in result.stderr
+    assert not Path(value("PA_VAULT", home)).exists()
+    assert installer.of("sudo") == []
+
+
+def test_installing_with_a_views_folder_that_wont_do_installs_nothing(
+    installer: Any, instance: dict[str, str], home: Path
+):
+    vault = Path(value("PA_VAULT", home))
+    vault.mkdir(parents=True)
+    name_a_view(home, "../pa-home")
+
+    result = install(installer, instance)
+
+    assert result.returncode == 1
+    assert "climbs out of the vault" in result.stderr
+    assert installer.of("sudo") == []
+    assert list(vault.iterdir()) == []
+
+
 def test_enabling_starts_both_timers_once_the_wiki_is_seeded(
     installer: Any, instance: dict[str, str], home: Path
 ):
@@ -577,6 +855,29 @@ def test_installing_needs_the_checkouts_venv(installer: Any, instance: dict[str,
     assert result.returncode == 1
     assert "run uv sync" in result.stderr
     assert installer.of("sudo") == []
+
+
+def test_installing_for_another_checkout_needs_that_checkouts_scripts_and_venv(
+    installer: Any, instance: dict[str, str], tmp_path: Path
+):
+    """The jobs run its `pa`, whatever this checkout's is."""
+    checkout = a_checkout(tmp_path)
+
+    whole = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
+    (checkout / ".venv" / "bin" / "pa").unlink()
+    no_venv = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
+    (checkout / "deploy" / "home" / "nightly.sh").unlink()
+    no_script = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
+    relative = install(installer, {**instance, "PA_JOBS_CHECKOUT": "."})
+
+    assert whole.returncode == 0, whole.stderr
+    assert f"the jobs run {checkout}'s code" in whole.stderr
+    assert no_venv.returncode == 1
+    assert f"run uv sync in {checkout}" in no_venv.stderr
+    assert no_script.returncode == 1
+    assert "nightly.sh" in no_script.stderr
+    assert relative.returncode == 1
+    assert "PA_JOBS_CHECKOUT" in relative.stderr
 
 
 # Checking them
