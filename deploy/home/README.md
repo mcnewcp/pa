@@ -54,14 +54,14 @@ The scripts that both VMs share take `--vm assistant|librarian`, and work on the
 | `librarian-sandbox.sh start\|stop\|claude\|kill` | The librarian's VM as the sandbox its sessions run in: `PA_LIBRARIAN_SANDBOX` |
 | `librarian.sh run\|dream\|replay\|seed …` | Runs `pa librarian` on the devbox over the data root, its sessions in the librarian's VM: a librarian run, a dreaming run (of the wiki, or of a copy of an eval wiki, a cut's wiki, or a released reproduction's starting wiki), a replay, or a seed |
 | `check-librarian.sh` | Checks the librarian VM's fences from inside it |
-| `install-vault-sync.sh [--enable]` | Installs Obsidian's headless Sync client at its pinned version on a pinned Node 22, and `pa-vault-sync.service`; `--enable` starts it once the vault is set up pull-only ([The vault copy](#the-vault-copy)) |
-| `check-vault-sync.sh` | Checks the vault copy: the pins, pull-only, the service, no VM shared it, and the daily notes arriving, by counts and times |
+| `install-vault-sync.sh [--enable]` | Installs Obsidian's headless Sync client at its pinned version on a pinned Node 22, and `pa-vault-sync.service`; `--enable` starts it once the vault is set up in the mode `vault.env` expects: pull-only, or two-way once a view is named ([The vault copy](#the-vault-copy)) |
+| `check-vault-sync.sh` | Checks the vault copy: the pins, the service, the mode it syncs in against the one `vault.env` expects, no VM shared it, the jobs' units fenced to the view's folder, and the daily notes, the copy and the view's folder by counts and times |
 | `gmail.sh auth\|dry-run …` | Runs `pa gmail` on the devbox: the consent (and re-auth), and the dry run's counts ([Gmail](#gmail)) |
 | `install-backup-drive.sh <UUID>` | Mounts the USB SSD with that filesystem UUID at `/mnt/pa-backup`, at every boot, and makes its `restic/` directory the owner's (needs sudo) |
 | `backup.sh` | Runs `pa backup` on the devbox: one restic snapshot of L0, the wiki's git directory, the private eval directory and the private diagnoses directory, on the USB SSD ([The backup](#the-backup)) |
 | `capture.sh [--backfill W \| --reconcile]` | Runs a capture cycle on the devbox with the instance's configuration, as `pa-capture.service` does every 15 minutes ([The live schedule](#the-live-schedule)) |
 | `nightly.sh` | Runs the nightly job on the devbox: a capture cycle with reconciliation, the librarian run, a dreaming run when one is due, the backup, as `pa-nightly.service` does overnight |
-| `install-schedules.sh [--enable]` | Installs the schedules' units and timers (`schedules/`, needs sudo); `--enable` starts both timers once the wiki is seeded |
+| `install-schedules.sh [--enable]` | Installs the schedules' units and timers (`schedules/`, needs sudo), fenced to the view's folder of the vault copy when `vault.env` names one; `--enable` starts both timers once the wiki is seeded |
 | `check-schedules.sh` | Checks the schedules: each timer enabled, its last and next start, each job's last result, then `pa status` |
 
 `tailscale-policy.hujson` holds the tailnet policy as the PA leaves it: no PA VM is on the tailnet, and the owner's devices reach each other.
@@ -220,7 +220,9 @@ The counts are the episodes in L0 that occurred since the window start (with the
 
 ## The live schedule
 
-Once the go-live backfill is replayed and the wiki seeded, the PA runs on its own, on two timers on the devbox (`setup-wizard.sh --schedules`, or `install-schedules.sh --enable`). They're system units, in `schedules/`, run as the devbox user with the code of the checkout they were installed from (its venv's `pa`, which `uv sync` makes), so install them from the checkout the devbox keeps, and run `install-schedules.sh` again after an update that changes them.
+Once the go-live backfill is replayed and the wiki seeded, the PA runs on its own, on two timers on the devbox (`setup-wizard.sh --schedules`, or `install-schedules.sh --enable`). They're system units, in `schedules/`, run as the devbox user with the code of the checkout they were installed from (its venv's `pa`, which `uv sync` makes), so install them from the checkout the devbox keeps, and run `install-schedules.sh` again after an update that changes them, and after naming, renaming or unsetting the view's folder ([The view's folder and the fence](#the-views-folder-and-the-fence)).
+
+To install the units of a checkout that is ahead of the one the devbox keeps, without changing the code the jobs run, name the kept checkout: `PA_JOBS_CHECKOUT=/path/to/kept/checkout deploy/home/install-schedules.sh`, run from the newer checkout. The units' confinement is rendered from the checkout the script runs in, and they run `capture.sh`, `nightly.sh` and the venv's `pa` of the one named.
 
 | Timer | When | Runs |
 |---|---|---|
@@ -433,7 +435,7 @@ To turn it on, on the iPhone: Settings → your name → iCloud → Advanced Dat
 
 ## The vault copy
 
-The vault collector reads the owner's daily notes from a copy of their Obsidian vault on the devbox, at `~/.local/share/pa-vault`. Obsidian's headless Sync client keeps it, pull-only, as `pa-vault-sync.service`. Set it up with `setup-wizard.sh --vault`:
+The vault collector reads the owner's daily notes from a copy of their Obsidian vault on the devbox, at `~/.local/share/pa-vault`. Obsidian's headless Sync client keeps it as `pa-vault-sync.service`: pull-only, until a view is named ([The view's folder and the fence](#the-views-folder-and-the-fence)). Set it up with `setup-wizard.sh --vault`:
 
 1. **Sync.** The owner subscribes to Obsidian Sync, moves the vault out of iCloud on the Mac and sets it up on Sync, end-to-end encrypted, then sets the phone up from Sync, off iCloud ([Switch to Obsidian Sync](https://obsidian.md/help/sync/switch)). Obsidian advises against Sync on a folder iCloud syncs too.
 2. **The client.** `install-vault-sync.sh` installs it under `~/.local/share/pa/vault-sync/`:
@@ -447,17 +449,28 @@ The vault collector reads the owner's daily notes from a copy of their Obsidian 
 
 What holds it:
 
-- **Pull-only.** The client downloads what the owner's devices change and ignores any change made on the devbox, so nothing written into the copy ever reaches them. (`mirror-remote` would revert such a change instead; the spec chose pull-only.) The unit runs `pa-vault-sync run`, which refuses to sync a vault that isn't set up pull-only, with status 78. The unit doesn't restart on that, nor on the client's "not logged in" (2) or "no sync set up" (3). It restarts on anything else, forever, 30 seconds apart.
-- **Nothing in the PA writes the copy.** The collector only reads it. The unit runs as the devbox user and can write only the copy and the client's state (`ProtectSystem=strict`, `ProtectHome=read-only`).
+- **Pull-only.** The client downloads what the owner's devices change and ignores any change made on the devbox, so nothing written into the copy ever reaches them. (`mirror-remote` would revert such a change instead; the spec chose pull-only.) The unit runs `pa-vault-sync run`, which, with no view named, refuses to sync a vault that isn't set up pull-only, with status 78. The unit doesn't restart on that, nor on the client's "not logged in" (2) or "no sync set up" (3). It restarts on anything else, forever, 30 seconds apart.
+- **Nothing in the PA writes the copy**, until a view is named, and then only the view's folder. The collector only reads it. The unit runs as the devbox user and can write only the copy and the client's state (`ProtectSystem=strict`, `ProtectHome=read-only`).
 - **No VM sees it.** The copy and the client's state are outside the data root, and no VM is shared them. `check-store.sh` and `check-vault-sync.sh` both fail if any VM is shared either, a directory in them, or a directory holding them.
 - **Note names stay out of the journal.** The client prints each note it downloads by name, so the unit drops its output; its errors still reach the journal. Its own log, in `~/.config/obsidian-headless/sync/<vault id>/sync.log`, keeps every name. That log, the journal and the copy are real content: a development session reads only `check-vault-sync.sh`, which reports counts and times.
 
-To check it, run `check-vault-sync.sh`. It checks the pins, pull-only, the unit (enabled, running, how many restarts), the modes, that no VM is shared the copy, and how many daily notes there are and when the newest changed. The wizard's last stage proves the two directions from the phone:
+To check it, run `check-vault-sync.sh`. It checks the pins, the mode the vault syncs in against the one `vault.env` expects, the unit (enabled, running, how many restarts), the modes, that no VM is shared the copy, that the capture and nightly units as installed may write what `vault.env` says in the copy and nothing else, and how many daily notes there are and when the newest changed. It counts the copy's files and the view's folder's too, with when the newest of each changed, and never prints a file's name, a line of one, or the view's folder's name. The wizard's last stage proves the two directions from the phone, while no view is named:
 
 - a daily note edited on the phone reaches the copy within minutes;
 - a file written into the copy (`pa-pull-only-check.md`, removed afterwards) never shows on the phone or the Mac.
 
 Re-auth: if the client's login is revoked, the unit stops with status 2. Run `ob login`, then `sudo systemctl restart pa-vault-sync`. If the vault's encryption password changes, run `ob sync-unlink --path ~/.local/share/pa-vault`, then `setup-wizard.sh --vault` again: its sync stage sets the vault up afresh, pull-only.
+
+### The view's folder and the fence
+
+The wiki view (v0.14.2) is one folder of the vault copy, which the client carries to the owner's devices. Its deploy side is built first, before anything syncs two-way:
+
+- **The setting.** `PA_VAULT_VIEW` in `~/.config/pa/vault.env`, beside `PA_VAULT_DAILY_NOTES`: the folder's path relative to the vault, such as `PA_VAULT_VIEW="Wiki"`. Unset means there is no view, and everything is as above. A folder is refused, without being printed, when it is empty, absolute, climbs out of the vault (`..`), isn't a plain path (a `.` part, a doubled or trailing slash), is hidden or in a hidden folder (`.obsidian` holds Obsidian's settings and its plugins' code), is the daily-notes folder or holds it or is in it, or holds a quote, a backslash or a control character.
+- **The Sync wrapper follows it.** `pa-vault-sync` reads `vault.env` at every start. With no view the vault must sync pull-only. With a view it must sync two-way (the client's `bidirectional` mode) with its conflict strategy `merge`. Any other setup, and a `PA_VAULT_VIEW` set to nothing, is refused with status 78. The unit itself doesn't change: it alone writes the rest of the copy, and only what the owner's devices changed.
+- **The fence.** `install-schedules.sh` renders `pa-capture.service` and `pa-nightly.service` with write access to the view's folder alone (`ReadWritePaths`, the path quoted so a name with a space is one path), and makes the folder, since the jobs can't. The rest of the copy stays read-only to them, as the whole copy is with no view. The units follow `vault.env` only when they're rendered, so run `install-schedules.sh` after changing the setting; `check-vault-sync.sh` fails while the installed units grant anything else.
+- **To name a view:** set `PA_VAULT_VIEW`, run `install-schedules.sh`, set the client two-way (`ob sync-config --path ~/.local/share/pa-vault --mode bidirectional --conflict-strategy merge`), then `sudo systemctl restart pa-vault-sync` and `check-vault-sync.sh`.
+- **The way back:** take the `PA_VAULT_VIEW` line out, set the client pull-only (`ob sync-config --path ~/.local/share/pa-vault --mode pull-only`), restart the unit, run `install-schedules.sh` and `check-vault-sync.sh`.
+- **What two-way costs.** Under pull-only nothing done on the devbox reaches the owner's notes. Two-way, a change made in the copy by hand, outside the units, syncs to their devices. The fence covers the PA's jobs, the development session's rules cover a session, and Sync's version history is the way back. `setup-wizard.sh --vault` writes its pull-only probe into the copy only while no view is named.
 
 ## Gmail
 

@@ -149,6 +149,12 @@ PA_OWN_FILESYSTEM_FLAGS=("${PA_CHAT_INBOX_FLAGS[@]}")
 # for the vault collector to read. It's outside the data root, no VM is shared it, and nothing in
 # the PA writes it. vault.env tells the capture cycle where it is and which folder holds the daily
 # notes (PA_VAULT_DIR, PA_VAULT_DAILY_NOTES); the wizard writes it.
+#
+# The view's folder (#193): vault.env may also name one folder of the copy, relative to it, as
+# the wiki view (PA_VAULT_VIEW, beside the daily-notes folder; vault_view reads it). Unset means
+# there is no view. With one named, the copy must sync two-way with conflicts merged (the Sync
+# wrapper refuses anything else), and the capture and nightly units may write that folder and
+# nothing else in the copy (vault_view_grant): the fence.
 PA_VAULT=$HOME/.local/share/pa-vault
 PA_VAULT_ENV=$HOME/.config/pa/vault.env
 # The client is a pinned release: vault-sync/package.json pins it, and its lockfile pins every
@@ -681,6 +687,14 @@ render_vault_sync_unit() {
   sed -e "s|@USER@|$USER|g" -e "s|@RUNNER@|$PA_VAULT_SYNC_DIR/bin/pa-vault-sync|g" \
     -e "s|@VAULT@|$PA_VAULT|g" -e "s|@CONFIG@|$PA_VAULT_SYNC_CONFIG|g" \
     "$DEPLOY_DIR/vault-sync/pa-vault-sync.service"
+}
+
+# set_vault_daily_notes FOLDER names the vault copy and its daily-notes folder in vault.env
+# (PA_VAULT_DIR, PA_VAULT_DAILY_NOTES), for the wizard's sync stage. Every other line stays, so a
+# view named since (PA_VAULT_VIEW) is still named after the stage is run again.
+set_vault_daily_notes() {
+  set_env_value "$PA_VAULT_ENV" PA_VAULT_DIR "$PA_VAULT"
+  set_env_value "$PA_VAULT_ENV" PA_VAULT_DAILY_NOTES "$1"
 }
 
 # vault_view prints the view's folder that vault.env names (PA_VAULT_VIEW), as a path in the vault

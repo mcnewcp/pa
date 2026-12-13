@@ -96,9 +96,7 @@ def in_the_vault_copy(paths: set[str], home: Path) -> set[str]:
     """Those of `paths` that are the vault copy, in it, or hold it. The test's home is under /tmp,
     which the nightly job writes; the devbox user's isn't."""
     vault = value("PA_VAULT", home)
-    return {
-        path for path in paths - {"/tmp"} if os.path.commonpath([path, vault]) in (path, vault)
-    }
+    return {path for path in paths - {"/tmp"} if os.path.commonpath([path, vault]) in (path, vault)}
 
 
 # The schedules
@@ -277,7 +275,8 @@ def test_with_no_view_named_the_jobs_write_nothing_in_the_vault_copy(home: Path,
     before = rendered(service, home)
     vault_env = Path(value("PA_VAULT_ENV", home))
     vault_env.parent.mkdir(parents=True)
-    vault_env.write_text(f'PA_VAULT_DIR="{value("PA_VAULT", home)}"\nPA_VAULT_DAILY_NOTES="Daily"\n')
+    vault = value("PA_VAULT", home)
+    vault_env.write_text(f'PA_VAULT_DIR="{vault}"\nPA_VAULT_DAILY_NOTES="Daily"\n')
 
     assert in_the_vault_copy(writable(service, home), home) == set()
     assert rendered(service, home) == before

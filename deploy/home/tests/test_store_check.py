@@ -136,6 +136,44 @@ def test_unreadable_vm_devices_fail_the_share_checks_and_the_check_carries_on(st
     assert "  FAIL  can't read the VMs' devices" in result.stdout
 
 
+def vault_check(stand_ins, vms: list[dict[str, Any]]) -> list[str]:
+    """What check-store.sh, run whole, says of the vault copy when Incus reports `vms`."""
+    stand_ins.answer("incus", "query", "recursion=1", stdout=json.dumps(vms))
+    stand_ins.answer("incus", "query", stdout=json.dumps(vms[0]))
+
+    out = stand_ins.run(Path(LIB).parent / "check-store.sh").stdout
+
+    said = out.split("No VM is shared the vault copy or the headless Sync client's state:\n")[1]
+    return said.splitlines()
+
+
+@pytest.mark.parametrize("shared", ["", "Wiki", "Daily"], ids=["whole", "the view", "the notes"])
+def test_the_store_check_fails_when_a_vm_is_shared_the_vault_copy(stand_ins, shared: str):
+    """Once the copy syncs two-way (#193), a share would be a way back to the owner's devices:
+    the whole copy, the view's folder or any other, and read-only too."""
+    home = stand_ins.home
+    vault = home / ".local" / "share" / "pa-vault"
+    source = vault / shared if shared else vault
+    assistant = {"name": "pa-home", "expanded_devices": the_store(home)}
+    librarian = {
+        "name": "pa-librarian",
+        "expanded_devices": {"lib-view": disk(source, "/srv/pa/view", True)},
+    }
+
+    said = vault_check(stand_ins, [assistant, librarian])
+
+    assert said == [f"  FAIL  pa-librarian is shared {vault} (as {source}, at /srv/pa/view)"]
+
+
+def test_the_store_check_passes_the_vault_copy_when_no_vm_is_shared_it(stand_ins):
+    home = stand_ins.home
+    vms = [{"name": "pa-home", "expanded_devices": the_store(home)}]
+
+    [said] = vault_check(stand_ins, vms)
+
+    assert said.startswith(f"  PASS  no VM is shared {home / '.local' / 'share' / 'pa-vault'}")
+
+
 def test_an_l0_with_no_episodes_yet_skips_the_episode_checks(stand_ins):
     # A fresh data root (#99) has no episodes until the backfill: there's nothing to read or
     # change, which is neither a pass nor a failure.
