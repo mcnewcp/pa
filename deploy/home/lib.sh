@@ -734,6 +734,15 @@ vault_view() {
   )
 }
 
+# vault_view_named: vault.env names a view's folder, whether or not it's one that will do
+# (vault_view), or can't be read. For what must never take a view named badly for none: writing
+# into the copy, or setting its sync up again.
+vault_view_named() {
+  local view
+  view=$(vault_view 2>/dev/null) || return 0
+  [[ -n $view ]]
+}
+
 # vault_view_grant prints the setting that lets a unit write the view's folder (vault_view), and
 # nothing with no view: the one grant the PA's jobs have in the vault copy (the fence, #193). The
 # path is quoted, so a folder's name with a space in it is one path to systemd, and a percent

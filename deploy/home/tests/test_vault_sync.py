@@ -583,11 +583,41 @@ def test_the_wizard_writes_its_pull_only_probe_into_the_copy_only_with_no_view_n
     """The probe proves nothing written on the devbox reaches the owner's devices. With a view
     named the copy syncs two-way, and the probe would reach them."""
     wizard = (DEPLOY / "setup-wizard.sh").read_text()
-    guarded = wizard.index("if [[ -n $(vault_view) ]]; then\n  # Two-way (#193)")
+    guarded = wizard.index("if vault_view_named; then\n  # Two-way (#193)")
     written = wizard.index('>"$probe"')
 
     assert wizard.count('>"$probe"') == 1
     assert guarded < wizard.index("else\n", guarded) < written < wizard.index("\nfi\n", written)
+    assert "$(vault_view)" not in wizard
+
+
+@pytest.mark.parametrize(
+    ("lines", "named"),
+    [
+        ((), False),
+        (('PA_VAULT_VIEW="Wiki view"',), True),
+        (('PA_VAULT_VIEW=""',), True),
+        (('PA_VAULT_VIEW="../pa-home"',), True),
+        (('PA_VAULT_VIEW="Daily"',), True),
+        (('PA_VAULT_VIEW="unclosed',), True),
+    ],
+    ids=["none", "a view", "empty", "climbing out", "the daily notes", "an unreadable vault.env"],
+)
+def test_a_view_that_wont_do_still_counts_as_a_view_named(
+    home: Path, lines: tuple[str, ...], named: bool
+):
+    """What the wizard goes by before it writes into the copy or sets the sync up again: a
+    vault.env that names a view badly is never taken for one that names none."""
+    vault_env(home, *lines)
+
+    result = lib("vault_view_named", home=home)
+
+    assert result.returncode == (0 if named else 1)
+    assert result.stdout == ""
+
+
+def test_no_vault_env_names_no_view(home: Path):
+    assert lib("vault_view_named", home=home).returncode == 1
 
 
 # The check with a view (#193). Everything a check prints can reach an issue, so the stand-in

@@ -935,7 +935,7 @@ pause
 stage "Set up the sync, pull-only"
 if vault_set_up; then
   ok "$PA_VAULT is already set up to sync"
-elif [[ -n $(vault_view) ]]; then
+elif vault_view_named; then
   # A move to two-way left half done: setting the sync up again, pull-only, isn't this stage's
   # to decide.
   printf '  %s✗ vault.env names a view, and %s doesn'"'"'t sync two-way with conflicts merged:%s\n' "$RED" "$PA_VAULT" "$RESET"
@@ -1021,7 +1021,7 @@ else
   SKIPPED+=("the phone's edit didn't reach the devbox in 5 minutes: check deploy/home/check-vault-sync.sh")
 fi
 printf '\n'
-if [[ -n $(vault_view) ]]; then
+if vault_view_named; then
   # Two-way (#193): a file written into the copy would reach the devices, as it now should.
   note "vault.env names a view, so the copy syncs two-way: the pull-only check doesn't apply."
 else
