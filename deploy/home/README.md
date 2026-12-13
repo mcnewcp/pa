@@ -56,6 +56,7 @@ The scripts that both VMs share take `--vm assistant|librarian`, and work on the
 | `check-librarian.sh` | Checks the librarian VM's fences from inside it |
 | `install-vault-sync.sh [--enable]` | Installs Obsidian's headless Sync client at its pinned version on a pinned Node 22, and `pa-vault-sync.service`; `--enable` starts it once the vault is set up in the mode `vault.env` expects: pull-only, or two-way once a view is named ([The vault copy](#the-vault-copy)) |
 | `check-vault-sync.sh` | Checks the vault copy: the pins, the service, the mode it syncs in against the one `vault.env` expects, no VM shared it, the jobs' units fenced to the view's folder, and the daily notes, the copy and the view's folder by counts and times |
+| `spike-vault-two-way.sh [--back \| --findings]` | The two-way Sync spike (#194), run by the owner with the phone and the Mac at hand: fences a scratch folder of its own, proves the fence, syncs two-way, times each change, and goes back to pull-only; `--back` goes back alone ([The two-way spike](#the-two-way-spike)) |
 | `gmail.sh auth\|dry-run …` | Runs `pa gmail` on the devbox: the consent (and re-auth), and the dry run's counts ([Gmail](#gmail)) |
 | `install-backup-drive.sh <UUID>` | Mounts the USB SSD with that filesystem UUID at `/mnt/pa-backup`, at every boot, and makes its `restic/` directory the owner's (needs sudo) |
 | `backup.sh` | Runs `pa backup` on the devbox: one restic snapshot of L0, the wiki's git directory, the private eval directory and the private diagnoses directory, on the USB SSD ([The backup](#the-backup)) |
@@ -471,6 +472,17 @@ The wiki view (v0.14.2) is one folder of the vault copy, which the client carrie
 - **To name a view:** set `PA_VAULT_VIEW`, run `install-schedules.sh`, set the client two-way (`ob sync-config --path ~/.local/share/pa-vault --mode bidirectional --conflict-strategy merge`), then `sudo systemctl restart pa-vault-sync` and `check-vault-sync.sh`.
 - **The way back:** take the `PA_VAULT_VIEW` line out, set the client pull-only (`ob sync-config --path ~/.local/share/pa-vault --mode pull-only`), restart the unit, run `install-schedules.sh` and `check-vault-sync.sh`.
 - **What two-way costs.** Under pull-only nothing done on the devbox reaches the owner's notes. Two-way, a change made in the copy by hand, outside the units, syncs to their devices. The fence covers the PA's jobs, the development session's rules cover a session, and Sync's version history is the way back. `setup-wizard.sh --vault` writes its pull-only probe into the copy only while no view is named.
+
+### The two-way spike
+
+`spike-vault-two-way.sh` is the client's first two-way use on the real vault (#194), before any view is built. The owner runs it in a terminal on the devbox, from the checkout that holds it, with Obsidian open on the phone and the Mac. It starts only from a pull-only copy with no view named, and asks before it changes anything.
+
+- **The scratch folder.** It names `pa-two-way-spike`, a folder of its own, as the view's folder, and refuses if the copy already holds something by that name. Everything it writes there is fixed, fictional text.
+- **The jobs keep their code.** It installs the units with `PA_JOBS_CHECKOUT` set to the checkout the installed units already run, so only their confinement changes, and stops if they run anything else afterwards. A `PA_JOBS_CHECKOUT` the owner gives must name that same checkout, and is taken on its own only when the units don't say which they run.
+- **The fence comes first.** With the Sync unit stopped, a process confined as the capture unit is writes one file in the folder and tries one outside it. That process is `pa-spike-fenced.service`, in `/run/systemd/system`: the installed `pa-capture.service`, word for word, but for what it runs. If it isn't refused by a read-only filesystem, the spike goes back, and the copy never syncs two-way.
+- **The measurements.** The fenced process writes, rewrites in place, replaces by rename and deletes, while the owner ticks boxes on the phone, online and offline. The script times what reaches the copy, and asks the owner what the devices show, taking one of a fixed set of words.
+- **Going back** is its last three stages, and `spike-vault-two-way.sh --back` alone: the unit stopped, the client pull-only, the `PA_VAULT_VIEW` line out, the units installed again, the Sync unit restarted, then the scratch folder deleted on a device and `check-vault-sync.sh`. It's safe to run at any point, and again. A spike that stops part-way prints the same steps to run by hand, and run again it offers to carry on or go back.
+- **The findings** are in `~/.local/state/pa/vault-two-way-spike/`, outside the repository and the copy: `findings` (`key=value`, each a number or one of the script's fixed words) and `findings.md` (the same under the ticket's questions). `--findings` prints them. They hold no name or line of a note, and the script prints none, nor the client's configuration.
 
 ## Gmail
 

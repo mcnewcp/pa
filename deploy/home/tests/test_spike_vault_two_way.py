@@ -11,6 +11,7 @@ import errno
 import getpass
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -158,7 +159,9 @@ def a_scratch_folder_files(home: Path) -> list[str]:
     return sorted(path.name for path in (vault_of(home) / SCRATCH).iterdir())
 
 
-INTRO = "Written on the devbox by the PA's two-way Sync spike (#194). Fictional, and safe to delete."
+INTRO = (
+    "Written on the devbox by the PA's two-way Sync spike (#194). Fictional, and safe to delete."
+)
 ITEMS = (
     "Water the ferns on the landing",
     "Return the borrowed ladder",
@@ -316,7 +319,7 @@ def test_the_spike_parses():
     result = subprocess.run(["bash", "-n", str(SPIKE)], capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
-    assert os.stat(SPIKE).st_mode & stat.S_IXUSR
+    assert SPIKE.stat().st_mode & stat.S_IXUSR
 
 
 # The spike itself, on a stand-in devbox
@@ -879,3 +882,762 @@ def test_a_tick_that_changes_more_of_its_line_than_the_box_still_counts_and_is_t
     assert findings["phone_tick_left_the_rest"] == "yes"
     # The host's next version carries the tick, and writes the line its own way again.
     assert findings["in_place_copy_as_written"] == "yes"
+
+
+# The fence comes first
+
+
+def set_two_way(calls: list[list[str]]) -> list[list[str]]:
+    return [call for call in calls if "bidirectional" in call]
+
+
+def test_the_fenced_process_runs_as_the_capture_unit_is_installed_but_for_what_it_runs(
+    devbox: Devbox,
+):
+    """Its confinement is the installed capture unit's, word for word: nothing restates it."""
+    run = Run(devbox)
+    play(run, the_owner(devbox), to="go ahead")
+    run.until("Press Enter the moment spike-list shows there")
+
+    fenced_unit = (devbox.run_systemd / "pa-spike-fenced.service").read_text().splitlines()
+    capture = (devbox.systemd / "pa-capture.service").read_text().splitlines()
+    run.interrupt()
+
+    lines = zip(fenced_unit, capture, strict=True)
+    differing = [(ours, theirs) for ours, theirs in lines if ours != theirs]
+    assert [theirs.split("=")[0] for _, theirs in differing] == ["Description", "ExecStart"]
+    assert f"ExecStart={SPIKE} --fenced write" in fenced_unit
+    assert f'ReadWritePaths="-{devbox.scratch}"' in fenced_unit
+    assert "ProtectHome=read-only" in fenced_unit
+
+
+def test_the_fence_is_proved_before_anything_syncs_two_way(devbox: Devbox):
+    run = Run(devbox)
+    play(run, the_owner(devbox), to="go ahead")
+    run.until("Press Enter the moment spike-list shows there")
+    sudo = [" ".join(call) for call in devbox.sudo_calls()]
+    run.interrupt()
+
+    stopped = sudo.index("systemctl stop pa-vault-sync.service")
+    probed = sudo.index("systemctl start pa-spike-fenced.service")
+    started = sudo.index("systemctl restart pa-vault-sync.service")
+    assert stopped < probed < started
+    [two_way] = set_two_way(devbox.client_calls())
+    assert two_way == [
+        "sync-config",
+        "--path",
+        str(devbox.vault),
+        "--mode",
+        "bidirectional",
+        "--conflict-strategy",
+        "merge",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("closed_by_its_mode", "attempt"),
+    [(False, "written"), (True, "failed-otherwise")],
+    ids=["it wrote outside", "it was stopped, but not by the fence"],
+)
+def test_a_fence_that_doesnt_hold_sends_the_spike_back_before_the_copy_goes_two_way(
+    devbox: Devbox, closed_by_its_mode: bool, attempt: str
+):
+    """The stand-in confines nothing, so the probe writes outside the folder unless the copy's
+    own mode stops it, which is no fence either."""
+    steps = the_owner(devbox)
+    run = Run(devbox, STAND_IN_FENCE="broken")
+    run.until(steps["go ahead"].prompt)
+    if closed_by_its_mode:
+        devbox.scratch.mkdir()  # install-schedules.sh makes it, and here finds it made
+        devbox.vault.chmod(0o500)
+    try:
+        run.answer(steps["go ahead"].reply)
+        run.until("the fence didn't hold")
+    finally:
+        devbox.vault.chmod(0o700)
+    play(run, {"edit a daily note": steps["edit a daily note"]})
+    status = run.ends()
+
+    assert status == 1
+    findings = devbox.findings()
+    assert findings["fence_wrote_inside"] == "yes"
+    assert findings["fence_outside_attempt"] == attempt
+    assert findings["fence_refused_outside"] == "no"
+    assert set_two_way(devbox.client_calls()) == []
+    assert devbox.is_as_it_was()
+    assert not devbox.scratch.exists()
+    assert findings["back_check_passed"] == "yes"
+    assert "wrapper_accepts_two_way" not in findings
+    assert [path.name for path in devbox.vault.iterdir() if path.name.startswith(".pa")] == []
+
+
+# Where it starts from
+
+
+def changed_nothing(devbox: Devbox) -> bool:
+    return (
+        devbox.sudo_calls() == []
+        and not devbox.spike_dir.exists()
+        and devbox.is_as_it_was()
+        and all("--mode" not in call for call in devbox.client_calls())
+    )
+
+
+def a_view_named(devbox: Devbox) -> None:
+    devbox.vault_env.write_text(devbox.vault_env.read_text() + 'PA_VAULT_VIEW="Stand-in view"\n')
+
+
+def the_scratch_folders_name_taken(devbox: Devbox) -> None:
+    devbox.scratch.mkdir()
+    (devbox.scratch / "stand-in-page.md").write_text("a stand-in line\n")
+
+
+@pytest.mark.parametrize(
+    ("found", "why"),
+    [
+        (a_view_named, "vault.env already names a view"),
+        (the_scratch_folders_name_taken, f"the copy already holds something named {SCRATCH}"),
+        (lambda devbox: devbox.set_up_sync("bidirectional"), "doesn't sync pull-only"),
+        (lambda devbox: devbox.client_config.unlink(), "no sync is set up"),
+        (lambda devbox: (devbox.root / "sync-state").write_text("failed"), "isn't running"),
+        (lambda devbox: (devbox.systemd / "pa-nightly.service").unlink(), "isn't installed"),
+    ],
+    ids=[
+        "a view named",
+        "the scratch name taken",
+        "two-way already",
+        "no sync",
+        "sync stopped",
+        "no units",
+    ],
+)
+def test_the_spike_starts_only_from_a_pull_only_copy_with_no_view_and_changes_nothing_else(
+    devbox: Devbox, found: Callable[[Devbox], object], why: str
+):
+    found(devbox)
+    in_the_copy = sorted(str(path) for path in devbox.vault.rglob("*"))
+    vault_env, config = devbox.vault_env.read_text(), devbox.client_config.exists()
+
+    run = Run(devbox)
+    status = run.ends()
+
+    assert status == 1
+    assert why in run.said
+    assert "To go back" not in run.said
+    assert devbox.sudo_calls() == []
+    assert not devbox.spike_dir.exists()
+    assert sorted(str(path) for path in devbox.vault.rglob("*")) == in_the_copy
+    assert devbox.vault_env.read_text() == vault_env
+    assert devbox.client_config.exists() == config
+    assert all("--mode" not in call for call in devbox.client_calls())
+    for kept_out in KEPT_OUT:
+        assert kept_out not in run.said
+
+
+def test_the_owner_can_decline_before_anything_changes(devbox: Devbox):
+    run = Run(devbox)
+    run.until("for the length of the spike? [y/N]")
+    run.answer("")
+    status = run.ends()
+
+    assert status == 0
+    assert "Nothing was changed." in run.said
+    assert changed_nothing(devbox)
+
+
+# The jobs keep running the code they run
+
+
+def test_the_jobs_units_are_installed_to_run_the_checkout_they_already_run(devbox: Devbox):
+    """The live jobs run the checkout the devbox keeps, not the one that holds the spike."""
+    run = Run(devbox)
+    play(run, the_owner(devbox), to="go ahead")
+    run.until("Press Enter the moment spike-list shows there")
+    jobs, granted = devbox.jobs(), devbox.granted_in_the_copy()
+    run.interrupt()
+
+    assert jobs == [
+        f"ExecStart={devbox.kept_checkout}/deploy/home/capture.sh",
+        f"ExecStart={devbox.kept_checkout}/deploy/home/nightly.sh",
+    ]
+    assert granted == [f'ReadWritePaths="-{devbox.scratch}"'] * 2
+    assert f"the capture and nightly units run {devbox.kept_checkout}, and keep running it" in (
+        run.said
+    )
+
+
+def test_a_checkout_named_that_the_jobs_dont_run_is_refused_before_anything_changes(
+    devbox: Devbox, tmp_path: Path
+):
+    """The spike changes the jobs' confinement, and never the code they run."""
+    other = tmp_path / "another-checkout"
+    shutil.copytree(devbox.kept_checkout, other)
+
+    run = Run(devbox, PA_JOBS_CHECKOUT=str(other))
+    status = run.ends()
+
+    assert status == 1
+    assert f"the capture and nightly units run {devbox.kept_checkout}, not the checkout" in run.said
+    assert changed_nothing(devbox)
+
+
+def test_naming_the_checkout_the_jobs_run_changes_nothing_of_the_spike(devbox: Devbox):
+    run = Run(devbox, PA_JOBS_CHECKOUT=str(devbox.kept_checkout))
+    play(run, the_owner(devbox), to="go ahead")
+    run.until("Press Enter the moment spike-list shows there")
+    jobs = devbox.jobs()
+    run.interrupt()
+
+    assert jobs == [
+        f"ExecStart={devbox.kept_checkout}/deploy/home/capture.sh",
+        f"ExecStart={devbox.kept_checkout}/deploy/home/nightly.sh",
+    ]
+
+
+def test_going_back_takes_the_checkout_named_when_the_units_dont_say(devbox: Devbox):
+    """The way out when a unit is gone or unreadable: the owner names the checkout."""
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="the list is on the Mac")
+    run.until(steps["tick on the phone"].prompt)
+    run.interrupt()
+    (devbox.systemd / "pa-nightly.service").unlink()
+
+    unnamed = Run(devbox, "--back")
+    status = unnamed.ends()
+    back = going_back(devbox, PA_JOBS_CHECKOUT=str(devbox.kept_checkout))
+
+    assert status == 1
+    assert "name it, PA_JOBS_CHECKOUT=/path/to/it" in unnamed.said
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+    assert devbox.check().returncode == 0
+
+
+# Going back
+
+
+def test_a_spike_interrupted_says_how_to_go_back_by_hand(devbox: Devbox):
+    run = Run(devbox)
+    play(run, the_owner(devbox), to="tick on the phone")
+    run.until("Press Enter the moment it reads Version 2")
+
+    status = run.interrupt()
+
+    assert status == 130
+    assert devbox.sync_mode() == "bidirectional"
+    by_hand = run.said[run.said.index("The spike stopped.") :]
+    deploy, vault = DEPLOY, devbox.vault
+    for line in (
+        f"{SPIKE} --back",
+        "sudo systemctl stop pa-vault-sync.service",
+        f"{devbox.home}/.local/share/pa/vault-sync/bin/ob sync-config --path {vault} "
+        "--mode pull-only >/dev/null",
+        f"sed -i '/^PA_VAULT_VIEW=/d' {devbox.vault_env}",
+        f"PA_JOBS_CHECKOUT={devbox.kept_checkout} {deploy}/install-schedules.sh",
+        f"sudo rm -f {devbox.run_systemd}/pa-spike-fenced.service && sudo systemctl daemon-reload",
+        f"{deploy}/install-vault-sync.sh",
+        f"{deploy}/check-vault-sync.sh",
+        f"delete the folder {SCRATCH} on the Mac or the phone",
+    ):
+        assert line in by_hand, line
+    steps = [by_hand.index(line) for line in ("systemctl stop", "--mode pull-only", "sed -i")]
+    assert steps == sorted(steps)
+
+
+def going_back(devbox: Devbox, **env: str) -> Run:
+    """`--back`, with the owner deleting the scratch folder and editing a daily note if asked."""
+    owner = the_owner(devbox)
+    run = Run(devbox, "--back", **env)
+    if devbox.scratch.exists() and "sync_unit_running_two_way" in devbox.findings():
+        play(run, {"delete the scratch folder": owner["delete the scratch folder"]})
+    play(run, {"edit a daily note": owner["edit a daily note"]})
+    run.ends()
+    return run
+
+
+INTERRUPTED_AT = (
+    "go ahead",
+    "the list is on the Mac",
+    "the replacement is whole",
+    "ticked offline",
+    "ticked while the devbox is behind",
+    "Sync's activity",
+)
+
+
+@pytest.mark.parametrize("last_answer", INTERRUPTED_AT)
+def test_going_back_works_from_wherever_the_spike_stopped(devbox: Devbox, last_answer: str):
+    before = devbox.outside_the_scratch_folder()
+    steps = the_owner(devbox)
+    following = list(steps)[list(steps).index(last_answer) + 1]
+    run = Run(devbox)
+    play(run, steps, to=last_answer)
+    run.until(steps[following].prompt)
+    assert run.interrupt() == 130
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+    assert not devbox.scratch.exists()
+    assert devbox.check().returncode == 0
+    assert devbox.findings()["back_check_passed"] == "yes"
+    assert devbox.outside_the_scratch_folder() == {
+        **before,
+        "Daily/2026-10-01.md": "a stand-in note, edited\n",
+    }
+    assert "The spike stopped." not in back.said
+
+
+def test_going_back_again_changes_nothing_and_passes_again(devbox: Devbox):
+    the_spike(devbox)
+
+    again = going_back(devbox)
+
+    assert again.status == 0, again.said
+    assert devbox.is_as_it_was()
+    assert devbox.check().returncode == 0
+
+
+def test_going_back_with_no_spike_begun_leaves_the_spike_to_run(devbox: Devbox):
+    back = going_back(devbox)
+
+    run = the_spike(devbox)
+
+    assert back.status == 0, back.said
+    assert run.status == 0, run.said
+    assert devbox.findings()["host_write_reached_phone"] == "yes"
+    assert devbox.is_as_it_was()
+
+
+@pytest.mark.parametrize(
+    "failing",
+    ["systemctl stop pa-vault-sync.service", "install -m 0644", "restart pa-vault-sync.service"],
+)
+def test_going_back_that_fails_at_a_step_says_how_to_finish_by_hand_and_can_be_run_again(
+    devbox: Devbox, failing: str
+):
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="the list is on the Mac")
+    run.until(steps["tick on the phone"].prompt)
+    run.interrupt()
+
+    failed = Run(devbox, "--back", STAND_IN_SUDO_FAILS=failing)
+    status = failed.ends()
+    back = going_back(devbox)
+
+    assert status == 1
+    assert "failed: " in failed.said
+    assert f"{SPIKE} --back" in failed.said[failed.said.index("The spike stopped.") :]
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+    assert devbox.check().returncode == 0
+
+
+def test_going_back_leaves_a_view_that_isnt_the_spikes_alone(devbox: Devbox):
+    """Once a real view is named (#183), `--back` isn't the way back from it."""
+    a_view_named(devbox)
+    devbox.set_up_sync("bidirectional")
+    vault_env = devbox.vault_env.read_text()
+
+    run = Run(devbox, "--back")
+    status = run.ends()
+
+    assert status == 1
+    assert "a view that isn't the spike's scratch folder" in run.said
+    assert devbox.vault_env.read_text() == vault_env
+    assert devbox.sync_mode() == "bidirectional"
+    assert devbox.sudo_calls() == []
+    assert "Stand-in" not in run.said
+
+
+def test_the_owner_can_leave_deleting_the_scratch_folder_and_the_daily_note_for_later(
+    devbox: Devbox,
+):
+    steps = the_owner(devbox)
+    steps["delete the scratch folder"] = Step("Press Enter once you've deleted it", "s")
+    steps["edit a daily note"] = Step("Press Enter once you've edited it", "s")
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    assert findings["scratch_delete_arrived"] == "skipped"
+    assert findings["daily_note_edit_arrived"] == "skipped"
+    assert "scratch_files_left" not in findings
+    # Still on the devices, so still in the copy: only a device's deletion takes it out of both.
+    assert devbox.scratch.is_dir()
+    assert devbox.is_as_it_was()
+    assert devbox.check().returncode == 0
+
+
+def test_a_deletion_that_doesnt_arrive_leaves_the_scratch_folder_and_says_so(devbox: Devbox):
+    steps = the_owner(devbox)
+    steps["delete the scratch folder"] = Step("Press Enter once you've deleted it")
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    assert findings["scratch_delete_arrived"] == "no"
+    assert findings["scratch_files_left"] == "2"
+    assert devbox.scratch.is_dir()
+
+
+def test_what_sync_left_behind_in_the_scratch_folder_is_counted_and_removed(devbox: Devbox):
+    """The device's deletion takes what Sync carried. Anything else there is the spike's own."""
+    steps = the_owner(devbox)
+
+    def deleted_on_a_device() -> None:
+        (devbox.scratch / LIST).unlink()
+        (devbox.scratch / KEPT).unlink()
+        (devbox.scratch / "spike-list (Conflicted copy).md").write_text("left by a merge\n")
+
+    steps["delete the scratch folder"].first = deleted_on_a_device
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    assert devbox.findings()["scratch_files_left"] == "1"
+    assert not devbox.scratch.exists()
+
+
+# Carrying on
+
+
+def test_a_spike_run_again_carries_on_with_what_isnt_measured_yet(devbox: Devbox):
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="the replacement is whole")
+    run.until(steps["ticked offline"].prompt)
+    run.interrupt()
+    measured = devbox.findings()
+
+    again = Run(devbox)
+    again.until("Type one of them:")
+    again.answer("continue")
+    rest = list(steps)[list(steps).index("ticked offline") :]
+    play(again, {name: steps[name] for name in rest})
+    status = again.ends()
+
+    assert status == 0, again.said
+    findings = devbox.findings()
+    assert {key: findings[key] for key in measured} == measured
+    assert findings["offline_merge_in_copy"] == "both"
+    assert findings["back_check_passed"] == "yes"
+    assert re.findall(r"\(--fenced ([a-z-]+)\)", again.said) == [
+        "publish",
+        "publish-again",
+        "delete",
+        "clear",
+    ]
+    assert steps["tick on the phone"].prompt not in again.said
+    assert devbox.is_as_it_was()
+
+
+def test_a_spike_run_again_can_go_straight_back(devbox: Devbox):
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="the list is on the Mac")
+    run.until(steps["tick on the phone"].prompt)
+    run.interrupt()
+
+    again = Run(devbox)
+    again.until("Type one of them:")
+    again.answer("back")
+    play(again, {name: steps[name] for name in ("delete the scratch folder", "edit a daily note")})
+    status = again.ends()
+
+    assert status == 0, again.said
+    assert devbox.is_as_it_was()
+    assert "phone_tick_came_back" not in devbox.findings()
+
+
+# What the merges left, and what never arrived
+
+
+def the_phones_side_alone(devbox: Devbox) -> None:
+    """The phone's file replaced the host's rewrite: its tick, on the version it had."""
+    (devbox.scratch / LIST).write_text(the_list(3, ticked=(1, 2)))
+
+
+def a_conflict_copy(devbox: Devbox) -> None:
+    """The host's rewrite stands, and the phone's side is a second file."""
+    copy = devbox.scratch / "spike-list (Conflicted copy pa-devbox 202612141030).md"
+    copy.write_text(the_list(3, ticked=(1, 2)))
+
+
+def both_sides_and_a_line_of_neither(devbox: Devbox) -> None:
+    tick(devbox.scratch, 2)
+    page = devbox.scratch / LIST
+    page.write_text(page.read_text() + "- [ ] Wind the tower clockWind ^spike\n")
+
+
+@pytest.mark.parametrize(
+    ("back_online", "owner_saw", "expected"),
+    [
+        (the_phones_side_alone, "tick", ("yes", "phone", "0", "0")),
+        (lambda devbox: None, "host", ("no", "host", "0", "0")),
+        (a_conflict_copy, "conflict-copy", ("no", "host", "0", "1")),
+        (both_sides_and_a_line_of_neither, "other", ("yes", "both", "1", "0")),
+    ],
+    ids=["the phone's side", "the host's side", "a conflict copy", "a mangled line"],
+)
+def test_what_an_offline_ticks_merge_left_is_told_apart_in_fixed_words_and_counts(
+    devbox: Devbox,
+    back_online: Callable[[Devbox], object],
+    owner_saw: str,
+    expected: tuple[str, str, str, str],
+):
+    steps = the_owner(devbox)
+    steps["back online"].first = lambda: back_online(devbox)
+    steps["what the phone shows"].reply = owner_saw
+    # Whatever came of it, the copy is brought to both sides for the stage that follows.
+    steps["ticked while the devbox is behind"].first = lambda: (devbox.scratch / LIST).write_text(
+        the_list(5, items=5, ticked=(1, 2, 3))
+    )
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    assert expected == (
+        findings["offline_tick_came_back"],
+        findings["offline_merge_in_copy"],
+        findings["offline_other_lines_in_copy"],
+        findings["offline_extra_files_in_copy"],
+    )
+    assert findings["offline_merge_on_phone"] == owner_saw
+    assert ("offline_tick_came_back_seconds" in findings) == (expected[0] == "yes")
+    assert devbox.is_as_it_was()
+
+
+def test_a_merge_by_the_client_itself_that_keeps_one_side_is_told_apart_too(devbox: Devbox):
+    """The devbox held a rewrite it hadn't sent: here the client sends it over the tick."""
+    steps = the_owner(devbox)
+    steps["ticked while the devbox is behind"].first = None
+    steps["what the phone shows then"].reply = "host"
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    assert findings["unsynced_tick_came_back"] == "no"
+    assert findings["unsynced_merge_in_copy"] == "host"
+    assert findings["unsynced_merge_on_phone"] == "host"
+    assert findings["offline_merge_in_copy"] == "both"
+
+
+def test_what_never_shows_on_a_device_or_arrives_in_the_copy_is_a_no_with_no_time(
+    devbox: Devbox,
+):
+    steps = the_owner(devbox)
+    steps["the list shows on the phone"].reply = "n"
+    steps["the list is on the Mac"].reply = "n"
+    steps["tick on the phone"].first = None
+    steps["the deleted file leaves"].reply = "n"
+    steps["edit a daily note"].first = None
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    for key in (
+        "host_write_reached_phone",
+        "host_write_reached_mac",
+        "phone_tick_came_back",
+        "host_delete_left_phone",
+        "daily_note_edit_arrived",
+    ):
+        assert findings[key] == "no", key
+        assert f"{key}_seconds" not in findings, key
+    assert devbox.is_as_it_was()
+
+
+def test_a_file_the_client_touched_though_the_host_left_it_alone_is_found(devbox: Devbox):
+    steps = the_owner(devbox)
+    steps["the deleted file leaves"].first = lambda: os.utime(devbox.scratch / KEPT, (1, 1))
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    assert devbox.findings()["unchanged_file_left_alone"] == "no"
+
+
+def test_a_change_outside_the_scratch_folder_while_two_way_is_counted(devbox: Devbox):
+    """Whoever made it. The owner's own edits count too, and the findings say so."""
+    steps = the_owner(devbox)
+
+    def changed_outside() -> None:
+        (devbox.vault / "Stand-in folder" / "stand-in-page.md").write_text("another line\n")
+        (devbox.vault / "Stand-in folder" / "a new stand-in page.md").write_text("new\n")
+        (devbox.vault / ".obsidian" / "app.json").unlink()
+
+    steps["stray files"].first = changed_outside
+    steps["Sync's activity"].reply = "something"
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    assert (
+        findings["outside_files_two_way"],
+        findings["outside_bytes_two_way"],
+        findings["outside_added_two_way"],
+        findings["outside_removed_two_way"],
+        findings["outside_changed_two_way"],
+    ) == ("3", "33", "1", "1", "1")
+    assert findings["outside_changed_after_back"] == "1"
+    assert findings["device_activity_outside_scratch"] == "something"
+
+
+# The owner's answers, and what the spike says and keeps
+
+
+def test_an_answer_is_one_of_the_fixed_words_and_nothing_typed_is_kept(devbox: Devbox):
+    steps = the_owner(devbox)
+    typed = "the ladder, as in my note about the stand-in roofer"
+    run = Run(devbox)
+    play(run, steps, to="the list shows on the phone")
+    run.until(steps["the kept file is there too"].prompt)
+    run.answer(typed)
+    run.until("y or n")
+    following = list(steps)[list(steps).index("the kept file is there too") :]
+    play(run, {name: steps[name] for name in following}, to="back online")
+    run.until(steps["what the phone shows"].prompt)
+    run.answer(typed)
+    run.until("that isn't one of them")
+    following = list(steps)[list(steps).index("what the phone shows") :]
+    play(run, {name: steps[name] for name in following})
+    status = run.ends()
+
+    assert status == 0, run.said
+    findings = devbox.findings()
+    assert findings["first_file_reached_phone"] == "yes"
+    assert findings["offline_merge_on_phone"] == "both"
+    for kept in devbox.spike_dir.iterdir():
+        assert "roofer" not in kept.read_text(), kept.name
+
+
+def test_every_finding_is_a_number_or_a_fixed_word(devbox: Devbox):
+    the_spike(devbox)
+
+    for key, value in devbox.findings().items():
+        assert re.fullmatch(r"[a-z_]+", key), key
+        assert re.fullmatch(r"\d+|[a-z]+(-[a-z]+)*", value), key
+
+
+def test_the_spike_prints_and_keeps_no_name_or_line_of_the_vault_copy_nor_the_clients_setup(
+    devbox: Devbox,
+):
+    """Counts, sizes, times, and yes or no: whatever a check prints can reach an issue."""
+    steps = the_owner(devbox)
+    run = Run(devbox)
+    play(run, steps, to="go ahead")
+    run.until("A file the host writes")
+    kept_meanwhile = {path.name: path.read_text() for path in devbox.spike_dir.iterdir()}
+    following = list(steps)[list(steps).index("the list shows on the phone") :]
+    play(run, {name: steps[name] for name in following})
+    status = run.ends()
+
+    assert status == 0, run.said
+    kept = {path.name: path.read_text() for path in devbox.spike_dir.iterdir()}
+    assert sorted(kept) == ["findings", "findings.md", "state"]
+    assert sorted(kept_meanwhile) == ["findings", "outside-before", "state"]
+    for text in (run.said, *kept.values(), *kept_meanwhile.values()):
+        for kept_out in (*KEPT_OUT, "0123abcd", "app.json"):
+            assert kept_out not in text, kept_out
+    # What it keeps of the copy's files while it runs: a digest of each path, a size and a time.
+    assert all(
+        re.fullmatch(r"[0-9a-f]{64} \d+ \d+", line)
+        for line in kept_meanwhile["outside-before"].splitlines()
+    )
+    assert stat.S_IMODE(devbox.spike_dir.stat().st_mode) == 0o700
+
+
+def test_the_findings_are_kept_under_the_tickets_questions_for_the_research_note(
+    devbox: Devbox,
+):
+    the_spike(devbox)
+
+    report = (devbox.spike_dir / "findings.md").read_text()
+    headings = [line.removeprefix("## ") for line in report.splitlines() if line.startswith("## ")]
+    assert headings[0].startswith("The fence")
+    assert [heading[:2] for heading in headings[1:]] == [
+        *("1.", "2.", "3.", "3,", "4.", "5.", "6.", "7.", "8."),
+    ]
+    listed = [line for line in report.splitlines() if line.startswith("- ")]
+    # Every finding is under a question, with its time beside it.
+    findings = devbox.findings()
+    timed = [key for key in findings if key.endswith("_seconds")]
+    assert len(listed) == 2 + len(findings) - len(timed)
+    assert sum(bool(re.search(r", after \d+ seconds$", line)) for line in listed) == len(timed)
+    assert "not measured" not in report.replace("`not measured` means", "")
+    assert "- It wrote a file inside the scratch folder: yes" in listed
+    assert "- What the copy held then (both, phone, host, neither): both" in listed
+
+    shown = subprocess.run(
+        [str(SPIKE), "--findings"], capture_output=True, text=True, env=devbox.env, check=False
+    )
+    assert shown.returncode == 0
+    assert report in shown.stdout
+
+
+def test_findings_before_any_spike_say_there_are_none(devbox: Devbox):
+    shown = subprocess.run(
+        [str(SPIKE), "--findings"], capture_output=True, text=True, env=devbox.env, check=False
+    )
+
+    assert shown.returncode == 0
+    assert "No findings yet" in shown.stdout
+    assert not devbox.spike_dir.exists()
+
+
+def test_an_unknown_option_is_refused_with_the_usage(devbox: Devbox):
+    result = subprocess.run(
+        [str(SPIKE), "--forward"], capture_output=True, text=True, env=devbox.env, check=False
+    )
+
+    assert result.returncode == 2
+    assert "usage: spike-vault-two-way.sh [--back | --findings]" in result.stderr
+    assert changed_nothing(devbox)
+
+
+def stages_in(function: str) -> int:
+    body = re.search(rf"^{function}\(\) {{\n(.*?)^}}", SPIKE.read_text(), re.M | re.S)
+    assert body, f"no {function} in the spike"
+    return len(re.findall(r'^\s*stage "', body.group(1), re.M))
+
+
+def test_the_progress_line_counts_every_stage_it_shows(devbox: Devbox):
+    """As the wizard's: the spike never reads "Stage 14/13"."""
+    text = SPIKE.read_text()
+    whole = re.search(r"^whole_spike\(\) {\n(.*?)^}", text, re.M | re.S)
+    assert whole
+    forward = re.findall(r"^  (stage_\w+)$", whole.group(1), re.M)
+
+    assert all(stages_in(function) == 1 for function in forward)
+    assert f"SPIKE_STAGES={len(forward)}\n" in text
+    assert f"BACK_STAGES={stages_in('back_stages')}\n" in text
+    run = the_spike(devbox)
+    total = len(forward) + stages_in("back_stages")
+    assert re.findall(r"Stage (\d+)/(\d+)", run.said) == [
+        (str(index), str(total)) for index in range(1, total + 1)
+    ]
+
+
+def test_a_spike_that_ran_isnt_run_over_its_findings(devbox: Devbox):
+    the_spike(devbox)
+    findings = (devbox.spike_dir / "findings").read_text()
+    calls = len(devbox.sudo_calls())
+
+    again = Run(devbox)
+    status = again.ends()
+
+    assert status == 1
+    assert "the spike already ran, and went back" in again.said
+    assert "To go back" not in again.said
+    assert (devbox.spike_dir / "findings").read_text() == findings
+    assert len(devbox.sudo_calls()) == calls

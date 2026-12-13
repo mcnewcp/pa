@@ -217,8 +217,8 @@ finish() {
 # 4. Goes back: pull-only again, no view named, the units as they were, check-vault-sync.sh.
 #
 # The capture and nightly units keep running the code they run today: the checkout their
-# installed units name, or the one PA_JOBS_CHECKOUT names. Only their confinement is rendered
-# from this checkout.
+# installed units name (PA_JOBS_CHECKOUT, if given, must name the same one, and is taken on its
+# own only when the units don't say). Only their confinement is rendered from this checkout.
 #
 # It prints counts, sizes, times, and yes or no: never a name or a line of a file in the vault
 # copy but its own, and never the client's configuration. Where only the owner can see an answer
@@ -229,7 +229,7 @@ finish() {
 # Going back is safe to run at any point, and again: each step looks at how things are. A step
 # that fails stops the spike and says how to go back by hand.
 
-# The checkout the jobs run, if the owner names one (lib.sh would default it to this one).
+# The checkout the owner says the jobs run, if they name one (lib.sh defaults it to this one).
 GIVEN_JOBS_CHECKOUT=${PA_JOBS_CHECKOUT:-}
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -688,20 +688,23 @@ jobs_run() {
 }
 
 # keep_the_jobs_checkout points PA_JOBS_CHECKOUT at the checkout whose code the capture and
-# nightly units run today, for every install-schedules.sh the spike runs: the one the owner
-# names, or else the one the installed units name. So the spike changes their confinement, and
-# never their code.
+# nightly units run today, for every install-schedules.sh the spike runs: the one the installed
+# units name. So the spike changes their confinement, and never their code. A checkout the
+# owner names must be that one, and is taken on its own only when the units don't say.
 keep_the_jobs_checkout() {
   local capture nightly
-  JOBS=$GIVEN_JOBS_CHECKOUT
-  if [[ -z $JOBS ]]; then
-    capture=$(sed -n 's|^ExecStart=\(/.*\)/deploy/home/capture\.sh$|\1|p' \
-      "$PA_SYSTEMD_DIR/pa-capture.service" 2>/dev/null) || true
-    nightly=$(sed -n 's|^ExecStart=\(/.*\)/deploy/home/nightly\.sh$|\1|p' \
-      "$PA_SYSTEMD_DIR/$PA_NIGHTLY_SERVICE" 2>/dev/null) || true
-    [[ -n $capture && $capture == "$nightly" ]] ||
-      stop "can't tell which checkout the capture and nightly units run (are they installed?): name it, PA_JOBS_CHECKOUT=/path/to/it"
+  capture=$(sed -n 's|^ExecStart=\(/.*\)/deploy/home/capture\.sh$|\1|p' \
+    "$PA_SYSTEMD_DIR/pa-capture.service" 2>/dev/null) || true
+  nightly=$(sed -n 's|^ExecStart=\(/.*\)/deploy/home/nightly\.sh$|\1|p' \
+    "$PA_SYSTEMD_DIR/$PA_NIGHTLY_SERVICE" 2>/dev/null) || true
+  if [[ -n $capture && $capture == "$nightly" ]]; then
+    [[ -z $GIVEN_JOBS_CHECKOUT || $GIVEN_JOBS_CHECKOUT -ef $capture ]] ||
+      stop "the capture and nightly units run $capture, not the checkout PA_JOBS_CHECKOUT names: the spike leaves their code as it is"
     JOBS=$capture
+  elif [[ -n $GIVEN_JOBS_CHECKOUT ]]; then
+    JOBS=$GIVEN_JOBS_CHECKOUT
+  else
+    stop "can't tell which checkout the capture and nightly units run (are they installed?): name it, PA_JOBS_CHECKOUT=/path/to/it"
   fi
   export PA_JOBS_CHECKOUT=$JOBS
 }
@@ -876,7 +879,11 @@ spike_ends() {
 # The findings, under the ticket's questions
 
 render_findings() {
-  local key label value seconds started finished
+  local key label value started finished
+  local -A found=()
+  while IFS='=' read -r key value; do
+    found[$key]=$value
+  done <"$SPIKE_FINDINGS"
   started=$(remembered started) finished=$(remembered finished)
   printf '# Two-way Sync spike (#194): findings\n\n'
   printf 'Recorded on the devbox by `deploy/home/spike-vault-two-way.sh`. Each value is a number or one of\n'
@@ -889,8 +896,8 @@ render_findings() {
       printf '\n## %s\n\n' "$label"
       continue
     fi
-    value=$(finding "$key") seconds=$(finding "${key}_seconds")
-    printf -- '- %s: %s%s\n' "$label" "${value:-not measured}" "${seconds:+, after $seconds seconds}"
+    value=${found[${key}_seconds]:-}
+    printf -- '- %s: %s%s\n' "$label" "${found[$key]:-not measured}" "${value:+, after $value seconds}"
   done <<'FINDINGS'
 |The fence: a process confined as pa-capture.service is installed
 fence_wrote_inside|It wrote a file inside the scratch folder
@@ -1329,6 +1336,12 @@ back_stages() {
     bad "no daily note changed in the copy in $SPIKE_WAIT seconds"
   fi
   rm -f "$SPIKE_BEFORE"
+  if [[ -z $(remembered started) ]]; then
+    # No spike had begun, so these are no spike's findings, and the spike is still to run.
+    rm -rf -- "$SPIKE_DIR"
+    ok "no spike had begun: nothing is kept of this"
+    return
+  fi
   remember finished "$(date +%s)"
   show_findings
 }
