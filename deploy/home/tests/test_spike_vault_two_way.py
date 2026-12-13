@@ -8,9 +8,18 @@ gives them, and the spike on the devbox is the fence's test under systemd."""
 from __future__ import annotations
 
 import errno
+import getpass
+import json
 import os
+import select
+import shutil
+import signal
 import stat
 import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -248,12 +257,33 @@ def test_a_publish_carries_no_tick_from_a_line_that_isnt_an_items_own(home: Path
     scratch = a_scratch_folder(home)
     fenced(home, "write")
     (scratch / LIST).write_text(
-        the_list(1) + "- [x] a line typed on a device ^spike-2\n    - [x] an indented note\n"
+        the_list(1) + "- [x] a line typed on a device\n    - [x] an indented note\n"
     )
 
     fenced(home, "publish")
 
     assert (scratch / LIST).read_text() == the_list(4, items=4)
+
+
+def tick_as_a_plugin_would(scratch: Path, number: int) -> None:
+    """A device ticks an item, and a task plugin there stamps the line with the day."""
+    tick(scratch, number)
+    page = scratch / LIST
+    block = f" ^spike-{number}\n"
+    page.write_text(page.read_text().replace(block, f" ✅ 2026-12-14{block}"))
+
+
+def test_a_publish_knows_a_ticked_item_by_its_block_id_whatever_else_a_device_did_to_the_line(
+    home: Path,
+):
+    """As the collector will: a task plugin on a device may stamp a ticked line with the day."""
+    scratch = a_scratch_folder(home)
+    fenced(home, "write")
+    tick_as_a_plugin_would(scratch, 2)
+
+    fenced(home, "publish")
+
+    assert (scratch / LIST).read_text() == the_list(4, items=4, ticked=(2,))
 
 
 def test_the_host_deletes_one_file_and_clears_the_two_no_device_should_get(home: Path):
@@ -287,3 +317,565 @@ def test_the_spike_parses():
 
     assert result.returncode == 0, result.stderr
     assert os.stat(SPIKE).st_mode & stat.S_IXUSR
+
+
+# The spike itself, on a stand-in devbox
+
+STAND_IN_CLIENT = """\
+import json, os, sys
+argv = sys.argv[1:]
+if argv[:1] == ["--version"]:
+    print("v" + os.environ.get("STAND_IN_NODE_VERSION", ""))
+    sys.exit()
+argv = argv[1:]  # the client's cli.js
+with open(os.environ["CLIENT_CALLS"], "a") as calls:
+    calls.write(json.dumps(argv) + "\\n")
+if argv[:1] == ["--version"]:
+    print(os.environ.get("STAND_IN_CLIENT_VERSION", ""))
+    sys.exit()
+stored = os.environ["STAND_IN_CLIENT_CONFIG"]
+if argv[0] != "sync-config":
+    sys.exit(f"the stand-in client doesn't run {argv[0]}")
+if not os.path.exists(stored):
+    print(f"No sync configuration found for {argv[argv.index('--path') + 1]}", file=sys.stderr)
+    sys.exit(3)
+with open(stored) as source:
+    config = json.load(source)
+if "--mode" in argv:
+    mode = argv[argv.index("--mode") + 1]
+    # As the client stores it: a two-way vault has no mode.
+    config.pop("syncMode", None)
+    if mode != "bidirectional":
+        config["syncMode"] = mode
+if "--conflict-strategy" in argv:
+    config["conflictStrategy"] = argv[argv.index("--conflict-strategy") + 1]
+with open(stored, "w") as out:
+    json.dump(config, out)
+if "--json" in argv:
+    print(json.dumps({**config, "syncMode": config.get("syncMode") or "bidirectional"}, indent=2))
+else:
+    print("Configuration updated:")
+    print(f"  Vault: {config['vaultName']} ({config['vaultId']})")
+"""
+
+# `sudo` on the stand-in devbox: it records the call, as conftest's stand-ins do, and plays
+# systemd for the two units the spike starts and stops. The Sync unit runs only if its runner
+# accepts the vault's setup, as the real one does. The fenced unit's process is run with no
+# fence, and for the probe the stand-in says what a fence that holds ($STAND_IN_FENCE) makes of
+# it: a write outside refused.
+STAND_IN_SUDO = """\
+import json, os, shlex, shutil, subprocess, sys
+argv = sys.argv[1:]
+root, home = os.environ["STAND_IN_ROOT"], os.environ["HOME"]
+with open(os.environ["CALLS"], "a") as calls:
+    calls.write(json.dumps(argv) + "\\n")
+fails = os.environ.get("STAND_IN_SUDO_FAILS")
+if fails and fails in " ".join(argv):
+    sys.exit(1)
+inside = lambda path: os.path.abspath(path).startswith(root + "/")
+if argv[0] == "install" and inside(argv[-1]):
+    shutil.copyfile(argv[-2], argv[-1])
+elif argv[0] == "cmp":
+    sys.exit(subprocess.run(argv).returncode if inside(argv[-1]) else 1)
+elif argv[0] == "rm":
+    for path in argv[1:]:
+        if inside(path) and os.path.exists(path):
+            os.unlink(path)
+elif argv[0] == "systemctl" and argv[1] in ("start", "stop", "restart"):
+    unit = argv[2]
+    if unit == "pa-vault-sync.service":
+        state = "inactive"
+        if argv[1] != "stop":
+            runner = os.path.join(home, ".local/share/pa/vault-sync/bin/pa-vault-sync")
+            vault = os.path.join(home, ".local/share/pa-vault")
+            accepted = subprocess.run([runner, "check", vault], capture_output=True)
+            state = "active" if accepted.returncode == 0 else "failed"
+        with open(os.path.join(root, "sync-state"), "w") as out:
+            out.write(state)
+        sys.exit(0 if state != "failed" else 1)
+    if unit == "pa-spike-fenced.service":
+        with open(os.path.join(os.environ["PA_SPIKE_UNIT_DIR"], unit)) as text:
+            [command] = [line for line in text.read().splitlines() if line.startswith("ExecStart=")]
+        command = shlex.split(command.removeprefix("ExecStart="))
+        status = subprocess.run(command).returncode
+        if command[-1] == "probe" and os.environ.get("STAND_IN_FENCE", "holds") == "holds":
+            status = {66: 0, 67: 65}.get(status, status)
+        with open(os.path.join(root, "fenced-status"), "w") as out:
+            out.write(str(status))
+        sys.exit(0 if status == 0 else 1)
+"""
+
+STAND_IN_SYSTEMCTL = """\
+import os, sys
+argv = sys.argv[1:]
+root, home = os.environ["STAND_IN_ROOT"], os.environ["HOME"]
+def read(name, default):
+    path = os.path.join(root, name)
+    return open(path).read().strip() if os.path.exists(path) else default
+if argv[0] == "is-active":
+    sys.exit(0 if read("sync-state", "inactive") == "active" else 3)
+if argv[0] == "show":
+    unit, prop = argv[1], argv[argv.index("-p") + 1]
+    runner = os.path.join(home, ".local/share/pa/vault-sync/bin/pa-vault-sync")
+    vault = os.path.join(home, ".local/share/pa-vault")
+    print({
+        "ActiveState": read("sync-state", "inactive"),
+        "ActiveEnterTimestamp": "Mon 2026-10-26 03:00:00 CDT",
+        "NRestarts": "0",
+        "ExecStart": f"{{ path={runner} ; argv[]={runner} run {vault} ; }}",
+        "ExecMainStatus": read("fenced-status", "0"),
+    }[prop])
+"""
+
+# What no line the spike prints, and no file it keeps, may hold: the names and lines of the
+# stand-in vault's files, the daily-notes folder aside (a path the check prints), and the
+# remote vault's name, which the client's configuration holds.
+KEPT_OUT = ("Stand-in", "stand-in", "2026-10-01")
+UNITS = ("pa-capture.service", "pa-capture.timer", "pa-nightly.service", "pa-nightly.timer")
+SERVICES = ("pa-capture.service", "pa-nightly.service")
+CONTINUE = "Press Enter to continue"
+
+
+def executable(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+class Devbox:
+    """A devbox as the wizard leaves it and #193 found it, in a temporary home: the vault copy
+    syncing pull-only with no view named, the client installed at its pins (a stand-in), the
+    Sync unit running, and the schedules' units installed to run another checkout's code, the
+    one the devbox keeps."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.home = root / "home"
+        self.home.mkdir(exist_ok=True)
+        self.vault = vault_of(self.home)
+        self.scratch = self.vault / SCRATCH
+        self.systemd = root / "systemd"
+        self.run_systemd = root / "run-systemd"
+        self.kept_checkout = root / "kept-checkout"
+        self.client_config = root / "client-config.json"
+        self.vault_env = self.home / ".config" / "pa" / "vault.env"
+        self.spike_dir = self.home / ".local" / "state" / "pa" / "vault-two-way-spike"
+        self.env = {
+            "HOME": str(self.home),
+            "USER": getpass.getuser(),
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "CALLS": str(root / "calls"),
+            "CLIENT_CALLS": str(root / "client-calls"),
+            "STAND_IN_ROOT": str(root),
+            "STAND_IN_CLIENT_CONFIG": str(self.client_config),
+            "PA_SYSTEMD_DIR": str(self.systemd),
+            "PA_SPIKE_UNIT_DIR": str(self.run_systemd),
+            "PA_SPIKE_WAIT": "2",
+            "PA_SPIKE_POLL": "0.05",
+            "PA_SPIKE_SETTLE": "0",
+        }
+        self.env["STAND_IN_NODE_VERSION"] = self.lib('printf %s "$PA_NODE_VERSION"')
+        self.env["STAND_IN_CLIENT_VERSION"] = self.lib('printf %s "$PA_VAULT_SYNC_VERSION"')
+        self._the_vault_copy()
+        self._the_client()
+        self._the_schedules()
+        for name, stand_in in (("sudo", STAND_IN_SUDO), ("systemctl", STAND_IN_SYSTEMCTL)):
+            executable(root / "bin" / name, f"#!{sys.executable}\n{stand_in}")
+        executable(root / "bin" / "incus", "#!/bin/sh\necho '[]'\n")
+        executable(root / "bin" / "uname", "#!/bin/sh\necho Linux x86_64\n")
+        (root / "sync-state").write_text("active")
+
+    def lib(self, script: str, **env: str) -> str:
+        result = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail; source "{DEPLOY / "lib.sh"}"; {script}'],
+            capture_output=True,
+            text=True,
+            env={"HOME": str(self.home), "USER": getpass.getuser(), "PATH": "/usr/bin:/bin", **env},
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    def _the_vault_copy(self) -> None:
+        for path, text in {
+            "Daily/2026-10-01.md": "a stand-in note\n",
+            "Stand-in folder/stand-in-page.md": "a stand-in line\n",
+            ".obsidian/app.json": "{}\n",
+        }.items():
+            (self.vault / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.vault / path).write_text(text)
+        state = self.home / ".config" / "obsidian-headless"
+        state.mkdir(parents=True)
+        for directory in (self.vault, state):
+            directory.chmod(0o700)
+        self.vault_env.parent.mkdir(parents=True, exist_ok=True)
+        self.vault_env.write_text(f'PA_VAULT_DIR="{self.vault}"\nPA_VAULT_DAILY_NOTES="Daily"\n')
+        owner_env = self.home / ".local" / "share" / "pa-home" / "owner.env"
+        owner_env.parent.mkdir(parents=True)
+        owner_env.write_text("PA_OWNER_NAME='Argus McNevans'\nPA_TIME_ZONE=America/Chicago\n")
+
+    def _the_client(self) -> None:
+        """Installed as install-vault-sync.sh lays it out, so that running it again installs
+        nothing but the runner and the unit."""
+        installed = self.home / ".local" / "share" / "pa" / "vault-sync"
+        executable(installed / "node" / "bin" / "node", f"#!{sys.executable}\n{STAND_IN_CLIENT}")
+        client = installed / "node_modules" / "obsidian-headless"
+        client.mkdir(parents=True)
+        (client / "cli.js").write_text("")
+        (client / "package.json").write_text(
+            json.dumps({"version": self.env["STAND_IN_CLIENT_VERSION"]})
+        )
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy(DEPLOY / "vault-sync" / name, installed / name)
+        (installed / "bin").mkdir()
+        shutil.copy(DEPLOY / "vault-sync" / "pa-vault-sync", installed / "bin" / "pa-vault-sync")
+        node, cli = installed / "node" / "bin" / "node", client / "cli.js"
+        executable(installed / "bin" / "ob", f'#!/bin/sh\nexec {node} {cli} "$@"\n')
+        self.set_up_sync("pull-only")
+
+    def set_up_sync(self, mode: str, conflicts: str | None = "merge") -> None:
+        config = {
+            "vaultId": "0123abcd",
+            "vaultName": "Stand-in vault",
+            "vaultPath": str(self.vault),
+            "syncMode": mode,
+            "conflictStrategy": conflicts,
+            "deviceName": "pa-devbox",
+        }
+        self.client_config.write_text(
+            json.dumps({key: value for key, value in config.items() if value is not None})
+        )
+
+    def _the_schedules(self) -> None:
+        for script in ("deploy/home/capture.sh", "deploy/home/nightly.sh", ".venv/bin/pa"):
+            executable(self.kept_checkout / script, "#!/bin/sh\n")
+        self.systemd.mkdir()
+        self.run_systemd.mkdir()
+        for unit in UNITS:
+            rendered = self.lib(
+                f"render_schedule_unit {unit}", PA_JOBS_CHECKOUT=str(self.kept_checkout)
+            )
+            (self.systemd / unit).write_text(rendered)
+        (self.systemd / "pa-vault-sync.service").write_text(self.lib("render_vault_sync_unit"))
+
+    # What the spike left
+
+    def findings(self) -> dict[str, str]:
+        lines = (self.spike_dir / "findings").read_text().splitlines()
+        return dict(line.split("=", 1) for line in lines)
+
+    def sync_mode(self) -> str:
+        return json.loads(self.client_config.read_text()).get("syncMode", "bidirectional")
+
+    def sync_state(self) -> str:
+        return (self.root / "sync-state").read_text()
+
+    def client_calls(self) -> list[list[str]]:
+        log = self.root / "client-calls"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def sudo_calls(self) -> list[list[str]]:
+        log = self.root / "calls"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def granted_in_the_copy(self) -> list[str]:
+        """Each line of the installed services that lets one write anything in the copy."""
+        return [
+            line
+            for service in SERVICES
+            for line in (self.systemd / service).read_text().splitlines()
+            if line.startswith("ReadWritePaths=") and str(self.vault) in line
+        ]
+
+    def jobs(self) -> list[str]:
+        """What the installed services run."""
+        return [
+            line
+            for service in SERVICES
+            for line in (self.systemd / service).read_text().splitlines()
+            if line.startswith("ExecStart=")
+        ]
+
+    def outside_the_scratch_folder(self) -> dict[str, str]:
+        return {
+            str(path.relative_to(self.vault)): path.read_text()
+            for path in sorted(self.vault.rglob("*"))
+            if path.is_file() and SCRATCH not in path.parts
+        }
+
+    def is_as_it_was(self) -> bool:
+        """Back: pull-only with no view named, the Sync unit running, the jobs granted nothing
+        in the copy and running the checkout they ran, and the fenced unit gone."""
+        return (
+            "PA_VAULT_VIEW" not in self.vault_env.read_text()
+            and self.sync_mode() == "pull-only"
+            and self.sync_state() == "active"
+            and self.granted_in_the_copy() == []
+            and self.jobs()
+            == [
+                f"ExecStart={self.kept_checkout}/deploy/home/capture.sh",
+                f"ExecStart={self.kept_checkout}/deploy/home/nightly.sh",
+            ]
+            and list(self.run_systemd.iterdir()) == []
+        )
+
+    def check(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(DEPLOY / "check-vault-sync.sh")],
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=False,
+        )
+
+
+@pytest.fixture
+def devbox(tmp_path: Path) -> Devbox:
+    return Devbox(tmp_path)
+
+
+class Run:
+    """The spike under way, with the test at its terminal as the owner."""
+
+    def __init__(self, devbox: Devbox, *args: str, **env: str):
+        self.process = subprocess.Popen(
+            ["bash", str(SPIKE), *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env={**devbox.env, **env},
+        )
+        self.said = ""
+        self.status: int | None = None
+        self._read_to = 0
+
+    def until(self, prompt: str, timeout: float = 30) -> None:
+        """Reads up to `prompt`, pressing Enter at each plain pause on the way."""
+        while True:
+            found = self.said.find(prompt, self._read_to)
+            paused = self.said.find(CONTINUE, self._read_to)
+            if paused != -1 and (found == -1 or paused < found):
+                self._read_to = paused + len(CONTINUE)
+                self.answer("")
+            elif found != -1:
+                self._read_to = found + len(prompt)
+                return
+            elif not self._more(timeout):
+                raise AssertionError(f"no {prompt!r} in what the spike said:\n{self.said[-3000:]}")
+
+    def _more(self, timeout: float) -> bool:
+        assert self.process.stdout is not None
+        if not select.select([self.process.stdout], [], [], timeout)[0]:
+            return False
+        chunk = os.read(self.process.stdout.fileno(), 65536)
+        self.said += chunk.decode()
+        return bool(chunk)
+
+    def answer(self, reply: str) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(f"{reply}\n".encode())
+        self.process.stdin.flush()
+
+    def interrupt(self) -> int:
+        """Ctrl-C at the prompt it's waiting at."""
+        self.process.send_signal(signal.SIGINT)
+        return self.ends()
+
+    def ends(self, timeout: float = 60) -> int:
+        """Reads to the end, pressing Enter at each plain pause: the exit status."""
+        while True:
+            paused = self.said.find(CONTINUE, self._read_to)
+            if paused != -1:
+                self._read_to = paused + len(CONTINUE)
+                self.answer("")
+            elif not self._more(timeout):
+                break
+        assert self.process.stdin is not None
+        self.process.stdin.close()
+        self.status = self.process.wait(timeout)
+        return self.status
+
+
+@dataclass
+class Step:
+    """One prompt the owner answers, and what their devices and Sync did to the copy first."""
+
+    prompt: str
+    reply: str = ""
+    first: Callable[[], object] | None = None
+
+
+def the_owner(devbox: Devbox) -> dict[str, Step]:
+    """The owner's part when everything works, in order: each prompt, by a name the tests know
+    it by. Their devices merge both sides of each conflict."""
+    scratch = devbox.scratch
+
+    def edit_a_daily_note() -> None:
+        note = devbox.vault / "Daily" / "2026-10-01.md"
+        note.write_text("a stand-in note, edited\n")
+        os.utime(note, (time.time() + 5, time.time() + 5))
+
+    return {
+        "go ahead": Step("for the length of the spike? [y/N]", "y"),
+        "the list shows on the phone": Step("Press Enter the moment spike-list shows there"),
+        "the kept file is there too": Step("Is spike-kept there too", "y"),
+        "the list is on the Mac": Step("Does the Mac show spike-list", "y"),
+        "tick on the phone": Step(
+            "Press Enter here, then tick it right away", first=lambda: tick(scratch, 1)
+        ),
+        "the Mac shows the rewrite": Step("Press Enter the moment it reads Version 2"),
+        "the rewrite is whole": Step("with the ferns still ticked?", "y"),
+        "the phone shows the replacement": Step("Press Enter the moment it reads Version 3"),
+        "the replacement is whole": Step("with the ferns still ticked?", "y"),
+        "ticked offline": Step("Press Enter once it's ticked, with the phone still offline"),
+        "the Mac shows the publish": Step("Press Enter the moment it reads Version 4"),
+        "back online": Step("Press Enter as you turn it off", first=lambda: tick(scratch, 2)),
+        "what the phone shows": Step("Type one of them:", "both"),
+        "ticked while the devbox is behind": Step(
+            "Press Enter once the Mac shows it ticked", first=lambda: tick(scratch, 3)
+        ),
+        "what the phone shows then": Step("Type one of them:", "both"),
+        "the deleted file leaves": Step("Press Enter the moment spike-gone disappears"),
+        "stray files": Step("Type one of them:", "neither"),
+        "Sync's activity": Step("Type one of them:", "nothing"),
+        "delete the scratch folder": Step(
+            "Press Enter once you've deleted it", first=lambda: shutil.rmtree(scratch)
+        ),
+        "edit a daily note": Step("Press Enter once you've edited it", first=edit_a_daily_note),
+    }
+
+
+def play(run: Run, steps: dict[str, Step], *, to: str | None = None) -> None:
+    """Answers each of `steps` in turn, through the one named `to` if given."""
+    for name, step in steps.items():
+        run.until(step.prompt)
+        if step.first:
+            step.first()
+        run.answer(step.reply)
+        if name == to:
+            return
+
+
+def the_spike(devbox: Devbox, steps: dict[str, Step] | None = None, **env: str) -> Run:
+    """The spike run whole, with the owner answering `steps`."""
+    run = Run(devbox, **env)
+    play(run, steps or the_owner(devbox))
+    run.ends()
+    return run
+
+
+def test_the_spike_measures_each_question_and_goes_back(devbox: Devbox):
+    before = devbox.outside_the_scratch_folder()
+
+    run = the_spike(devbox)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    timed = {key for key in findings if key.endswith("_seconds")}
+    assert all(findings[key].isdigit() for key in timed)
+    assert {key: value for key, value in findings.items() if key not in timed} == {
+        # The fence
+        "fence_wrote_inside": "yes",
+        "fence_refused_outside": "yes",
+        "fence_outside_attempt": "refused",
+        "jobs_kept_their_checkout": "yes",
+        # The client's mode and conflict strategy
+        "conflict_strategy_before": "merge",
+        "client_reports_mode": "yes",
+        "client_reports_conflict_strategy": "yes",
+        "wrapper_accepts_two_way": "yes",
+        "sync_unit_running_two_way": "yes",
+        "sync_unit_restarts": "0",
+        # A file the host writes
+        "host_write_reached_phone": "yes",
+        "first_file_reached_phone": "yes",
+        "host_write_reached_mac": "yes",
+        # A tick on the phone
+        "phone_tick_came_back": "yes",
+        "phone_tick_changed_only_its_box": "yes",
+        "phone_tick_left_the_rest": "yes",
+        # How the host replaces a file
+        "in_place_reached_mac": "yes",
+        "in_place_whole_on_mac": "yes",
+        "in_place_copy_as_written": "yes",
+        "by_rename_reached_phone": "yes",
+        "by_rename_whole_on_phone": "yes",
+        "by_rename_copy_as_written": "yes",
+        "stray_files_on_mac": "neither",
+        # The merges
+        "offline_rewrite_reached_mac": "yes",
+        "offline_tick_came_back": "yes",
+        "offline_merge_in_copy": "both",
+        "offline_other_lines_in_copy": "0",
+        "offline_extra_files_in_copy": "0",
+        "offline_merge_on_phone": "both",
+        "unsynced_tick_came_back": "yes",
+        "unsynced_merge_in_copy": "both",
+        "unsynced_other_lines_in_copy": "0",
+        "unsynced_extra_files_in_copy": "0",
+        "unsynced_merge_on_phone": "both",
+        # A deletion, and a file left alone
+        "host_delete_left_phone": "yes",
+        "unchanged_file_left_alone": "yes",
+        # What two-way sent
+        "outside_files_before": "3",
+        "outside_bytes_before": "35",
+        "outside_files_two_way": "3",
+        "outside_bytes_two_way": "35",
+        "outside_added_two_way": "0",
+        "outside_removed_two_way": "0",
+        "outside_changed_two_way": "0",
+        "device_activity_outside_scratch": "nothing",
+        # After going back
+        "back_pull_only": "yes",
+        "back_view_named": "no",
+        "scratch_delete_arrived": "yes",
+        "scratch_files_left": "0",
+        "outside_files_after_back": "3",
+        "outside_bytes_after_back": "35",
+        "outside_added_after_back": "0",
+        "outside_removed_after_back": "0",
+        "outside_changed_after_back": "0",
+        "back_check_passed": "yes",
+        "daily_notes_after_back": "1",
+        "daily_note_edit_arrived": "yes",
+    }
+    assert timed == {
+        f"{key}_seconds"
+        for key in (
+            "host_write_reached_phone",
+            "phone_tick_came_back",
+            "in_place_reached_mac",
+            "by_rename_reached_phone",
+            "offline_rewrite_reached_mac",
+            "offline_tick_came_back",
+            "unsynced_tick_came_back",
+            "host_delete_left_phone",
+            "scratch_delete_arrived",
+            "daily_note_edit_arrived",
+        )
+    }
+    assert devbox.is_as_it_was()
+    assert not devbox.scratch.exists()
+    after = devbox.outside_the_scratch_folder()
+    assert after == {**before, "Daily/2026-10-01.md": "a stand-in note, edited\n"}
+    assert devbox.check().returncode == 0
+
+
+def test_a_tick_that_changes_more_of_its_line_than_the_box_still_counts_and_is_told_apart(
+    devbox: Devbox,
+):
+    """What the collector must expect of a ticked line, in a number: the tick is known by the
+    item's block id, and the spike says the line came back changed."""
+    steps = the_owner(devbox)
+    steps["tick on the phone"].first = lambda: tick_as_a_plugin_would(devbox.scratch, 1)
+
+    run = the_spike(devbox, steps)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    assert findings["phone_tick_came_back"] == "yes"
+    assert findings["phone_tick_changed_only_its_box"] == "no"
+    assert findings["phone_tick_left_the_rest"] == "yes"
+    # The host's next version carries the tick, and writes the line its own way again.
+    assert findings["in_place_copy_as_written"] == "yes"
