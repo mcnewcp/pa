@@ -52,23 +52,39 @@ def installed(tmp_path: Path) -> Path:
     return root
 
 
-def a_config(vault: Path, mode: str | None = "pull-only") -> str:
-    """What `ob sync-config --json` prints for a vault set up for sync."""
+def a_config(
+    vault: Path, mode: str | None = "pull-only", conflicts: str | None = "merge"
+) -> str:
+    """What `ob sync-config --json` prints for a vault set up for sync. The client leaves the
+    mode out of what it stores for a two-way vault and reports it as `bidirectional`; a conflict
+    strategy it doesn't hold, it doesn't report."""
     config = {
         "vaultId": "0123abcd",
         "vaultName": "Stand-in vault",
         "vaultPath": str(vault),
         "syncMode": mode or "bidirectional",
-        "conflictStrategy": "merge",
+        "conflictStrategy": conflicts,
         "deviceName": "pa-devbox",
     }
-    return json.dumps(config, indent=2)
+    return json.dumps({key: value for key, value in config.items() if value is not None}, indent=2)
+
+
+def vault_env(home: Path, *lines: str) -> Path:
+    """vault.env as the wizard's sync stage writes it, with `lines` after the daily-notes folder:
+    `PA_VAULT_VIEW="Wiki"` names the view's folder."""
+    env = home / ".config" / "pa" / "vault.env"
+    env.parent.mkdir(parents=True, exist_ok=True)
+    vault = home / ".local" / "share" / "pa-vault"
+    settings = [f'PA_VAULT_DIR="{vault}"', 'PA_VAULT_DAILY_NOTES="Daily"', *lines]
+    env.write_text("".join(f"{line}\n" for line in settings))
+    return env
 
 
 def runner(
     root: Path, *args: str, config: str | None, log: Path
 ) -> subprocess.CompletedProcess[str]:
-    env = {"PATH": "/usr/bin:/bin", "STAND_IN_LOG": str(log)}
+    """The runner run as the unit runs it: as the devbox user, whose home holds vault.env."""
+    env = {"PATH": "/usr/bin:/bin", "STAND_IN_LOG": str(log), "HOME": str(root.parent / "home")}
     if config is not None:
         env["STAND_IN_CONFIG"] = config
     return subprocess.run(
@@ -142,6 +158,121 @@ def test_check_says_whether_the_vault_is_pull_only(tmp_path: Path, vault: Path):
     assert pull_only.stdout.strip() == f"{vault} syncs pull-only"
     assert both_ways.returncode == REFUSED
     assert not log.exists()
+
+
+# With a view named (#193): the vault must sync two-way, conflicts merged.
+
+
+def test_the_runner_syncs_a_two_way_vault_with_conflicts_merged_once_a_view_is_named(
+    tmp_path: Path, vault: Path, home: Path
+):
+    root, log = installed(tmp_path), tmp_path / "ran"
+    vault_env(home, 'PA_VAULT_VIEW="Wiki"')
+
+    result = runner(root, "run", str(vault), config=a_config(vault, "bidirectional"), log=log)
+
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines() == [f"sync --continuous --path {vault}"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "conflicts", "why"),
+    [
+        ("pull-only", "merge", "syncs pull-only, not two-way"),
+        ("mirror-remote", "merge", "syncs mirror-remote, not two-way"),
+        ("bidirectional", "conflict", "its conflict strategy conflict, not merge"),
+        ("bidirectional", None, "its conflict strategy unset, not merge"),
+    ],
+)
+def test_with_a_view_named_the_runner_refuses_any_other_setup(
+    tmp_path: Path, vault: Path, home: Path, mode: str, conflicts: str | None, why: str
+):
+    root, log = installed(tmp_path), tmp_path / "ran"
+    vault_env(home, 'PA_VAULT_VIEW="Wiki"')
+
+    result = runner(root, "run", str(vault), config=a_config(vault, mode, conflicts), log=log)
+
+    assert result.returncode == REFUSED
+    assert why in result.stderr
+    assert not log.exists()
+
+
+def test_with_no_view_named_in_vault_env_the_vault_must_still_be_pull_only(
+    tmp_path: Path, vault: Path, home: Path
+):
+    """The way back (#183, story 13): the view's folder unset, and the client pull-only again."""
+    root, log = installed(tmp_path), tmp_path / "ran"
+    vault_env(home)
+
+    pull_only = runner(root, "check", str(vault), config=a_config(vault), log=log)
+    both_ways = runner(root, "check", str(vault), config=a_config(vault, "bidirectional"), log=log)
+
+    assert pull_only.returncode == 0, pull_only.stderr
+    assert pull_only.stdout.strip() == f"{vault} syncs pull-only"
+    assert both_ways.returncode == REFUSED
+    assert f"{vault} syncs bidirectional, not pull-only" in both_ways.stderr
+
+
+def test_check_says_a_vault_with_a_view_syncs_two_way_with_conflicts_merged(
+    tmp_path: Path, vault: Path, home: Path
+):
+    root, log = installed(tmp_path), tmp_path / "ran"
+    vault_env(home, 'PA_VAULT_VIEW="Wiki"')
+
+    result = runner(root, "check", str(vault), config=a_config(vault, "bidirectional"), log=log)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"{vault} syncs two-way, conflicts merged"
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("mode", ["pull-only", "bidirectional"])
+def test_the_runner_refuses_a_view_named_by_nothing(
+    tmp_path: Path, vault: Path, home: Path, mode: str
+):
+    """Unset is no view. Set to nothing is neither, so no mode is the one expected."""
+    root, log = installed(tmp_path), tmp_path / "ran"
+    vault_env(home, 'PA_VAULT_VIEW=""')
+
+    result = runner(root, "run", str(vault), config=a_config(vault, mode), log=log)
+
+    assert result.returncode == REFUSED
+    assert "PA_VAULT_VIEW is empty" in result.stderr
+    assert not log.exists()
+
+
+def test_the_runner_reads_the_view_from_the_vault_env_the_deploy_scripts_read(
+    tmp_path: Path, vault: Path, home: Path
+):
+    root, log = installed(tmp_path), tmp_path / "ran"
+    assert vault_env(home, 'PA_VAULT_VIEW="Wiki"') == Path(lib_value("PA_VAULT_ENV", home))
+
+    result = runner(root, "check", str(vault), config=a_config(vault), log=log)
+
+    assert result.returncode == REFUSED
+
+
+def test_the_runner_never_prints_the_views_folder_or_a_setting_it_doesnt_know(
+    tmp_path: Path, vault: Path, home: Path
+):
+    """What it says of a refusal reaches the journal: the configuration's own words stay out."""
+    root, log = installed(tmp_path), tmp_path / "ran"
+    vault_env(home, 'PA_VAULT_VIEW="Stand-in view"')
+    configs = [
+        a_config(vault, "bidirectional"),
+        a_config(vault, "pull-only"),
+        a_config(vault, "a mode from a later client"),
+        a_config(vault, "bidirectional", "a strategy from a later client"),
+    ]
+
+    results = [runner(root, "check", str(vault), config=config, log=log) for config in configs]
+
+    assert [result.returncode for result in results] == [0, REFUSED, REFUSED, REFUSED]
+    said = "".join(result.stdout + result.stderr for result in results)
+    assert "syncs unknown, not two-way" in said
+    assert "its conflict strategy unknown, not merge" in said
+    for kept_out in ("Stand-in", "later client"):
+        assert kept_out not in said
 
 
 def lib(script: str, *, stdin: str = "", home: Path) -> subprocess.CompletedProcess[str]:
