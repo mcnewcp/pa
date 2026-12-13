@@ -76,7 +76,7 @@ chmod 0755 "$PA_VAULT_SYNC_DIR/bin/ob"
 mkdir -p "$PA_VAULT" "$PA_VAULT_SYNC_CONFIG"
 chmod 0700 "$PA_VAULT" "$PA_VAULT_SYNC_CONFIG"
 
-unit=/etc/systemd/system/$PA_VAULT_SYNC_UNIT
+unit=$PA_SYSTEMD_DIR/$PA_VAULT_SYNC_UNIT
 rendered=$(mktemp)
 render_vault_sync_unit >"$rendered"
 if ! sudo cmp -s "$rendered" "$unit"; then

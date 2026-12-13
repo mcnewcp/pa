@@ -4,6 +4,8 @@ the owner on the devbox."""
 
 from __future__ import annotations
 
+import getpass
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -169,6 +171,54 @@ def test_a_plain_runs_progress_counts_every_stage_it_shows():
 
     counted = sorted(variable.strip() for variable in total.group(1).split("+"))
     assert counted == sorted(GROUPS[group] for group in plain_run())
+
+
+def the_wizards(function: str) -> str:
+    """One of the wizard's helpers, whole, to run by itself."""
+    found = re.search(rf"^{function}\(\) {{\n.*?^}}", text(), re.MULTILINE | re.DOTALL)
+    assert found, f"no {function} in the wizard"
+    return found.group(0)
+
+
+def test_the_daily_notes_are_counted_though_the_vault_copy_sits_under_a_hidden_folder(
+    tmp_path: Path,
+):
+    """The copy is in ~/.local/share: its own path has a hidden folder in it, which mustn't hide
+    every note. Hidden files and folders among the notes still don't count."""
+    home = tmp_path / "home"
+    daily = home / ".local" / "share" / "pa-vault" / "Daily"
+    (daily / ".trash").mkdir(parents=True)
+    for name, changed in {
+        "2026-10-01.md": 1_790_000_000,
+        "2026-10-02.md": 1_790_086_400,
+        ".2026-10-03.md": 1_790_172_800,
+        ".trash/2026-09-30.md": 1_790_259_200,
+        "a stand-in drawing.png": 1_790_345_600,
+    }.items():
+        (daily / name).write_text("a stand-in note\n")
+        os.utime(daily / name, (changed, changed))
+    vault_env = home / ".config" / "pa" / "vault.env"
+    vault_env.parent.mkdir(parents=True)
+    vault_env.write_text('PA_VAULT_DAILY_NOTES="Daily"\n')
+    helpers = "\n".join(
+        the_wizards(name) for name in ("vault_daily_notes", "daily_note_count", "newest_daily_note")
+    )
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'set -euo pipefail\nsource "{WIZARD.parent / "lib.sh"}"\n{helpers}\n'
+            "daily_note_count\nnewest_daily_note\n",
+        ],
+        capture_output=True,
+        text=True,
+        env={"HOME": str(home), "USER": getpass.getuser(), "PATH": "/usr/bin:/bin"},
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["2", "1790086400"]
 
 
 def test_the_owner_is_reminded_to_keep_remote_control_transcripts_out_of_training():
