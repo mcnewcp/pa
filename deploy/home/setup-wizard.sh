@@ -823,21 +823,23 @@ vault_daily_notes() {
 }
 
 # newest_daily_note prints when the newest daily note in the copy last changed (seconds since the
-# epoch), or 0 if there's none yet. Never a name.
+# epoch), or 0 if there's none yet. Never a name. Hidden files and folders are skipped by their
+# own names, as check-vault-sync.sh skips them: the copy itself sits under ~/.local, so a test
+# of the whole path would skip every note.
 newest_daily_note() {
   local daily
   daily=$(vault_daily_notes)
   [[ -n $daily && -d $PA_VAULT/$daily ]] || { echo 0; return; }
-  find "$PA_VAULT/$daily" -type f -name '*.md' -not -path '*/.*' -printf '%T@\n' |
+  find "$PA_VAULT/$daily" -mindepth 1 -name '.*' -prune -o -type f -name '*.md' -printf '%T@\n' |
     sort -n | awk '{last=$1} END {printf "%d\n", last}'
 }
 
-# daily_note_count prints how many daily notes the copy holds.
+# daily_note_count prints how many daily notes the copy holds, hidden ones skipped the same way.
 daily_note_count() {
   local daily
   daily=$(vault_daily_notes)
   [[ -n $daily && -d $PA_VAULT/$daily ]] || { echo 0; return; }
-  find "$PA_VAULT/$daily" -type f -name '*.md' -not -path '*/.*' | wc -l
+  find "$PA_VAULT/$daily" -mindepth 1 -name '.*' -prune -o -type f -name '*.md' -print | wc -l
 }
 
 # The vault copy on the devbox: Obsidian Sync and its headless client, pull-only (#87).
