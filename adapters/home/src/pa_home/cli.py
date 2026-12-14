@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
 
 from pa_core.catalog import open_catalog, rebuild_catalog
+from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.ingest import ingest
 from pa_core.inspection import FORMATS, format_for, inspect_structure
@@ -21,7 +22,7 @@ from pa_core.librarian.session import (
     LibrarianRunError,
 )
 from pa_core.renormalize import renormalize
-from pa_core.status import DreamingRun, Failure, read_status
+from pa_core.status import CheckOffCounts, DreamingRun, Failure, read_status
 from pa_home import librarian
 from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
@@ -30,6 +31,7 @@ from pa_home.capture import CycleOutcome, capture_cycle
 from pa_home.collectors import Collector
 from pa_home.collectors.calendar import BackfillCount, CalendarCollector, count_for_backfill
 from pa_home.collectors.calendar_server import CalDavServer, CalendarServer
+from pa_home.collectors.check_off import CheckOffCollector
 from pa_home.collectors.gmail import GmailClient, GmailCollector, count_by_category
 from pa_home.collectors.vault import VaultCollector
 from pa_home.config import (
@@ -510,8 +512,11 @@ def open_icloud() -> CalendarServer:
     return CalDavServer(credentials.username, credentials.password)
 
 
-def build_collectors(config: CaptureConfig, time_zone: ZoneInfo) -> list[Collector]:
-    """A collector for each source `config` configures."""
+def build_collectors(
+    config: CaptureConfig, time_zone: ZoneInfo, data_root: DataRoot
+) -> list[Collector]:
+    """A collector for each source `config` configures. The owner's check-offs are collected
+    when a view is named, from its action items page, whose items `data_root` records."""
     collectors: list[Collector] = []
     if config.gmail_token is not None:
         collectors.append(GmailCollector(open_gmail(config.gmail_token)))
@@ -522,6 +527,10 @@ def build_collectors(config: CaptureConfig, time_zone: ZoneInfo) -> list[Collect
         )
     if config.vault is not None:
         collectors.append(VaultCollector(config.vault.path, config.vault.daily_notes, time_zone))
+    if config.view is not None:
+        collectors.append(
+            CheckOffCollector(config.view.folder, data_root.published_items, time_zone)
+        )
     return collectors
 
 
@@ -531,7 +540,7 @@ def _capture(
     owner, time_zone, config = load_owner(), load_time_zone(), load_capture_config()
     outcome = capture_cycle(
         data_root,
-        collectors=build_collectors(config, time_zone),
+        collectors=build_collectors(config, time_zone, data_root),
         owner=owner,
         cadences=config.cadences,
         time_zone=time_zone,
@@ -559,6 +568,12 @@ def _report_cycle(outcome: CycleOutcome, time_zone: ZoneInfo, name: str) -> None
     """Print what a capture cycle did, as `name`: counts and reasons, never content."""
     for source, count in outcome.collected.items():
         print(f"{name}: {source}: collected {count}")
+    if outcome.ignored_lines:
+        lines = "line" if outcome.ignored_lines == 1 else "lines"
+        print(
+            f"{name}: {Source.ACTION_ITEMS}: ignored {outcome.ignored_lines} {lines} of the "
+            "action items page"
+        )
     for source, reason in outcome.failures.items():
         print(f"pa: {name}: {source}: collection failed: {reason}", file=sys.stderr)
     if outcome.ingested is not None:
@@ -609,7 +624,7 @@ def _nightly(data_root: DataRoot) -> int:
     owner, time_zone, config = load_owner(), load_time_zone(), load_capture_config()
     outcome = nightly_job(
         data_root,
-        collectors=build_collectors(config, time_zone),
+        collectors=build_collectors(config, time_zone, data_root),
         owner=owner,
         cadences=config.cadences,
         time_zone=time_zone,
@@ -726,6 +741,7 @@ def _print_status(data_root: DataRoot) -> None:
             f"last attempt {moment(source.last_attempt)}; "
             f"last failure {failure(source.last_failure)}; "
             f"quarantined {source.quarantined}"
+            f"{_check_off_counts(status.check_offs) if name == Source.ACTION_ITEMS else ''}"
         )
     print(
         f"ingest: last success {moment(status.ingest.last_success)}; "
@@ -773,6 +789,16 @@ def _print_status(data_root: DataRoot) -> None:
             f"assistant login: {ends} (checked {moment(login.checked_at)})"
             f"{again if status.login_ending(now=now) else ''}"
         )
+
+
+def _check_off_counts(counts: CheckOffCounts) -> str:
+    """What `pa status` adds to the line of the action items page's source: how many
+    check-offs wait for the librarian, and how many lines its collector last ignored."""
+    waiting = (
+        "" if counts.waiting is None else f"; check-offs waiting for the librarian {counts.waiting}"
+    )
+    ignored = "" if counts.ignored is None else f"; lines ignored {counts.ignored}"
+    return waiting + ignored
 
 
 def _dreamed(run: DreamingRun, moment: Callable[[datetime], str]) -> str:

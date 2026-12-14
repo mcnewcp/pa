@@ -27,6 +27,10 @@ the line format and the ids:
 - **The published-items record** (`PublishedItems`) maps each id on the page to its reference,
   for the check-off collector. An id is a digest of its reference, so a record never maps one
   to another loop, however old the page a device still shows.
+- **The owner's marks** (`Mark`). The page shows the owner's latest check-off of each item: a
+  ticked item checked, in place, and a note under its item (`with_marks`). `read_marks` reads
+  them back from the page as a device left it, for the check-off collector and for a publish,
+  and says how many lines it ignored.
 """
 
 from __future__ import annotations
@@ -52,6 +56,9 @@ _NEAR_TERM, _MID_TERM, _LONG_TERM, _UNSURE = "Near term", "Mid term", "Long term
 """The groups of open items, in the page's order."""
 _MINE, _WAITING_ON = "Mine", "Waiting on"
 """The two headings of a group: what the owner owes, then what others owe."""
+_TITLE = "# Action items"
+_HOW_TO_MARK = "Tick an item's box when it's done. To add a note, indent a line under the item."
+"""The page's opening: its title, and how the owner marks an item."""
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 _ID_LENGTH = 12
@@ -207,19 +214,19 @@ def action_items_page(
     """The action items page for the wiki's `loops`, open and closed, generated on `day`: the
     day of the publish in the owner's time zone.
 
-    `check_offs` are the owner's latest mark on each item, as L0 holds them. None is shown yet
-    (#199). The same loops, check-offs, day and thresholds give the same page and the same
-    record. A loop line the wiki holds twice is one item, and an open one where the wiki holds
-    it both open and closed.
+    `check_offs` are the owner's latest mark on each item, as L0 holds them: an item they
+    ticked is checked, in place, and their note is under it (`with_marks`). The same loops,
+    check-offs, day and thresholds give the same page and the same record. A loop line the wiki
+    holds twice is one item, and an open one where the wiki holds it both open and closed.
     """
     items: dict[str, _Item] = {}
     for found in sorted(loops, key=lambda found: not found.loop.is_open):
         reference = LoopReference.of(found)
         items.setdefault(reference.id, _Item(reference.id, reference, found))
     lines = [
-        "# Action items",
+        _TITLE,
         "",
-        "Tick an item's box when it's done. To add a note, indent a line under the item.",
+        _HOW_TO_MARK,
         "",
         f"Generated {_day(day, day)}.",
     ]
@@ -251,7 +258,7 @@ def action_items_page(
         lines += [_closed_line(item, day) for item in closed]
     dated = [*listed[_NEAR_TERM], *listed[_MID_TERM], *listed[_LONG_TERM]]
     return ActionItems(
-        text="".join(f"{line}\n" for line in lines),
+        text=with_marks("".join(f"{line}\n" for line in lines), marks_of(check_offs)),
         published=PublishedItems(
             open={item.id: item.reference for group in listed.values() for item in group},
             closed={item.id: item.reference for item in closed},
@@ -371,3 +378,135 @@ def _day(shown: date, today: date) -> str:
     """`shown` as the page writes a day: `Dec 9`, with its year when that isn't `today`'s."""
     year = "" if shown.year == today.year else f", {shown.year}"
     return f"{_MONTHS[shown.month - 1]} {shown.day}{year}"
+
+
+# The owner's marks: what a publish writes on the page, and what a device leaves there.
+
+_UNTICKED, _TICKED = "- [ ] ", "- [x] "
+"""How an item's line starts as this module writes it: an open one, and one the owner ticked
+or the wiki closed."""
+_NOTE = "    - "
+"""How a line of a note starts, under its item."""
+_BOX = re.compile(r"\s*[-*+]\s+\[(?P<box>.)\]")
+"""The start of a task line as a device may leave it, with what its box holds."""
+_LIST_MARKERS = re.compile(r"^(?:(?:[-*+]|\[.\])(?:\s+|$))*")
+"""What a line of a note may start with on a device, which is no part of the note: the marker
+of a list item, and the box of a task."""
+
+
+@dataclass(frozen=True)
+class Mark:
+    """The owner's mark on one item, as the page shows it: its box, and the note under it."""
+
+    ticked: bool = False
+    note: str = ""
+    """The note's lines, each as `_note_line` leaves it."""
+
+
+def marks_of(check_offs: Iterable[CheckOff]) -> dict[str, Mark]:
+    """The mark each of `check_offs` is, by its item's id: the owner's latest on each item, as
+    L0 holds them. A note is taken a line at a time, as `read_marks` takes one from the page,
+    so a mark reads back from the page as it was written there."""
+    marks: dict[str, Mark] = {}
+    for check_off in check_offs:
+        note = [line for raw in check_off.note.split("\n") if (line := _note_line(raw))]
+        marks[check_off.reference.id] = Mark(check_off.ticked, "\n".join(note))
+    return marks
+
+
+def with_marks(text: str, marks: Mapping[str, Mark]) -> str:
+    """The page `text`, as this module wrote it, showing `marks`, each by its item's id: a
+    ticked item is checked, in place, and a note's lines are under its item, each a list item
+    of its own.
+
+    A publish changes a file's text before it writes it (`pa_home.view_text`), and those
+    changes leave an item's line where it was, starting as it did and holding its id. So the
+    marks may be put on the page as it is published, which keeps a note as the owner wrote
+    it: it is their own word, typed into this file, and nothing derived from mail.
+    """
+    lines: list[str] = []
+    for line in text.split("\n"):
+        mark = marks.get(find_item_id(line) or "")
+        if mark is None or not line.startswith((_UNTICKED, _TICKED)):
+            lines.append(line)
+            continue
+        if mark.ticked:
+            line = _TICKED + line.removeprefix(_UNTICKED).removeprefix(_TICKED)
+        lines += [line, *(f"{_NOTE}{note}" for note in mark.note.split("\n") if note)]
+    return "\n".join(lines)
+
+
+def _note_line(line: str) -> str:
+    """A line of a note, without what a device put around it: its indentation, and a list
+    item's marker or a task's box, which Obsidian starts a line under a task with."""
+    return _LIST_MARKERS.sub("", line.strip(), count=1).strip()
+
+
+@dataclass(frozen=True)
+class PageMarks:
+    """What a page in the view's folder holds of the owner's, read as a device left it."""
+
+    marks: Mapping[str, Mark]
+    """The mark on each open item whose line the page holds, by the item's id."""
+    ignored: int = 0
+    """How many lines the page holds that are neither the host's nor a mark."""
+
+
+def read_marks(text: str, published: PublishedItems) -> PageMarks:
+    """The owner's marks on the page `text`, whose items `published` records: the box of each
+    open item, and the lines indented under it, which are its note.
+
+    - **An item is found by its id**, wherever a device left it on the line: a device that
+      ticks a line may change more of it than its box.
+    - **Only an open item takes a mark.** A line of the closed section is the host's own, and
+      so is what is under it.
+    - **A line that holds an id is never a note**, so an item's text, which may derive from
+      mail, never becomes the owner's word.
+    - **Everything else is ignored and counted**, the page's own opening and headings aside: a
+      line with an id the record doesn't hold, a line typed on the page, text under no item,
+      and an item's line left with no box to read.
+
+    An item whose line the page holds twice, as a merge may leave it, is ticked if either line
+    is, and its note is the lines under both.
+    """
+    ticked: dict[str, bool] = {}
+    notes: dict[str, list[str]] = {}
+    ignored = 0
+    # Whose the indented lines that follow are: an open item's, the host's, or nobody's.
+    under: str | None = None
+    for line in text.split("\n"):
+        if not line.strip():
+            continue
+        item, box = find_item_id(line), _BOX.match(line)
+        if item is None:
+            if line[0] in " \t" and under is not None:
+                note = _note_line(line)
+                if under != _HOSTS and note and note not in notes[under]:
+                    notes[under].append(note)
+            elif _OWN_LINE.fullmatch(line.rstrip()) is not None:
+                under = None
+            else:
+                ignored += 1
+                under = None
+        elif item in published.open and box is not None:
+            ticked[item] = ticked.get(item, False) or box["box"] in "xX"
+            notes.setdefault(item, [])
+            under = item
+        elif item in published.closed:
+            under = _HOSTS
+        else:
+            ignored += 1
+            under = None
+    marks = {item: Mark(ticked[item], "\n".join(notes[item])) for item in ticked}
+    return PageMarks(marks, ignored)
+
+
+_HOSTS = ""
+"""What stands for a line of the host's own in `read_marks`, where an item's id would."""
+_OWN_LINE = re.compile(
+    rf"{re.escape(_TITLE)}|{re.escape(_HOW_TO_MARK)}"
+    r"|Generated [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?\."
+    rf"|## (?:{_NEAR_TERM}|{_MID_TERM}|{_LONG_TERM}|{_UNSURE})|### (?:{_MINE}|{_WAITING_ON})"
+    r"|## Closed in the last (?:day|\d+ days)"
+)
+"""A line of the page that is neither an item nor under one: its opening, and its headings."""
