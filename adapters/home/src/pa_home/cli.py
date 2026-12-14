@@ -737,8 +737,10 @@ def _print_status(data_root: DataRoot) -> None:
     else:
         cost = "" if run.cost_usd is None else f", cost ${run.cost_usd:.2f}"
         warnings = "" if run.warnings is None else f", {run.warnings} lint warnings"
+        unplaced = run.check_offs_unplaced
+        marks = "" if unplaced is None else f", {unplaced} check-offs unplaced"
         outcome = "succeeded" if run.succeeded else f"failed ({run.reason})"
-        last_run = f"{moment(run.at)} {outcome}{cost}{warnings}"
+        last_run = f"{moment(run.at)} {outcome}{cost}{warnings}{marks}"
     print(f"wiki: current through {moment(status.wiki.current_through)}; last run {last_run}")
     dreamed = status.wiki.last_dreaming
     print(f"dreaming: last run {'never' if dreamed is None else _dreamed(dreamed, moment)}")

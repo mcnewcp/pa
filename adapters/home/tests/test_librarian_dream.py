@@ -1471,7 +1471,7 @@ def test_a_closure_citing_an_episode_the_owing_party_isnt_in_resumes_the_session
     told = " ".join(resumed["prompt"].split())
     assert f"{TOPIC} closes a loop [[david-kim]] owes the owner, citing [ep:{event}]" in told
     assert "has [[david-kim]] among its participants" in told
-    assert "the owner's own note or chat" in told
+    assert "the owner's own note, chat, or check-off" in told
     # It is told the line to write back.
     assert f"`{ROOM_LIST}`" in told
     assert wiki_files(data_root)[TOPIC] == wedding_pages()[TOPIC]
