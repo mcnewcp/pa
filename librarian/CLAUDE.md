@@ -87,10 +87,11 @@ irrelevant, and nothing outside `days/` changed.
 
 ## Consolidation
 
-Write only pages, in `people/`, `orgs/`, and `topics/`. The day logs stay exactly as they are,
-and `index.md` is the host's. In `proposals.md` you may do one thing: resolve an open proposal
-the owner has answered, as Corrections describes. The prompt lists the open proposals when
-there are any. `proposals-answered.md` is the host's too: never write it.
+Write only pages, in `people/`, `orgs/`, and `topics/`, and `own-tasks.md`, which holds the
+owner's own tasks that belong to no topic. The day logs stay exactly as they are, and
+`index.md` is the host's. In `proposals.md` you may do one thing: resolve an open proposal the
+owner has answered, as Corrections describes. The prompt lists the open proposals when there
+are any. `proposals-answered.md` is the host's too: never write it.
 
 The prompt gives this run's new observations, the reference counts (how many distinct days
 each slug is linked on, whether the owner has engaged with it, and its page if it has one),
@@ -151,6 +152,14 @@ and the identity table, and may give lint warnings.
    - The owner's own commitments are loops too, even when they're only in a note: "need to
      call the dentist to reschedule" is `me → [[the-dentist]]`, promised. The party owed is
      whoever the thing is done for or with, never a bystander.
+   - An own task is a commitment of the owner's that involves nobody else: "back up the
+     laptop", "sort out the garage". It is `me → me`, promised. It goes on its topic's page
+     when it is part of a matter that has one (ordering the lumber belongs to the pergola
+     build), and otherwise in `own-tasks.md`, which you create as `wiki-schema.md` describes
+     it when the wiki has none. That file holds own tasks only. When a commitment names
+     someone it is done for or with, the loop is with them, on a page as above; when it
+     names nobody, never make up a party to give it a page. A closed own task stays where it
+     is, checked: the host drops it from `own-tasks.md` 30 days after it closed.
    - An offer's expiry ("the estimate is good for 30 days"), a deadline that binds no one, and
      an instruction ("bring your insurance card", "grip socks required") are not loops: they
      go in Current state or Notes.
@@ -244,9 +253,10 @@ Dreaming reviews the whole wiki. The host has already found what looks wrong, me
 the prompt lists the **candidates**. Your work is to judge each one against L0.
 
 Write pages, in `people/`, `orgs/`, and `topics/`, only to settle a candidate, and add
-proposals to `proposals.md`, only for what L0 can't settle and the owner can. The day logs stay
-exactly as they are, and `index.md`, `proposals-answered.md`, and `retired.md` are the host's.
-You may read any page, any day log, and any episode in L0.
+proposals to `proposals.md`, only for what L0 can't settle and the owner can. You may write
+`own-tasks.md` too, as you write a page: only to settle a candidate that names it. The day
+logs stay exactly as they are, and `index.md`, `proposals-answered.md`, and `retired.md` are
+the host's. You may read any page, any day log, and any episode in L0.
 
 Each candidate has an `id`, a `kind`, the `pages` it is about, and the `message` of what the
 host flagged, at a `path` and sometimes a `line`. A loop's candidate lists the `episodes` its
@@ -330,6 +340,11 @@ changed.
 - **`loop-past-due`** and **`loop-aging`**: an open loop past its due date, or open a long
   time. Look for what closed it in the episodes after it opened: search the day logs for the
   slugs of its parties and its topic.
+  - A candidate whose `pages` is `own-tasks.md` is an own task that belongs to no topic: a
+    `me → me` line of that file, with no slug to search by. Search the day logs for what the
+    task is about, in the owner's own notes and chats first: nobody else knows whether the
+    owner did it. When you close it, name `own-tasks.md` among its `pages`, as you would a
+    page.
   - When an episode shows the thing was done, delivered, answered, or called off, close the
     loop: mark it `- [x]` and add `· closed <the day of that episode>` with that episode's
     citation.
@@ -487,7 +502,7 @@ host reads only that block, from the last message of the session:
   does but a template suggestion.
 - An applied outcome's `pages` lists every page you changed for it, by its path relative to
   the wiki: at least one, a page you created or emptied included. A page changed for two
-  candidates is named by both.
+  candidates is named by both. `own-tasks.md` is listed as a page is.
 - An applied outcome that retired a page also has `retired`: the slug of each page it emptied
   to retire, which `pages` lists too. Leave `retired` out of every other outcome.
 - A proposed outcome's `proposal` is the id of an open proposal in `proposals.md`: the one

@@ -15,6 +15,7 @@ index.md               generated from the pages' summaries, by type; never writt
 proposals.md           what the librarian asks the owner: the open proposals
 proposals-answered.md  the proposals the owner has answered, newest first; kept by the host
 retired.md             the slugs whose pages were retired, each with the day; kept by the host
+own-tasks.md           the owner's own tasks that belong to no topic, as loop lines
 days/                  day logs, one per day: YYYY-MM-DD.md
 people/                person pages: <slug>.md
 orgs/                  organization pages: <slug>.md
@@ -135,7 +136,7 @@ Something owed by one party to another:
 - [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD] [ep:<id>]
 ```
 
-- Each party is `me` or one link.
+- Each party is `me` or one link. Both parties may be `me`: an own task (see Own tasks).
 - A loop is one thing one party owes another: a reply, a document, a payment, a visit, a
   result, or something the owner said they'd do. An offer's expiry ("the estimate is good
   for 30 days"), a deadline nobody owes anything by, and an instruction ("bring your
@@ -159,12 +160,44 @@ it; it keeps its opening citation:
 ```
 
 Each loop lives on one page: its topic's page, or else the page of its party other than `me`.
+An own task with no topic has no such page, and lives in `own-tasks.md`.
 
 ### Needs lookup
 
 `[needs lookup: <public question>]` stands inline where outside information is missing, such as
 `[needs lookup: how long does an untreated redwood pergola usually last?]`. The
 question names nothing private, since it will be looked up on the web.
+
+## Own tasks
+
+An own task is a loop the owner owes themselves: something they mean to do that involves
+nobody else, such as cleaning the gutters. Both its parties are `me`. It is a loop line, held
+to every rule a loop line has:
+
+```
+- [ ] me → me: clean the gutters · promised 2026-12-05 · due 2026-12-12 [ep:obsidian_9999999999999999]
+```
+
+An own task that is part of a topic lives on that topic's page, under Open loops. One that
+belongs to no topic is a line of `own-tasks.md` at the wiki's root. That file has an optional
+title line, exactly `# Own tasks`, and own tasks, open and closed, and nothing else: no
+sections, no other text, and no loop with another party, which has a page to live on. A wiki
+with no such task has no such file:
+
+```
+# Own tasks
+
+- [ ] me → me: schedule my next eye exam · promised 2026-12-05 [ep:obsidian_9999999999999999]
+- [x] me → me: renew the car registration · promised 2026-11-20 · due 2026-12-04 [ep:obsidian_aaaaaaaaaaaaaaaa] · closed 2026-12-04 [ep:obsidian_bbbbbbbbbbbbbbbb]
+```
+
+A closed own task stays where it is, checked, as any closed loop does. On a topic's page it
+stays for good. From `own-tasks.md` the host drops its line 30 days after the day it closed,
+so the file doesn't grow with everything the owner has finished; the day logs still say what
+happened. The host changes nothing else in the file.
+
+`own-tasks.md` is where the wiki keeps these tasks, not a list to work from: the owner's
+copy of the wiki lists every open loop on its action items page, own tasks among them.
 
 ## Proposals
 
@@ -254,19 +287,23 @@ slug without a page. The slug gets a page again once the owner engages with it o
 that day, a decision or loop names it, or the owner asks for one, and it then leaves this
 file.
 
-No page is named `index`, `proposals`, `proposals-answered`, or `retired`: a link by one of
-those names goes to the file at the wiki's root. No page is named `action-items` either: the
-owner's copy of the wiki has a page of that name, which the host writes.
+No page is named `index`, `proposals`, `proposals-answered`, `retired`, or `own-tasks`: a
+link by one of those names goes to the file at the wiki's root. No page is named
+`action-items` either: the owner's copy of the wiki has a page of that name, which the host
+writes.
 
 ## Searching the wiki
 
 Every format above is one line, so one grep finds it. Patterns are extended regular
-expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root:
+expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root. Loop lines are on
+pages and, for own tasks with no topic, in `own-tasks.md`: add `own-tasks.md` to where a loop
+pattern looks, to count those too.
 
 | To find | Pattern | Where |
 |---|---|---|
-| what the owner is waiting on | `^- \[ \] .* → me: ` | `people/ orgs/ topics/` |
+| what the owner is waiting on | `^- \[ \] \[\[[^]]*\]\] → me: ` | `people/ orgs/ topics/` |
 | what the owner has promised | `^- \[ \] me → .*· promised ` | `people/ orgs/ topics/` |
+| every own task, open or closed | `^- \[[ x]\] me → me: ` | `people/ orgs/ topics/ own-tasks.md` |
 | waits nobody promised in words | `^- \[ \] .*\(implied\) · ` | `people/ orgs/ topics/` |
 | every open loop, or every closed one | `^- \[ \] `, `^- \[x\] ` | `people/ orgs/ topics/` |
 | loops with a due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/` |
