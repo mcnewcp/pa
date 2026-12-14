@@ -175,7 +175,7 @@ Rebuilding a wiki from scratch by running L0 through the librarian a week of occ
 _Avoid_: Rebuild run, backfill
 
 **Dreaming**:
-The librarian's weekly review of the whole wiki, a step of the nightly job and one commit of its own. It judges each candidate against a re-read of L0 and gives it one outcome: applied (L0 settles it, so the wiki is fixed), proposed (it needs the owner's knowledge), or dismissed (it isn't a problem). It takes a page out of the wiki in two ways only: merging two pages a duplicate candidate names, and retiring one. It closes a loop another party owes the owner only on an episode that party is in, or on one of the owner's own daily notes or exchanges. It is held to what it changed: a lint error the wiki already had is left for the next librarian run.
+The librarian's weekly review of the whole wiki, a step of the nightly job and one commit of its own. It judges each candidate against a re-read of L0 and gives it one outcome: applied (L0 settles it, so the wiki is fixed), proposed (it needs the owner's knowledge), or dismissed (it isn't a problem). It takes a page out of the wiki in two ways only: merging two pages a duplicate candidate names, and retiring one. It closes a loop another party owes the owner only on an episode that party is in, or on one of the owner's own daily notes, exchanges, or check-offs. It is held to what it changed: a lint error the wiki already had is left for the next librarian run.
 _Avoid_: Consolidation, cleanup
 
 **Candidate**:
@@ -191,7 +191,7 @@ A page dreaming cleared from the wiki because the owner has no use for it: a per
 _Avoid_: Deleted page, archived page, hidden page
 
 **Correction**:
-An owner turn saying that something the PA remembers is wrong, such as two pages for one person or a loop that has already closed. The owner's answer to a proposal is a correction too. Like every episode it is never an edit; the librarian applies it on its next run, which also resolves the proposal it answers.
+An owner turn saying that something the PA remembers is wrong, such as two pages for one person or a loop that has already closed. The owner's answer to a proposal is a correction too. A check-off is a correction too: a tick says its loop is done, whoever owed it, and its note is the owner's word. Like every episode it is never an edit; the librarian applies it on its next run, which also resolves the proposal it answers, and closes the loop a tick names, citing the check-off, which the host checks. A check-off the run can place on no loop is left unapplied and counted in the status as unplaced.
 _Avoid_: Fix, override
 
 ## Assistant

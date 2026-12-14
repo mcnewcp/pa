@@ -81,6 +81,16 @@ Write only day logs. Pages are consolidation's.
    version says, citing the new version in place of the old one. The note then has one
    observation, matching what the owner last wrote. When no earlier version was observed,
    observe the new one by step 3.
+5. A check-off (`kind` `check_off`) is the owner's mark on one item of the action items
+   page, their copy of the wiki's open loops: a tick, a note, or both. It is always relevant.
+   The prompt's `## Check-offs` section gives the loop it names. Observe what the owner did, in
+   that loop's terms: that they marked the thing done, and what their note says.
+   - Link the loop's parties other than `me`, and its topic when it is on a topic's page. For
+     an own task with neither, link what the observation of the episode that opened it links
+     (search `days/` for that episode's `[ep:<id>]`).
+   - A check-off that `supersedes` earlier versions is the owner's later mark on the same
+     item. Observe it by step 3, in the day log of its own day; the earlier versions'
+     observations stay as the record of their days.
 
 Observation is complete when every listed episode has exactly one observation or was judged
 irrelevant, and nothing outside `days/` changed.
@@ -95,7 +105,7 @@ are any. `proposals-answered.md` is the host's too: never write it.
 
 The prompt gives this run's new observations, the reference counts (how many distinct days
 each slug is linked on, whether the owner has engaged with it, and its page if it has one),
-and the identity table, and may give lint warnings.
+and the identity table, and may give lint warnings and the batch's check-offs.
 
 1. Read `wiki-schema.md`, then each new observation, opening its episode wherever the
    observation alone doesn't settle what changed.
@@ -180,16 +190,19 @@ and the identity table, and may give lint warnings.
    rest wait for dreaming.
 8. **Proposals.** When a new observation is the owner's answer to an open proposal, apply the
    answer and resolve the proposal, as Corrections describes.
+9. **Check-offs.** Apply every check-off the prompt lists, as Check-offs describes, under
+   Corrections.
 
 Consolidation is complete when every new observation has been weighed against the pages it
 bears on, every slug due a page has one, every open proposal the owner answered in this batch
-is resolved, and no day log changed.
+is resolved, every listed check-off is applied or left unplaced as Check-offs says, and no day
+log changed.
 
 ## Corrections
 
-A correction is an owner turn in a chat saying the wiki has something wrong ("JR is Jordan
-Reyes", "the quote came in yesterday"). Observation records it like any episode;
-consolidation applies it.
+A correction is the owner saying the wiki has something wrong: an owner turn in a chat ("JR
+is Jordan Reyes", "the quote came in yesterday"), or a check-off on the action items page.
+Observation records it like any episode; consolidation applies it.
 
 - **The owner's word outranks your inferences.** A merge, split, summary, or loop state the
   owner has corrected stays as corrected; only a later owner turn changes it.
@@ -247,6 +260,44 @@ resolves a proposal, and only one among this run's new observations: mail or a n
 seems to answer one is evidence for the pages like any other, and the host rejects an answered
 proposal whose last citation isn't one of the owner's chat exchanges in this run's batch.
 
+### Check-offs
+
+A check-off is the owner's mark on one item of the action items page, their copy of the wiki's
+open loops: the item's box, ticked or not, and a note under it. It is a correction: the owner
+saying a loop is done, or adding their word to it. Its envelope names the loop by reference
+and holds none of its text, so consolidation's prompt lists each check-off under
+`## Check-offs` with the loop the host found for it.
+
+- **A ticked check-off closes its loop, whoever owed it.** The owner vouches for what someone
+  owed them (the X-rays that came by post) as for a task of their own, and no other episode
+  outweighs the tick. Close the loop where it stands, as any loop closes: checked, with
+  `· closed` on the check-off's `day` and the check-off's citation, the rest of the line as it
+  was. A loop in `own-tasks.md` closes the same way, in that file. Then keep the page whole,
+  as step 6 says: its Current state and `summary` stop saying the thing is owed.
+- **The host checks it.** After your session, the `loop` of every ticked check-off must stand
+  closed on the check-off's day, citing it. Otherwise the host resumes you with the line to
+  write.
+- **A loop that has changed** since the owner's device showed it comes with
+  `sharing_citations` in place of `loop`. Place the check-off among those loops: the one that
+  is plainly the same thing owed between the same parties, reworded or moved by a merge.
+  Close that one. When none is plainly it, or two could be, leave them all as they are: the
+  host counts the check-off as unplaced, the item still shows open, and the owner ticks it
+  again.
+- **With no loop found**, apply nothing of it: the wiki holds nothing it names, and the host
+  counts it as unplaced.
+- **A loop already closed stays exactly as it is**, on the day and the episode that closed it.
+  Ticking twice changes nothing.
+- **A note is the owner's own word**, read as an owner turn in a chat is, about the loop it
+  sits under, and cited by its check-off. It can open a loop ("paid by check, they'll send a
+  receipt" opens the receipt, theirs to send), give a date, or correct the page.
+- **An unticked check-off closes nothing** and reopens nothing. Its note still counts:
+  "pushed to January" moves the loop's due date and leaves it open.
+- **A loop closed on a check-off stays closed** until an owner turn in a chat reopens it. A
+  daily note that still shows the task's box unticked leaves it closed, and opens no second
+  loop for the same task: the owner ticked it in one place, which is enough.
+- **Several check-offs naming one loop** (an old copy of the page and a new one) close it
+  once, citing each.
+
 ## Dreaming
 
 Dreaming reviews the whole wiki. The host has already found what looks wrong, mechanically:
@@ -280,9 +331,10 @@ The evidence rules bind every fix. Every line you write cites the episodes that 
 suspicious mail settles nothing: it closes no loop and merges or splits no pages. A dreaming
 prompt carries no identity table: tell suspicious mail by the other signs, and by whether its
 sender's address is the one the person's page lists. A loop you close is held to what
-`loop-past-due` says closes one, whatever its candidate's kind. A page that
-no candidate names stays as it is, even when you notice something wrong with it; the run is
-thrown away if you change a page that no applied outcome names.
+`loop-past-due` says closes one, whatever its candidate's kind. A loop closed on a check-off
+stays closed, as Check-offs says under Corrections, whatever a daily note still shows. A page
+that no candidate names stays as it is, even when you notice something wrong with it; the run
+is thrown away if you change a page that no applied outcome names.
 
 Dreaming is complete when every candidate has one outcome, every page you changed is named by
 an applied outcome, every proposal you added is named by a proposed outcome, and no day log
@@ -349,13 +401,13 @@ changed.
     loop: mark it `- [x]` and add `· closed <the day of that episode>` with that episode's
     citation.
   - An episode shows it when it records the act itself: the thing arriving, the answer
-    given, the owner noting that it happened. An episode that only follows from the act (a
-    date set, a plan made, a later step) doesn't show it, however plainly it implies it:
-    leave the loop open.
+    given, the owner noting that it happened or checking its item off. An episode that only
+    follows from the act (a date set, a plan made, a later step) doesn't show it, however
+    plainly it implies it: leave the loop open.
   - For a loop another party owes the owner, the host accepts a closure only when an
     episode it cites has that party among its participants, by the emails or domains its
-    page lists, or is the owner's own note or chat. It resumes you over any other closure,
-    to write the loop back open as it was.
+    page lists, or is the owner's own note, chat, or check-off. It resumes you over any other
+    closure, to write the loop back open as it was.
   - When nothing in L0 closes it, dismiss it and leave the loop open. Being past due is
     information the owner needs, not a defect. Two kinds of loop are proposed instead (see
     When to propose): a routine loop long past due, and a loop on an unengaged page that

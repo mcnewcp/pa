@@ -9,6 +9,7 @@ its git history, the status, and what a session was given. Everything here is fi
 """
 
 import json
+import re
 import subprocess
 import textwrap
 from datetime import datetime, time, timedelta
@@ -22,6 +23,7 @@ from pa_core.action_items import LoopReference, find_item_id
 from pa_core.librarian.wiki import WikiLoop, parse_loop
 from pa_core.status import LibrarianRun, read_status
 from pa_home.cli import main
+from pa_home.librarian_project import LIBRARIAN_PROJECT, WIKI_SCHEMA
 
 CHICAGO = ZoneInfo("America/Chicago")
 """The owner's time zone."""
@@ -819,3 +821,93 @@ def test_a_dreaming_run_leaves_closed_a_loop_a_check_off_closed(data_root: Path)
 
     assert len(sessions(data_root, "dreaming")) == 1
     assert by_check_off in wiki_files(data_root)[ROOFER]
+
+
+# The librarian project: what the sessions are told, in general terms.
+
+
+def instructions(heading: str) -> str:
+    """A section of the librarian's instructions, by its heading, with its whitespace
+    collapsed: a `## ` section whole, a `### ` one up to the next heading."""
+    claude_md = (LIBRARIAN_PROJECT / "CLAUDE.md").read_text()
+    level = heading.partition(" ")[0]
+    until = r"^#{2,3} " if level == "###" else r"^## "
+    found = re.search(rf"^{re.escape(heading)}\n(.*?)(?={until}|\Z)", claude_md, re.M | re.S)
+    assert found is not None, heading
+    return " ".join(found[1].split())
+
+
+def test_the_instructions_say_how_a_check_off_is_observed():
+    observation = instructions("## Observation")
+
+    for rule in (
+        "A check-off (`kind` `check_off`) is the owner's mark on one item of the action items",
+        "It is always relevant",
+        # What it is about comes from the host, and what it links from the loop.
+        "The prompt's `## Check-offs` section gives the loop it names",
+        "Link the loop's parties other than `me`, and its topic",
+        # A later version is a later act: the earlier day's record stays.
+        "the earlier versions' observations stay",
+    ):
+        assert rule in observation, rule
+
+
+def test_the_instructions_say_how_a_check_off_is_applied():
+    assert "Apply every check-off the prompt lists" in instructions("## Consolidation")
+    assert "or a check-off on the action items page" in instructions("## Corrections")
+    check_offs = instructions("### Check-offs")
+
+    for rule in (
+        # A tick closes the loop, whoever owed it, on the check-off's day, citing it.
+        "A ticked check-off closes its loop, whoever owed it",
+        "with `· closed` on the check-off's `day` and the check-off's citation",
+        "A loop in `own-tasks.md` closes the same way",
+        "its Current state and `summary` stop saying the thing is owed",
+        # The host's check, so no session spends a resume finding out.
+        "the host resumes you with the line to write",
+        # A loop that has changed, and one that is gone.
+        "`sharing_citations` in place of `loop`",
+        "the one that is plainly the same thing owed between the same parties",
+        "the host counts the check-off as unplaced",
+        "With no loop found",
+        # Ticking twice is harmless.
+        "A loop already closed stays exactly as it is",
+        # The note is the owner's word, and closes nothing by itself.
+        "**A note is the owner's own word**, read as an owner turn in a chat is",
+        "An unticked check-off closes nothing",
+        # What the owner closed stays closed, whatever a daily note still shows.
+        "A loop closed on a check-off stays closed",
+        "A daily note that still shows the task's box unticked leaves it closed",
+    ):
+        assert rule in check_offs, rule
+
+
+def test_dreamings_instructions_count_a_check_off_as_the_owners_own_word():
+    dreaming = instructions("## Dreaming")
+
+    assert "the owner noting that it happened or checking its item off" in dreaming
+    assert "or is the owner's own note, chat, or check-off" in dreaming
+    assert "A loop closed on a check-off stays closed, as Check-offs says" in dreaming
+
+
+def test_the_wiki_schema_says_a_check_off_can_be_a_loops_closing_citation():
+    schema = WIKI_SCHEMA.read_text()
+
+    assert "may be the owner's check-off of the loop" in " ".join(schema.split())
+    # Its example is a loop closed on one.
+    [example] = [
+        loop
+        for loop in map(parse_loop, schema.splitlines())
+        if loop is not None and loop.closed is not None
+        if any(episode.startswith("action_items_") for episode in loop.closed.citations)
+    ]
+    assert (example.owed_by, example.owed_to) == ("me", "summit-roofing")
+
+
+def test_the_glossary_says_a_check_off_is_a_correction_and_closes_a_loop_in_dreaming():
+    glossary = (LIBRARIAN_PROJECT.parent / "GLOSSARY.md").read_text()
+    entries = dict(re.findall(r"^\*\*(.+?)\*\*:\n(.+)$", glossary, re.M))
+
+    assert "A check-off is a correction too" in entries["Correction"]
+    assert "counted in the status as unplaced" in entries["Correction"]
+    assert "daily notes, exchanges, or check-offs" in entries["Dreaming"]

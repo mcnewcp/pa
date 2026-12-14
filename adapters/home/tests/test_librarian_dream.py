@@ -1725,7 +1725,7 @@ def test_the_instructions_say_what_shows_a_loop_closed_and_what_the_host_accepts
     assert "a date set, a plan made, a later step" in loops
     # What the host holds a closure to, so no session spends a resume finding out.
     assert "among its participants" in loops
-    assert "the owner's own note or chat" in loops
+    assert "the owner's own note, chat, or check-off" in loops
     # Every kind's closures are held to it, not only a loop candidate's.
     general = " ".join(dreaming_instructions().split("### How to judge each kind")[0].split())
     assert "whatever its candidate's kind" in general
