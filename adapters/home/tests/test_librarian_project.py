@@ -349,7 +349,7 @@ def test_the_wiki_schema_keeps_the_answered_proposals_on_a_page_of_their_own():
     examples = re.findall(r"^```\n(# [^\n]+)\n\n(- \[.\] P\d+ )", proposals[1], re.MULTILINE)
     assert examples == [("# Proposals", "- [ ] P12 "), ("# Answered proposals", "- [x] P9 ")]
     # A link by the answered page's name goes to the file, so no page takes it.
-    assert "No page is named `index`, `proposals`, `proposals-answered`, or `retired`" in " ".join(
+    assert "No page is named `index`, `proposals`, `proposals-answered`, `retired`" in " ".join(
         schema.split()
     )
 
@@ -374,6 +374,105 @@ def test_the_wiki_schema_gives_the_retired_file_and_its_line_format():
     assert "the day logs" in said
     # And a reader can find whether a slug was retired with one grep.
     assert "| `^- <slug> · retired ` | `retired.md` |" in schema
+
+
+def test_the_wiki_schema_gives_the_own_tasks_file_and_an_own_tasks_line():
+    schema = WIKI_SCHEMA.read_text()
+    layout = re.search(r"^## Layout\n\n```\n(.*?)^```$", schema, re.MULTILINE | re.DOTALL)
+    assert layout is not None
+    own_tasks = re.search(r"^## Own tasks\n(.*?)(?=^## )", schema, re.MULTILINE | re.DOTALL)
+    assert own_tasks is not None
+    said = " ".join(own_tasks[1].split())
+
+    # The file is in the layout, and a loop's two parties may both be the owner.
+    assert re.search(r"^own-tasks\.md ", layout[1], re.MULTILINE)
+    assert "Both parties may be `me`" in " ".join(schema.split())
+    for rule in (
+        "Both its parties are `me`",
+        # Where one lives, and what the file may hold.
+        "lives on that topic's page",
+        "a line of `own-tasks.md` at the wiki's root",
+        "exactly `# Own tasks`",
+        "no loop with another party",
+        "A wiki with no such task has no such file",
+        # The host keeps the file from growing, and the file is no second list.
+        "On a topic's page it stays for good",
+        "From `own-tasks.md` the host drops its line 30 days after the day it closed",
+        "not a list to work from",
+    ):
+        assert rule in said, rule
+    # Its examples are own tasks, open and closed, and the file's are under its title.
+    shown = [loop for loop in map(parse_loop, own_tasks[1].splitlines()) if loop is not None]
+    assert [(loop.owed_by, loop.owed_to, loop.is_open) for loop in shown] == [
+        ("me", "me", True),
+        ("me", "me", True),
+        ("me", "me", False),
+    ]
+    assert "```\n# Own tasks\n\n- [ ] me → me: " in own_tasks[1]
+    # A link by the file's name goes to the file, so no page takes it.
+    reserved = (
+        "No page is named `index`, `proposals`, `proposals-answered`, `retired`, or `own-tasks`"
+    )
+    assert reserved in " ".join(schema.split())
+
+
+def _pattern(to_find: str) -> tuple[re.Pattern[str], str]:
+    """The pattern the schema gives to find `to_find`, and where it says to look."""
+    row = re.search(
+        rf"^\| {re.escape(to_find)} \| `(.+)` \| `(.+)` \|$", WIKI_SCHEMA.read_text(), re.MULTILINE
+    )
+    assert row is not None, to_find
+    return re.compile(row[1]), row[2]
+
+
+def test_one_grep_finds_every_own_task_and_none_is_taken_for_what_the_owner_waits_on():
+    own = [
+        "- [ ] me → me: clean the gutters · promised 2026-12-05 [ep:obsidian_01]",
+        "- [x] me → me: rake the leaves · promised 2026-11-01 · due 2026-11-08 [ep:obsidian_01] "
+        "· closed 2026-11-08 [ep:obsidian_02]",
+    ]
+    owed_to_others = "- [ ] me → [[jordan-reyes]]: tell me → me: twice · promised 2026-12-05 [ep:a]"
+    waited_on = [
+        "- [ ] [[pinecrest-dental]] → me: X-rays by email · promised 2026-10-01 [ep:obsidian_01]",
+        "- [ ] [[ben-okafor|okie]] → me: the trailer · promised 2026-10-01 [ep:obsidian_01]",
+    ]
+
+    own_tasks, where = _pattern("every own task, open or closed")
+    waiting_on, _ = _pattern("what the owner is waiting on")
+
+    assert all(own_tasks.search(line) for line in own)
+    assert not any(own_tasks.search(line) for line in (owed_to_others, *waited_on))
+    # An own task is on its topic's page or in the root file: both are searched.
+    assert where == "people/ orgs/ topics/ own-tasks.md"
+    assert all(waiting_on.search(line) for line in waited_on)
+    assert not any(waiting_on.search(line) for line in (owed_to_others, *own))
+    # Every other loop pattern counts the root file's tasks once the file is searched too.
+    assert "add `own-tasks.md` to" in " ".join(WIKI_SCHEMA.read_text().split())
+
+
+def test_the_instructions_say_where_an_own_task_goes_and_who_may_write_its_file():
+    consolidation, dreaming = _section("Consolidation"), _section("Dreaming")
+
+    for rule in (
+        # Consolidation may write the file, and says what an own task is and where it goes.
+        "and `own-tasks.md`",
+        "An own task is a commitment of the owner's that involves nobody else",
+        "`me → me`, promised",
+        "on its topic's page when it is part of a matter that has one",
+        "otherwise in `own-tasks.md`",
+        # A task that names someone is a loop with them, as before.
+        "the loop is with them",
+        # A closed one stays, and the host clears it.
+        "the host drops it from `own-tasks.md` 30 days after it closed",
+    ):
+        assert rule in consolidation, rule
+    for rule in (
+        # Dreaming may write the file to settle a candidate, and claims it as it claims a page.
+        "`own-tasks.md` too",
+        "whose `pages` is `own-tasks.md`",
+        "name `own-tasks.md` among its `pages`",
+    ):
+        assert rule in dreaming, rule
 
 
 def test_rendering_refuses_a_target_that_already_has_files(tmp_path: Path):

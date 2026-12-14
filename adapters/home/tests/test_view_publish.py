@@ -270,6 +270,22 @@ def test_only_the_files_of_the_wikis_layout_are_published(data_root: Path, vault
     assert wiki_files_in(view) == as_published(WIKI)
 
 
+def test_a_publish_puts_the_own_tasks_file_in_the_view_like_any_wiki_file(
+    data_root: Path, view: Path
+):
+    own_tasks = (
+        "# Own tasks\n\n- [ ] me → me: clean the gutters · promised 2026-10-05 [ep:obsidian_0001]\n"
+    )
+    write_wiki(data_root, {**WIKI, "own-tasks.md": own_tasks})
+
+    assert main(["capture"]) == 0
+
+    assert wiki_files_in(view) == as_published({**WIKI, "own-tasks.md": own_tasks})
+    # The file is where the wiki keeps the task; the action items page is where it is listed.
+    listed = (view / "action-items.md").read_text()
+    assert re.search(r"^### Mine\n\n- \[ \] Clean the gutters \^[0-9a-f]{12}$", listed, re.M)
+
+
 def test_with_no_view_named_a_cycle_publishes_nothing_and_records_no_failure(
     data_root: Path, vault: Path, capsys: pytest.CaptureFixture[str]
 ):

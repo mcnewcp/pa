@@ -6,15 +6,17 @@ from __future__ import annotations
 import json
 import shutil
 import stat
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from pa_core.action_items import CheckOff, LoopReference
 from pa_core.catalog import open_catalog
 from pa_core.envelope import Source
 from pa_core.ingest import ingest
 from pa_core.librarian.replay import DreamingLogEntry, append_to_run_log
+from pa_core.normalizers.check_off import encode_check_off, read_check_off
 from pa_core.status import SourceStatus, Status, write_status
 from pa_evals.agent import AgentAnswer, AgentRequest, ScriptedAgent
 from pa_evals.cli import main
@@ -45,11 +47,20 @@ def eval_set() -> EvalSet:
 
 
 def make_cut(
-    data_root: DataRoot, eval_set: EvalSet, *, wiki: bool = True, status: bool = True
+    data_root: DataRoot,
+    eval_set: EvalSet,
+    *,
+    wiki: bool = True,
+    status: bool = True,
+    more: dict[str, bytes] | None = None,
 ) -> Cut:
     """A cut of a data root holding the fixture corpus, captured the day before the set's
-    as-of time, its wiki (the eval wiki's tree, committed by a run), and a status file."""
+    as-of time, its wiki (the eval wiki's tree, committed by a run), and a status file. The
+    data root also holds `more`, payloads by their path in the inbox."""
     shutil.copytree(CORPUS, data_root.inbox)
+    for name, payload in (more or {}).items():
+        (data_root.inbox / name).parent.mkdir(exist_ok=True)
+        (data_root.inbox / name).write_bytes(payload)
     store = FilesystemL0(data_root.l0)
     captured = eval_set.as_of - timedelta(days=1)
     with open_catalog(data_root.catalog, store) as catalog:
@@ -104,6 +115,50 @@ def test_a_run_over_a_cut_answers_from_the_cuts_l0_without_ingesting(eval_set, c
     [question] = results.questions
     assert question.unknown_citations == []
     assert question.evidence_recall == 1.0
+
+
+def test_a_cut_carries_the_check_offs_captured_by_its_as_of_time(tmp_path, eval_set):
+    loop = LoopReference(
+        "topics/daves-wedding.md", "me", "david-kim", (DEADLINE_EMAIL,), "5d0c1f6f3a2b4c7e"
+    )
+
+    def check_off(note: str, captured_at: datetime) -> bytes:
+        return encode_check_off(CheckOff(loop, ticked=True, note=note), captured_at=captured_at)
+
+    cut = make_cut(
+        DataRoot(tmp_path / "pa-data"),
+        eval_set,
+        more={
+            "action_items/before.checkoff": check_off(
+                "booked two rooms", eval_set.as_of - timedelta(hours=3)
+            ),
+            # The collector read this one after the cut was taken, by its capture header.
+            "action_items/after.checkoff": check_off(
+                "booked three rooms", eval_set.as_of + timedelta(hours=3)
+            ),
+        },
+    )
+    seen: list[dict[str, bytes]] = []
+
+    class LookingAgent:
+        def answer(self, request: AgentRequest) -> AgentAnswer:
+            seen.append(files_under(request.data_root.l0))
+            [check_off] = request.data_root.l0.glob("episodes/action_items/*/*.json")
+            return AgentAnswer(f"You booked two rooms [ep:{check_off.stem}].")
+
+    judge = ScriptedJudge({})
+    results = run_eval(cut, eval_set.only("hotel-block-deadline"), LookingAgent(), judge)
+
+    [check_off_id] = {i for i in cut.episode_ids() if i.startswith("action_items_")}
+    assert cut.manifest.episodes == 5
+    [l0] = seen
+    assert l0 == files_under(cut.l0)
+    [raw] = [data for path, data in l0.items() if path.endswith(".checkoff")]
+    assert read_check_off(raw) == CheckOff(loop, ticked=True, note="booked two rooms")
+    [question] = results.questions
+    assert (question.cited, question.unknown_citations) == ([check_off_id], [])
+    [request] = judge.requests
+    assert [episode.kind for episode in request.cited_episodes] == ["check_off"]
 
 
 def test_a_run_over_a_cut_lays_its_l0_and_status_with_nothing_writable(eval_set, cut):

@@ -68,6 +68,7 @@ from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.wiki import (
     DAYS,
     ORGANIZATION,
+    OWN_TASKS,
     PAGE_FOLDERS,
     PERSON,
     Page,
@@ -89,8 +90,8 @@ class Candidate:
     kind: CandidateKind
     pages: tuple[str, ...]
     """The pages it's about, relative to the wiki: both pages of a duplicate, a page whose
-    status disagrees with its loops and then every other page holding one of them, and none
-    for a slug without a page."""
+    status disagrees with its loops and then every other page holding one of them, the
+    own-tasks file for a loop in it, and none for a slug without a page."""
     path: str
     """The file it is flagged in, relative to the wiki: one of `pages`, or a day log."""
     message: str
@@ -168,10 +169,13 @@ class Identity:
     @classmethod
     def parse(cls, kind: str, subject: str) -> Identity:
         """The identity of the candidate a dreaming commit lists with `kind` and `subject`: the
-        subject's parts, which are its pages and a loop's citations, or its slug as a link, or
-        its file. No part holds a space or a comma."""
+        subject's parts, which are its pages (the own-tasks file among them, for a loop in
+        it) and a loop's citations, or its slug as a link, or its file. No part holds a space
+        or a comma."""
         parts = subject.replace(",", " ").split()
-        found = {part for part in parts if part.partition("/")[0] in PAGE_FOLDERS}
+        found = {
+            part for part in parts if part.partition("/")[0] in PAGE_FOLDERS or part == OWN_TASKS
+        }
         cited = {episode for part in parts for episode in citations(part)}
         linked = [slug for part in parts for slug in links(part)]
         rest = [part for part in parts if part not in found and not citations(part)]

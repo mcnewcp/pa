@@ -2,9 +2,10 @@
 what it says.
 
 A report holds only names, kinds, counts, and sizes: header and property names, content types,
-component names, Gmail's system labels, envelope fields, and the quarantine reason. It never
-holds a value that could identify a person or say what was written: no names, addresses,
-subjects, bodies, summaries, locations, descriptions, URLs, user label names, or timestamps.
+component names, Gmail's system labels, envelope fields, whether a check-off's box is ticked,
+and the quarantine reason. It never holds a value that could identify a person or say what was
+written: no names, addresses, subjects, bodies, summaries, locations, descriptions, URLs, user
+label names, timestamps, slugs, or episode ids.
 
 A name is printed only when it's one the format defines or an extension name (`X-…`): a payload
 that isn't what it claims to be can make a parser read a line of text as a header, and the
@@ -28,10 +29,16 @@ from email.parser import BytesParser
 from pa_core.envelope import Envelope, Kind, Role, Source
 from pa_core.l0 import QuarantineRecord
 
-FORMATS = ("email", "calendar", "note", "json")
+FORMATS = ("email", "calendar", "note", "json", "check-off")
 """The formats a payload can be read as; a file's suffix picks one (see `format_for`)."""
 
-_SUFFIXES = {".eml": "email", ".ics": "calendar", ".md": "note", ".json": "json"}
+_SUFFIXES = {
+    ".eml": "email",
+    ".ics": "calendar",
+    ".md": "note",
+    ".json": "json",
+    ".checkoff": "check-off",
+}
 
 
 def format_for(suffix: str) -> str | None:
@@ -53,6 +60,8 @@ def inspect_structure(raw: bytes, fmt: str | None) -> str:
             _note(raw, report)
         case "json":
             _json(raw, report)
+        case "check-off":
+            _check_off(raw, report)
         case _:
             pass
     return report.text()
@@ -294,7 +303,7 @@ def _capture_header(raw: bytes, report: _Report) -> bytes:
 
 
 # JSON: an envelope, a quarantine record, or an assistant chat exchange, told apart by their
-# fields.
+# fields. A check-off is JSON too, behind a capture header (below).
 
 _ENVELOPE_FIELDS = frozenset(name.upper() for name in Envelope.model_fields)
 _QUARANTINE_FIELDS = frozenset(name.upper() for name in QuarantineRecord.model_fields)
@@ -302,18 +311,9 @@ _EXCHANGE_FIELDS = frozenset({"SESSION_ID", "MESSAGE_ID", "STARTED_AT", "ENDED_A
 
 
 def _json(raw: bytes, report: _Report) -> None:
-    try:
-        document = json.loads(raw)
-    except json.JSONDecodeError as error:
-        report.add(f"parse: stopped at line {error.lineno} column {error.colno} ({error.msg})")
+    fields = _json_object(raw, report)
+    if fields is None:
         return
-    except UnicodeDecodeError as error:
-        report.add(f"parse: stopped, not UTF-8 (first bad byte at offset {error.start})")
-        return
-    if not isinstance(document, dict):
-        report.add(f"shape: a JSON {type(document).__name__}, not an object")
-        return
-    fields: dict[str, object] = document
     keys = set(fields)
     if "reason" in keys and "inbox_name" in keys:
         _quarantine_record(fields, report)
@@ -323,6 +323,22 @@ def _json(raw: bytes, report: _Report) -> None:
         _exchange(fields, report)
     else:
         report.add(f"shape: unrecognized, with {len(keys)} {_plural(len(keys), 'field')}")
+
+
+def _json_object(raw: bytes, report: _Report) -> dict[str, object] | None:
+    """The JSON object `raw` holds, or None with how far parsing got reported."""
+    try:
+        document = json.loads(raw)
+    except json.JSONDecodeError as error:
+        report.add(f"parse: stopped at line {error.lineno} column {error.colno} ({error.msg})")
+        return None
+    except UnicodeDecodeError as error:
+        report.add(f"parse: stopped, not UTF-8 (first bad byte at offset {error.start})")
+        return None
+    if not isinstance(document, dict):
+        report.add(f"shape: a JSON {type(document).__name__}, not an object")
+        return None
+    return document
 
 
 def _envelope(fields: dict[str, object], report: _Report) -> None:
@@ -375,6 +391,36 @@ def _exchange(fields: dict[str, object], report: _Report) -> None:
     )
     by_role = ", ".join(f"{role} {count}" for role, count in roles.items())
     report.add(f"turns: {len(turns)}" + (f" ({by_role})" if by_role else ""))
+
+
+# Check-off: the owner's mark on an item of the action items page, as JSON behind a capture
+# header (`pa_core.normalizers.check_off`). A reference's page and parties are names, and its
+# episodes and digest are opaque ids: none is printed.
+
+_CHECK_OFF_FIELDS = frozenset({"REFERENCE", "TICKED", "NOTE"})
+_REFERENCE_FIELDS = frozenset({"PAGE", "OWED_BY", "OWED_TO", "EPISODES", "TEXT"})
+
+
+def _check_off(raw: bytes, report: _Report) -> None:
+    fields = _json_object(_capture_header(raw, report), report)
+    if fields is None:
+        return
+    report.add(f"fields: {_names(fields, _CHECK_OFF_FIELDS)}")
+    reference = fields.get("reference")
+    if isinstance(reference, dict):
+        report.add(f"reference: {_names(reference, _REFERENCE_FIELDS)}")
+        episodes = reference.get("episodes")
+        if isinstance(episodes, list):
+            report.add(f"episodes: {len(episodes)}")
+    if "ticked" in fields:
+        ticked = fields["ticked"]
+        said = ("yes" if ticked else "no") if isinstance(ticked, bool) else "not true or false"
+        report.add(f"ticked: {said}")
+    note = fields.get("note")
+    if isinstance(note, str):
+        lines = len(note.splitlines())
+        size = len(note.encode("utf-8", errors="replace"))
+        report.add(f"note: {size} bytes, {lines} {_plural(lines, 'line')}")
 
 
 # Daily note: an Obsidian note's Markdown behind a capture header (ADR-0002).

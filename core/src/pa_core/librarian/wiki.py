@@ -3,8 +3,8 @@
 The wiki is `index.md`, four folders of Markdown, `days/` (day logs, `YYYY-MM-DD.md`) and
 `people/`, `orgs/` and `topics/` (pages, `<slug>.md`), and the root files: `proposals.md`, what
 the librarian asks the owner, `proposals-answered.md`, what the owner has answered (spec #182),
-and `retired.md`, the slugs whose pages dreaming cleared (spec #140). Nothing else may exist in
-it.
+`retired.md`, the slugs whose pages dreaming cleared (spec #140), and `own-tasks.md`, the
+owner's own tasks that belong to no topic (spec #183). Nothing else may exist in it.
 """
 
 from __future__ import annotations
@@ -32,9 +32,13 @@ writes it (`file_proposals`); no session does."""
 RETIRED = "retired.md"
 """The retired slugs: each slug whose page dreaming cleared, with the day it was retired. The
 host writes it; no session does."""
+OWN_TASKS = "own-tasks.md"
+"""The own-tasks file: the loops the owner owes themselves that belong to no topic's page.
+Sessions write it, and the host drops a closed line from it once it has been closed long enough
+(`drop_closed_own_tasks`)."""
 PROPOSALS_FILES = (PROPOSALS, ANSWERED_PROPOSALS)
 """The two proposals files: a proposal is in one of them, open or answered."""
-ROOT_FILES = (*PROPOSALS_FILES, RETIRED)
+ROOT_FILES = (*PROPOSALS_FILES, RETIRED, OWN_TASKS)
 """The files at the wiki's top level beside the index, each with a line format of its own."""
 DAYS = "days"
 """The folder of day logs."""
@@ -600,8 +604,9 @@ class WikiLoop:
 
 def read_loops(tree: Path) -> list[WikiLoop]:
     """Every well-formed loop line in the wiki at `tree`, open and closed: each page's, by
-    folder, then slug, in the page's order."""
-    return [WikiLoop(page.path, loop) for page in pages(tree) for loop in page.loops]
+    folder, then slug, in the page's order, then those of the own-tasks file, in its order."""
+    on_pages = [WikiLoop(page.path, loop) for page in pages(tree) for loop in page.loops]
+    return [*on_pages, *(WikiLoop(OWN_TASKS, loop) for loop in read_own_tasks(tree))]
 
 
 # Proposals
@@ -892,3 +897,51 @@ def read_retired(tree: Path) -> dict[str, date]:
         if retirement is not None:
             retired.setdefault(retirement.slug, retirement.day)
     return retired
+
+
+# Own tasks
+
+OWN_TASKS_TITLE = "# Own tasks"
+"""The one line `own-tasks.md` may hold before its loop lines."""
+OWN_TASK_KEPT_DAYS = 30
+"""How long a closed own task stays in `own-tasks.md` after the day it closed."""
+
+
+def is_own_task(loop: Loop) -> bool:
+    """Whether `loop` is an own task: owed by the owner to themselves, `me → me`."""
+    return loop.owed_by == OWNER and loop.owed_to == OWNER
+
+
+def read_own_tasks(tree: Path) -> list[Loop]:
+    """Every well-formed loop line of `own-tasks.md` in the wiki at `tree`, open and closed,
+    in the file's order; none when the wiki has no such file. Lint reports every other line,
+    and a loop there that isn't an own task."""
+    return [loop for loop in map(parse_loop, root_lines(tree, OWN_TASKS) or ()) if loop is not None]
+
+
+def drop_closed_own_tasks(tree: Path, *, today: date) -> None:
+    """Drops from `own-tasks.md` of the wiki at `tree` each own task that closed
+    `OWN_TASK_KEPT_DAYS` days before `today` or longer ago, as the host does in every
+    librarian run, so the file doesn't grow with everything the owner ever finished. The day
+    logs and git keep what is dropped.
+
+    It drops only those lines. Every other line stays as it is, in its place: the title, an
+    open task however old, and a line that has no place there, for lint to fail. The file
+    stays when no task is left in it, and a file that isn't in the wiki's layout (a symbolic
+    link, a directory, text that isn't UTF-8) is left for lint. A file with nothing to drop
+    isn't written.
+    """
+    lines = root_lines(tree, OWN_TASKS, strict=True)
+    if lines is None:
+        return
+    kept = [line for line in lines if not _closed_long_ago(line, today)]
+    if len(kept) != len(lines):
+        (tree / OWN_TASKS).write_text(_spaced(kept), encoding="utf-8")
+
+
+def _closed_long_ago(line: str, today: date) -> bool:
+    """Whether `line` holds an own task that closed long enough before `today` to be dropped."""
+    loop = parse_loop(line)
+    if loop is None or loop.closed is None or not is_own_task(loop):
+        return False
+    return (today - loop.closed.day).days >= OWN_TASK_KEPT_DAYS

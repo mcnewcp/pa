@@ -19,7 +19,7 @@ _Avoid_: Company, vendor, entity
 ## Capture and L0
 
 **Source**:
-A system the PA captures from, such as Gmail, iCloud Calendar, or the Obsidian vault.
+A system the PA captures from, such as Gmail, iCloud Calendar, or the Obsidian vault. One source is of the PA's own making: the action items page, which the host publishes and the owner marks, and whose check-offs are captured like anything else. Each source has its own inbox directory and one kind of raw payload.
 _Avoid_: Feed, channel, integration
 
 **Collector**:
@@ -78,6 +78,10 @@ _Avoid_: Dead letter, rejects
 The owner's single Obsidian note for one day of their own calendar (the day in the owner's time zone), with topics organized under headings. Finished, and captured, once the day is over. A correction captured later is a new version of it; the latest version by capture time supersedes the earlier ones.
 _Avoid_: Journal, log
 
+**Check-off**:
+The owner's mark on one item of the action items page: its box, ticked or not, and the note indented under it. A note on an item that isn't ticked is a check-off too. Each is captured as an episode the owner authored, in the thread of its item. A later change to the tick or the note is a new version of it; the latest version by capture time supersedes the earlier ones. It names its loop by reference (the loop's page, its parties, the episodes that opened it, and a digest of its text) and never holds the item's text, so text derived from mail never becomes the owner's word.
+_Avoid_: Tick (that's the box alone), completion, task update
+
 **Catalog**:
 A derived, rebuildable index of the episodes in L0, for fast lookups by id, source, time, and participant.
 _Avoid_: Database, manifest
@@ -105,20 +109,24 @@ Someone asking someone else to do something, made in a statement and open until 
 _Avoid_: Ask, task
 
 **Commitment**:
-A promise by someone to do something for someone, made in a statement and open until it is fulfilled, withdrawn, or superseded by a newer promise.
-_Avoid_: Task, to-do, action item
+A promise by someone to do something for someone, made in a statement and open until it is fulfilled, withdrawn, or superseded by a newer promise. The owner can make one to themselves, which is an own task.
+_Avoid_: Task, to-do, action item ("action item" names the action items page, never a commitment)
 
 **Calendar event**:
 Something on the owner's calendar at a set time, such as a meeting or an appointment. It can be moved, cancelled, or deleted; each change arrives as a new episode, and the latest shows where it stands now.
 _Avoid_: Appointment, meeting, event
 
 **Open loop**:
-A request or commitment that is still open: something owed by one party to another. It is overdue when its due date has passed, which depends on when you ask, not on anything recorded, and only by a date that was given: one someone gave, or one that follows from what was said. It is never overdue by an estimated due date.
+A request or commitment that is still open: something owed by one party to another, or by the owner to themselves (an own task). It is overdue when its due date has passed, which depends on when you ask, not on anything recorded, and only by a date that was given: one someone gave, or one that follows from what was said. It is never overdue by an estimated due date.
 _Avoid_: Pending item, outstanding task
 
 **Estimated due date**:
 The librarian's reading of when an open loop will need doing, written when no date was given and marked apart from a given date (`due ~`). It comes from what the episodes show: an event the thing must precede, a season, how the owner wrote it, or the usual course of such a thing. When they show nothing, the loop stays undated. The owner can also give a horizon in chat ("long term"), which is written as an estimate inside it. An estimate places a loop in order and is shown as "about" a day, but a loop is never overdue by it, and a given date replaces it.
 _Avoid_: Guessed date, soft deadline, target date, inferred due date
+
+**Own task**:
+A commitment the owner makes to themselves, which involves nobody else, such as cleaning the gutters. While it is open it is an open loop like any other, and the wiki writes both its parties as `me`. The wiki keeps it on its topic's page, or else in `own-tasks.md` at its root, where the host drops it 30 days after it closed. The action items page lists it under Mine with everything else the owner owes, so the owner has one list.
+_Avoid_: To-do, personal task, chore, self-loop
 
 **Decision**:
 Where a choice about a topic stands (proposed, made, or rejected), by whom, and when. A later decision on the same choice supersedes it.

@@ -84,8 +84,8 @@ class LoopReference:
     loop's, which may derive from mail, only a digest of it."""
 
     page: str
-    """The path in the wiki of the file the loop's line is in, such as
-    `topics/pergola-build.md`."""
+    """The path in the wiki of the file the loop's line is in: a page, such as
+    `topics/pergola-build.md`, or `own-tasks.md` for an own task that belongs to no topic."""
     owed_by: str
     """`me`, or a slug."""
     owed_to: str
@@ -350,8 +350,8 @@ def _closed_line(item: _Item, day: date) -> str:
 def _what(found: WikiLoop) -> list[str]:
     """What a loop is and whom it is with, as the parts of its line: for a loop the owner
     owes, what it is, then a link to the other party; for one owed to the owner, the party's
-    link, then what it is; for one between two others, both. A loop on a topic's page links
-    the topic too."""
+    link, then what it is; for one between two others, both; for an own task, what it is,
+    with no party to link. A loop on a topic's page links the topic too."""
     loop = found.loop
     # A caret is written escaped, so no text reads as an item's id. Markdown shows it the same.
     what = (loop.what[:1].upper() + loop.what[1:]).replace("^", "\\^")

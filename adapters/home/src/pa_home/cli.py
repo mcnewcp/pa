@@ -78,7 +78,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--as",
         dest="fmt",
         choices=FORMATS,
-        help="Read each file as this format, whatever its suffix (.eml, .ics, .md, .json).",
+        help="Read each file as this format, whatever its suffix (.eml, .ics, .md, .json, "
+        ".checkoff).",
     )
     capture = commands.add_parser(
         "capture",
