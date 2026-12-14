@@ -7,7 +7,8 @@ it, and test modules can't import each other (`--import-mode=importlib`).
 The stand-in plays one session. It appends what it was given to `sessions.jsonl` beside it,
 follows the script for its phase in `script.json` beside it, and prints what
 `claude -p --output-format json` prints. `adapters/home/tests/test_librarian_run.py` describes
-the record and the actions a librarian run's session uses. For dreaming it also:
+the record and the actions a librarian run's session uses. It also records the check-offs
+listed under the prompt's `## Check-offs` heading, as `check_offs`. For dreaming it also:
 
 - records the candidates listed under the prompt's `## Candidates` heading, as `candidates`,
   and the open proposals listed under its `## Open proposals` heading, as `proposals`;
@@ -62,6 +63,8 @@ def write_stand_in_claude(directory: Path) -> Path:
             candidates = json.loads(found[1]) if found else None
             found = re.search(r"^## Open proposals$.*?^```json\\n(.*?)^```$", prompt, re.M | re.S)
             proposals = json.loads(found[1]) if found else None
+            found = re.search(r"^## Check-offs$.*?^```json\\n(.*?)^```$", prompt, re.M | re.S)
+            check_offs = json.loads(found[1]) if found else None
             phase_inputs = prompt[:table.start()] if table else prompt
             inputs = [json.loads(block) for block in
                       re.findall(r"^```json\\n(.*?)^```$", phase_inputs, re.M | re.S)]
@@ -72,7 +75,7 @@ def write_stand_in_claude(directory: Path) -> Path:
                     "claude_md": claude_md.read_text() if claude_md.exists() else None,
                     "settings": settings, "episodes": episodes, "identity": identity,
                     "warnings": warnings, "errors": errors, "candidates": candidates,
-                    "proposals": proposals,
+                    "proposals": proposals, "check_offs": check_offs,
                     "inputs": inputs,
                 }) + "\\n")
             script = json.loads(SCRIPT.read_text()) if SCRIPT.exists() else {}

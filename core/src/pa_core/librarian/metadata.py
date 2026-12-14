@@ -101,6 +101,8 @@ class L0Metadata:
     daily_notes: tuple[DailyNote, ...] = ()
     """Every daily note, by day: each with its versions and its latest version's unticked
     checkboxes."""
+    check_offs: frozenset[str] = frozenset()
+    """The episodes that are check-offs: the owner's marks on the action items page."""
 
     @classmethod
     def of(cls, envelopes: Iterable[Envelope]) -> L0Metadata:
@@ -111,6 +113,7 @@ class L0Metadata:
         participants: dict[str, frozenset[str]] = {}
         notes: set[str] = set()
         versions: dict[str, list[Envelope]] = defaultdict(list)
+        check_offs: set[str] = set()
         for envelope in envelopes:
             ids.add(envelope.episode_id)
             listed = frozenset(
@@ -126,6 +129,8 @@ class L0Metadata:
             if envelope.kind is Kind.NOTE:
                 notes.add(envelope.episode_id)
                 versions[envelope.native_id].append(envelope)
+            if envelope.kind is Kind.CHECK_OFF:
+                check_offs.add(envelope.episode_id)
         return cls(
             episode_ids=frozenset(ids),
             addresses=frozenset(addresses),
@@ -138,6 +143,7 @@ class L0Metadata:
                     map(_daily_note, versions.values()), key=lambda note: (note.day, note.latest)
                 )
             ),
+            check_offs=frozenset(check_offs),
         )
 
     def owner_episodes(self, owner: Owner) -> frozenset[str]:
@@ -151,11 +157,12 @@ class L0Metadata:
         """The chat exchanges `owner` took part in: where the owner's own word is."""
         return self.exchanges & self.owner_episodes(owner)
 
-    def owner_notes_and_exchanges(self, owner: Owner) -> frozenset[str]:
-        """The episodes that are `owner`'s own account of things: the notes the owner wrote
-        and the chat exchanges the owner took part in. Not the owner's mail or calendar, which
-        say what the owner sent and booked, never what someone else did."""
-        return (self.notes | self.exchanges) & self.owner_episodes(owner)
+    def owners_own_word(self, owner: Owner) -> frozenset[str]:
+        """The episodes that are `owner`'s own account of things: the notes the owner wrote,
+        the chat exchanges the owner took part in, and the owner's check-offs on the action
+        items page. Not the owner's mail or calendar, which say what the owner sent and
+        booked, never what someone else did."""
+        return (self.notes | self.exchanges | self.check_offs) & self.owner_episodes(owner)
 
     @property
     def domains(self) -> frozenset[str]:

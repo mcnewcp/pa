@@ -36,7 +36,8 @@ anything fails. It differs in what it asks and what it records:
   that is neither fails lint, and a merge under any other candidate resumes the session to
   take it back;
 - the session may close a loop another party owes the owner only on an episode that party
-  is in, or on one of the owner's own notes or exchanges (`_closure_problems`, #175). Any
+  is in, or on one of the owner's own notes, exchanges, or check-offs (`_closure_problems`,
+  #175; a check-off is the owner's own word, spec #183). Any
   other closure resumes the session to write the loop back open: a closed loop is never a
   candidate again, so one closed on an episode that only implies the thing was done would
   stand unseen;
@@ -792,10 +793,10 @@ def _closure_problems(
 
     The host can't read an episode, so it holds a closure to what the metadata can show:
     that the party owing the thing is among a closing episode's participants, by the emails
-    or domains its page lists, or that the episode is one of the owner's own notes or
-    exchanges, where the owner says what happened. One such episode among those cited is
-    enough. Any other can only imply the thing was done (a date set, a plan made, a later
-    step), and a closed loop is never a candidate again, so nothing would revisit it. A
+    or domains its page lists, or that the episode is one of the owner's own notes,
+    exchanges, or check-offs, where the owner says what happened. One such episode among those
+    cited is enough. Any other can only imply the thing was done (a date set, a plan made, a
+    later step), and a closed loop is never a candidate again, so nothing would revisit it. A
     closure that is right is refused too when the host can't tell the party is in it (a
     carrier's notice, a reply from an address the page doesn't list, a party with no page):
     its loop stays open, which is the safe side.
@@ -804,7 +805,7 @@ def _closure_problems(
     already had is a librarian run's, which an episode from anyone may settle. A loop the
     owner owes, or one between two other parties, isn't held to it either.
     """
-    owners_word = l0.owner_notes_and_exchanges(owner)
+    owners_word = l0.owners_own_word(owner)
     problems: list[str] = []
     for path, line, loop in _closures_made(was, left):
         if loop.closed is None or loop.owed_by == OWNER or loop.owed_to != OWNER:
@@ -821,8 +822,9 @@ def _closure_problems(
             f"{path} closes a loop [[{loop.owed_by}]] owes the owner, citing {cited}, but a "
             "loop another party owes is closed only by an episode that has "
             f"[[{loop.owed_by}]] among its participants, by the emails or domains its page "
-            "lists, or that is the owner's own note or chat. An episode that follows from "
-            "the act (a date set, a plan made, a later step) doesn't show the thing was done. "
+            "lists, or that is the owner's own note, chat, or check-off. An episode that "
+            "follows from the act (a date set, a plan made, a later step) doesn't show the "
+            "thing was done. "
             f"Write the loop back open, as `{_reopened(line)}`, and dismiss or propose its "
             "candidate"
         )

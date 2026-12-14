@@ -134,9 +134,13 @@ def run(
         _record(data_root, repository, now, failed)
         _keep_error(data_root.run_errors / RUN_ERROR, error, started)
         raise
-    warnings = None if outcome.batch is None else len(outcome.warnings)
+    took = outcome.batch is not None
     succeeded = LibrarianRun(
-        at=started, succeeded=True, cost_usd=_cost(outcome.sessions), warnings=warnings
+        at=started,
+        succeeded=True,
+        cost_usd=_cost(outcome.sessions),
+        warnings=len(outcome.warnings) if took else None,
+        check_offs_unplaced=outcome.check_offs_unplaced if took else None,
     )
     _record(data_root, repository, now, succeeded)
     return outcome

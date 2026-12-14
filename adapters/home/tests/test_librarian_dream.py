@@ -1484,7 +1484,7 @@ def test_a_closure_citing_an_episode_the_owing_party_isnt_in_resumes_the_session
     told = " ".join(resumed["prompt"].split())
     assert f"{TOPIC} closes a loop [[david-kim]] owes the owner, citing [ep:{event}]" in told
     assert "has [[david-kim]] among its participants" in told
-    assert "the owner's own note or chat" in told
+    assert "the owner's own note, chat, or check-off" in told
     # It is told the line to write back.
     assert f"`{ROOM_LIST}`" in told
     assert wiki_files(data_root)[TOPIC] == wedding_pages()[TOPIC]
@@ -1738,7 +1738,7 @@ def test_the_instructions_say_what_shows_a_loop_closed_and_what_the_host_accepts
     assert "a date set, a plan made, a later step" in loops
     # What the host holds a closure to, so no session spends a resume finding out.
     assert "among its participants" in loops
-    assert "the owner's own note or chat" in loops
+    assert "the owner's own note, chat, or check-off" in loops
     # Every kind's closures are held to it, not only a loop candidate's.
     general = " ".join(dreaming_instructions().split("### How to judge each kind")[0].split())
     assert "whatever its candidate's kind" in general
