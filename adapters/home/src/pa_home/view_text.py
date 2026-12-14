@@ -19,6 +19,7 @@ inside code, which shows a backslash as it is.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
@@ -36,11 +37,16 @@ _OUTSIDE = r"(?!\s*(?i:https?://|mailto:))"
 _BLANK = r"(?:[^\S\n]|\ufeff)"
 """A character that may count as a space, short of a new line: what code is trimmed of, and
 what may indent a line."""
+_QUERY = rf"{_BLANK}*(?:\n(?:{_BLANK}|>)*)?\$?="
+"""What makes an inline query of the code it starts: a query plugin's prefix, on the same line
+as the code's backticks or the next."""
+_QUERY_FOLLOWS = re.compile(_QUERY)
 
 _TOKEN = re.compile(
     # A backslash and what it escapes. Brackets after that are escaped with it, so no link or
-    # image starts there, whether or not what reads the file knows the escape.
-    r"(?P<escaped>\\(?:!?\[+|[\s\S]))"
+    # image starts there, whether or not what reads the file knows the escape. Backticks after
+    # that are taken with it, so each run of them is read once, however long.
+    r"(?P<escaped>\\(?:!?\[+|`+|[\s\S]))"
     # An embed or an image.
     r"|(?P<embed>!\[+)"
     # A link of the wiki's: to a slug or a day, which may say its folder, a heading or block
@@ -61,8 +67,8 @@ _TOKEN = re.compile(
     rf"|(?P<target_after_link>(?<=\]\])\({_OUTSIDE})"
     # What starts a tag, a comment or a template command.
     r"|(?P<html><(?=[A-Za-z/!?%]))"
-    # Backticks that an inline query's prefix follows: on the same line, or the next.
-    rf"|(?P<query>`+(?={_BLANK}*(?:\n(?:{_BLANK}|>)*)?\$?=))"
+    # A run of backticks that an inline query's prefix follows.
+    rf"|(?P<query>(?<!`)`++(?={_QUERY}))"
 )
 """Each thing in a file's text that a publish changes or that settles what follows it. Text is
 read once, left to right, and the first of these that fits at a place is taken."""
@@ -70,13 +76,13 @@ read once, left to right, and the first of these that fits at a place is taken."
 _FENCE = re.compile(
     # What may stand before a block that starts on a line: indentation, and the markers of a
     # quote, a list item, a task and a footnote.
-    rf"^(?P<fence>(?:{_BLANK}|>|[-+*]{_BLANK}|\d{{1,9}}[.)]{_BLANK}|\[.\]{_BLANK}|\[\^[^\]\n]*\]:)*"
-    r"(?:`{3,}(?=[^`\n]*$)|~{3,}))[^\n]*$",
+    rf"^(?P<fence>(?:{_BLANK}|>|[-+*]{_BLANK}|\d{{1,9}}[.)]{_BLANK}|\[.\]{_BLANK}|\[\^[^\]\n]*\]:)*+"
+    r"(?:`{3,}+(?=[^`\n]*$)|~{3,}))[^\n]*$",
     re.MULTILINE,
 )
 """A line that opens or closes a fenced block, with whatever follows its fence: the block's
 language. Backticks that others follow on the line are inline code, as Markdown has it."""
-_TABLE_RULE = re.compile(r"[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
+_TABLE_RULE = re.compile(r"[ \t>]*+\|?(?:[ \t]*+:?-++:?[ \t]*+\|?+)++")
 """The line under a table's first: dashes, split into cells."""
 
 
@@ -93,12 +99,14 @@ def published_text(text: str, *, folder: str, files: Iterable[PurePosixPath]) ->
     # Obsidian starts a line at a carriage return too.
     text = re.sub(r"\r\n?", "\n", text)
     text = _FENCE.sub(lambda match: match["fence"], text)
-    table = _table_lines(text)
+    lines, table = [0, *(found.end() for found in re.finditer("\n", text))], _table_lines(text)
 
     def published(match: re.Match[str]) -> str:
         kind, found = match.lastgroup, match[0]
         if kind == "escaped":
-            return found[:2] + found[2:].replace("[", "\\[")
+            # The backticks after an escaped one could start code of their own.
+            query = found[2:3] == "`" and _QUERY_FOLLOWS.match(text, match.end())
+            return found[:2] + found[2:].replace("[", "\\[").replace("`", "\\`" if query else "`")
         if kind in ("same_file", "footnote"):
             return found
         if kind in ("embed", "brackets"):
@@ -117,7 +125,7 @@ def published_text(text: str, *, folder: str, files: Iterable[PurePosixPath]) ->
         # What Obsidian showed for the link as it was written.
         written = f"{match['folder']}/{name}" if match["folder"] else name
         shown = match["shown"] or written + within.replace("#", " > ")
-        pipe = "\\|" if text.count("\n", 0, match.start()) in table else "|"
+        pipe = "\\|" if bisect_right(lines, match.start()) - 1 in table else "|"
         return f"[[{folder}/{path}{within}{pipe}{shown}]]"
 
     # Templater reads a file's characters, whatever Markdown makes of them.

@@ -7,6 +7,9 @@ and the pages.
 - It writes what changed and leaves a file it would write unchanged alone, so the Sync client
   has nothing to send.
 - It copies and never links, and reads only the regular files of the wiki's layout.
+- A published file differs from the wiki's in two ways (`pa_home.view_text`): its links carry
+  the folder's path, and its text is inert. Both follow from the wiki and the folder's name
+  alone, so a second publish still writes nothing. The wiki's own files stay as they are.
 - A file is replaced by a rename over it. Its new bytes are first written whole under a hidden
   directory of the view's folder (`STAGING`), which the Sync client never scans, so no device
   ever gets part of a file or a temporary one.
@@ -124,7 +127,8 @@ def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
 
 def _published(files: Mapping[PurePosixPath, bytes], path: str) -> dict[PurePosixPath, bytes]:
     """`files` as the view's folder at `path` in the vault holds them: each file's text with
-    the two changes a publish makes (`published_text`)."""
+    the two changes a publish makes (`published_text`). Bytes that are no text are published
+    as the character that stands for them, so one bad file never stops a publish."""
     return {
         name: published_text(data.decode(errors="replace"), folder=path, files=files).encode()
         for name, data in files.items()

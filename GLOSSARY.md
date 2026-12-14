@@ -135,7 +135,7 @@ L1: the Markdown pages and day logs the librarian keeps over L0, recording who's
 _Avoid_: Knowledge base, memory, vault, notes
 
 **Wiki view**:
-The host's published copy of the wiki in one folder of the owner's Obsidian vault, which Obsidian Sync carries to their devices. It is derived and the host's alone: each publish writes what changed in the wiki, puts back an edit made in the folder, and removes what the wiki doesn't have. The folder is the one place the PA writes outside its own store (ADR-0011).
+The host's published copy of the wiki in one folder of the owner's Obsidian vault, which Obsidian Sync carries to their devices. It is derived and the host's alone: each publish writes what changed in the wiki, puts back an edit made in the folder, and removes what the wiki doesn't have. A published file differs from the wiki's in two ways: its links carry the folder's path, so none opens a note of the owner's, and its text is inert, so no plugin of theirs acts on it. The folder is the one place the PA writes outside its own store (ADR-0011).
 _Avoid_: Mirror, clone, export, vault (the vault is the owner's; the view is one folder of it)
 
 **Page**:

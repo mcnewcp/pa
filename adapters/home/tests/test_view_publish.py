@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -891,6 +892,44 @@ def test_inline_code_a_query_plugin_would_run_is_published_escaped(
     assert published_text(data_root, view, written) == expected
 
 
+@pytest.mark.parametrize("escaped", ["", "\\"])
+@pytest.mark.parametrize("ending", ["", "= this.file.name", "\n= this.file.name"])
+def test_a_long_run_of_backticks_doesnt_hold_a_publish_up(
+    data_root: Path, view: Path, escaped: str, ending: str
+):
+    """A publish runs under the data root's lock, so no text may cost it more than its length:
+    a run this long took a minute to read before each backtick was read once."""
+    run = "`" * 30_000
+    started = time.monotonic()
+
+    text = published_text(data_root, view, f"Odd: {escaped}{run}{ending}")
+
+    assert text == "Odd: " + (run.replace("`", "\\`") if ending else escaped + run) + ending
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        # A table whose second line is all blanks, and one of a great many links.
+        ("| a |\n" + " " * 50_000 + "|x", "| a |\n" + " " * 50_000 + "|x"),
+        (
+            "| Who | Role |\n|---|---|\n" + "| [[jordan-reyes]] | neighbor |\n" * 100_000,
+            "| Who | Role |\n|---|---|\n"
+            + "| [[Wiki/people/jordan-reyes\\|jordan-reyes]] | neighbor |\n" * 100_000,
+        ),
+    ],
+    ids=["blanks", "links"],
+)
+def test_a_long_table_doesnt_hold_a_publish_up(
+    data_root: Path, view: Path, written: str, expected: str
+):
+    started = time.monotonic()
+
+    assert published_text(data_root, view, written.rstrip("\n")) == expected.rstrip("\n")
+    assert time.monotonic() - started < 10
+
+
 @pytest.mark.parametrize(
     ("written", "expected"),
     [
@@ -1056,3 +1095,15 @@ def test_a_publish_of_active_text_leaves_the_wiki_as_it_is_and_a_second_writes_n
 
     assert stamps(view) == written
     assert capsys.readouterr().out == "view publish: wrote 0, removed 0\n"
+
+
+def test_a_file_that_isnt_all_text_is_published_inert_like_any_other(data_root: Path, view: Path):
+    write_wiki(data_root, WIKI)
+    page = data_root / "wiki" / "topics" / "pergola-build.md"
+    page.write_bytes(b"# Pergola build\n\xff\xfe [[jordan-reyes]] <b>\n")
+
+    assert main(["view", "publish"]) == 0
+
+    assert (view / "topics" / "pergola-build.md").read_text() == (
+        "# Pergola build\n\ufffd\ufffd [[Wiki/people/jordan-reyes|jordan-reyes]] \\<b>\n"
+    )
