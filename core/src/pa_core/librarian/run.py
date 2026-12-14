@@ -8,11 +8,14 @@ it, and the host removes it after the session if the page it was merged into too
 alias. After each session the host checks
 it stayed in bounds and lints the wiki; a session that leaves lint errors it can fix
 (observation: in the day logs; consolidation: in the pages) is resumed with the findings, at
-most twice. Consolidation is also given the open proposals (`proposals.md`, what dreaming has
-asked the owner), and may change that file in one way: by resolving a proposal the owner has
-answered, where its line stands. Then the host drops from `retired.md` each retired slug that
-has a page again, files the proposals (each answered line moves to the answered page,
-`proposals-answered.md`, which no session may change), rewrites links to aliases, regenerates
+most twice. Consolidation may also write the own-tasks file (`own-tasks.md`, the owner's own
+tasks that belong to no topic), which is held to lint as a page is. It is also given the open
+proposals (`proposals.md`, what dreaming has asked the owner), and may change that file in one
+way: by resolving a proposal the owner has answered, where its line stands. Then the host
+drops from `retired.md` each retired slug that has a page again, files the proposals (each
+answered line moves to the answered page, `proposals-answered.md`, which no session may
+change), drops from `own-tasks.md` each own task closed 30 days ago or longer
+(`pa_core.librarian.wiki.drop_closed_own_tasks`), rewrites links to aliases, regenerates
 `index.md`, lints the whole wiki once more, and commits it with a message recording the run
 and lint's warnings. A librarian run never commits a wiki with a lint error. An answered line
 in `proposals.md` is one, to every lint but consolidation's own: there it is how a resolved
@@ -99,11 +102,13 @@ from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
     DAYS,
     INDEX,
+    OWN_TASKS,
     PAGE_FOLDERS,
     PROPOSALS,
     PROPOSALS_FILES,
     Proposal,
     day_logs,
+    drop_closed_own_tasks,
     file_proposals,
     pages,
     parse_proposal,
@@ -255,6 +260,8 @@ def run_librarian(
         update_retired(tree, today=thresholds.today)
         # A proposal consolidation resolved leaves the proposals page for the answered page.
         file_proposals(tree)
+        # An own task closed long enough ago leaves the own-tasks file.
+        drop_closed_own_tasks(tree, today=thresholds.today)
         rewrite_alias_links(tree)
         write_index(tree)
         report = linter(tree)
@@ -500,14 +507,15 @@ def _consolidate(
         outside = [
             path
             for path in changed
-            if path.partition("/")[0] not in (DAYS, *PAGE_FOLDERS) and path not in proposals
+            if path.partition("/")[0] not in (DAYS, *PAGE_FOLDERS)
+            and path not in (*proposals, OWN_TASKS)
         ]
         if outside:
             raise LibrarianRunError(
                 f"the consolidation session changed {', '.join(outside)}, outside the pages; "
                 "consolidation may change only pages, in "
-                f"{', '.join(f'{f}/' for f in PAGE_FOLDERS)}, and resolve a proposal in "
-                f"{PROPOSALS}"
+                f"{', '.join(f'{f}/' for f in PAGE_FOLDERS)}, and own tasks in {OWN_TASKS}, and "
+                f"resolve a proposal in {PROPOSALS}"
             )
         if proposals:
             # Both files are weighed together: a proposal is in one of them, or it is gone.
@@ -716,7 +724,8 @@ def consolidation_prompt(
     return (
         f"Phase: {Phase.CONSOLIDATION}\n\n"
         "Fold this run's new observations into the wiki's pages, following CLAUDE.md. Write "
-        f"only pages, in {', '.join(folders[:-1])}, and {folders[-1]}. Never add or remove a "
+        f"only pages, in {', '.join(folders[:-1])}, and {folders[-1]}, and the owner's own "
+        f"tasks that belong to no topic, in `{paths.wiki / OWN_TASKS}`. Never add or remove a "
         f"day-log line, and never write `{INDEX}`: the host generates it.\n\n"
         "These are the observations this run wrote, each with the day log it's in:\n\n"
         f"```json\n{as_json(new)}\n```\n\n"

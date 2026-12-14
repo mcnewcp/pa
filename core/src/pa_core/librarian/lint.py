@@ -3,9 +3,9 @@
 An error fails the run. The rules so far:
 
 - **Layout.** Nothing but `index.md`, the root files (`proposals.md`, `proposals-answered.md`,
-  and `retired.md`), and Markdown files directly in `days/`, `people/`, `orgs/`, and
-  `topics/`: no dotfiles, symbolic links, subdirectories, other files, or any `CLAUDE.md`, so
-  nothing in the wiki can be loaded as instructions or run as code (ADR-0007).
+  `retired.md`, and `own-tasks.md`), and Markdown files directly in `days/`, `people/`,
+  `orgs/`, and `topics/`: no dotfiles, symbolic links, subdirectories, other files, or any
+  `CLAUDE.md`, so nothing in the wiki can be loaded as instructions or run as code (ADR-0007).
   A day log is named for its day (`YYYY-MM-DD.md`), a page for its slug (`<slug>.md`).
 - **Day logs** hold only observation lines (and blank lines).
 - **Pages** follow their type's schema (`wiki.py`): frontmatter with exactly the type's fields
@@ -13,8 +13,8 @@ An error fails the run. The rules so far:
   well-formed decision and loop lines in Decisions and Open loops; a citation on every other
   line; and no template `<placeholder>` left in its summary, aliases, or title. No page is
   named for a file at the wiki's top level (`index`, `proposals`, `proposals-answered`,
-  `retired`), which a link by that name goes to, or for the wiki view's action items page
-  (`action-items`), which the host generates in the view and the wiki never holds.
+  `retired`, `own-tasks`), which a link by that name goes to, or for the wiki view's action
+  items page (`action-items`), which the host generates in the view and the wiki never holds.
 - **Citations** name episodes that are in L0.
 - **Proposals.** Each of the two files has one meaning. `proposals.md` holds at most its
   title, `# Proposals`, and well-formed open proposal lines. `proposals-answered.md` holds at
@@ -31,6 +31,9 @@ An error fails the run. The rules so far:
   whatever lints one files it first, on the wiki itself or on a copy.
 - **Retired slugs.** `retired.md` holds nothing but retirement lines, each slug once, after an
   optional title.
+- **Own tasks.** `own-tasks.md` holds at most its title, `# Own tasks`, and loop lines, open
+  and closed, each one well-formed and an own task: owed by the owner to themselves,
+  `me → me`. A loop with another party has a page to go on.
 - **Identifiers.** A person page's `emails` and an organization page's `domains` are in L0's
   metadata (any episode's participants), no address or domain is on two pages, and no page
   lists one of the owner's configured addresses (the owner is `me`). A person page's addresses
@@ -40,7 +43,7 @@ A warning doesn't fail the run; it's recorded with it, and handed to the next co
 
 - **Orphan pages**, which nothing in the wiki links to.
 - **Aging loops**: open past their due date, or open longer than the loop age (30 days unless
-  configured otherwise).
+  configured otherwise), on a page or in `own-tasks.md`.
 - **Duplicate candidates**: pages sharing an alias, a page with an alias that's another page's
   slug or name, or pages with near-identical slugs.
 - **Slugs without pages**: linked on enough days to reach the page threshold, and engaged
@@ -82,6 +85,9 @@ from pa_core.librarian.wiki import (
     NEEDS_LOOKUP,
     OPEN_LOOPS,
     ORGANIZATION,
+    OWN_TASKS,
+    OWN_TASKS_TITLE,
+    OWNER,
     PAGE_TYPES,
     PERSON,
     PLACEHOLDER,
@@ -99,6 +105,7 @@ from pa_core.librarian.wiki import (
     Proposal,
     citations,
     day_of,
+    is_own_task,
     is_page_name,
     is_title,
     linked_days,
@@ -129,7 +136,8 @@ class Finding:
     """A warning's kind, which is the kind of candidate dreaming judges it as
     (`pa_core.librarian.candidates`); an error has none."""
     pages: tuple[str, ...] = ()
-    """The pages a warning is about, relative to the wiki: both pages of a duplicate."""
+    """The pages a warning is about, relative to the wiki: both pages of a duplicate, and the
+    own-tasks file for a loop in it."""
     episodes: tuple[str, ...] = ()
     """For a warning about a loop, the episodes its line cites as opening it: which loop it is,
     wherever its line moves."""
@@ -221,7 +229,7 @@ def lint(
     engaged = engaged_days(tree, l0, owner)
     warnings = [
         *_orphans(files, found),
-        *_aging_loops(found, thresholds),
+        *_aging_loops(_loop_lines(files, found), thresholds),
         *_duplicate_candidates(found),
         *_slugs_without_pages(
             tree, found, thresholds, engaged, still_retired(read_retired(tree), engaged)
@@ -406,9 +414,7 @@ def _section_lines(page: Page) -> Iterator[Finding]:
                     number,
                 )
             elif section.name == OPEN_LOOPS and parse_loop(line) is None:
-                yield Finding(
-                    page.path, f"malformed loop: expected `{LOOP_FORMAT}`, got {line!r}", number
-                )
+                yield _malformed_loop(page.path, number, line)
             elif (
                 section.name not in (DECISIONS, OPEN_LOOPS)
                 and not line.startswith("#")
@@ -420,6 +426,10 @@ def _section_lines(page: Page) -> Iterator[Finding]:
                     f"[ep:<episode_id>]; got {line!r}",
                     number,
                 )
+
+
+def _malformed_loop(path: str, number: int, line: str) -> Finding:
+    return Finding(path, f"malformed loop: expected `{LOOP_FORMAT}`, got {line!r}", number)
 
 
 def _identifiers(pages: Iterable[Page], l0: L0Metadata, owner: Owner) -> Iterator[Finding]:
@@ -693,6 +703,33 @@ def _retired(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
             first[retirement.slug] = number
 
 
+def _own_tasks(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
+    """`own-tasks.md` holds only its title, as its first line if at all, and well-formed loop
+    lines that are own tasks. Sessions write it, and the owner reads it whole in the wiki
+    view, so no line of it is free text; a loop with another party has a page to go on."""
+    if file.path != OWN_TASKS:
+        return
+    started = False
+    for number, line in enumerate(file.lines, start=1):
+        if not line.strip():
+            continue
+        if not started and line.startswith("# "):
+            if not is_title(line, OWN_TASKS_TITLE):
+                yield _wrong_title(file.path, number, OWN_TASKS_TITLE, line)
+        elif (loop := parse_loop(line)) is None:
+            yield _malformed_loop(file.path, number, line)
+        elif not is_own_task(loop):
+            other = loop.owed_to if loop.owed_by == OWNER else loop.owed_by
+            yield Finding(
+                file.path,
+                f"a loop with another party: `{OWN_TASKS}` holds only own tasks, "
+                f"`{OWNER} → {OWNER}`. A loop with [[{other}]] goes on its topic's page, or else "
+                f"on [[{other}]]'s; got {line!r}",
+                number,
+            )
+        started = True
+
+
 # Warnings
 
 
@@ -715,11 +752,26 @@ def _orphans(files: Sequence[WikiFile], pages: Sequence[Page]) -> Iterator[Findi
             )
 
 
-def _aging_loops(pages: Sequence[Page], thresholds: Thresholds) -> Iterator[Finding]:
-    """An open loop past its due date, or open longer than the loop age."""
+def _loop_lines(
+    files: Sequence[WikiFile], pages: Sequence[Page]
+) -> Iterator[tuple[str, Sequence[tuple[int, str]]]]:
+    """Each file of the wiki that holds loop lines, with those lines, numbered from its top:
+    each page's Open loops section, then the own-tasks file."""
     for page in pages:
         section = page.section(OPEN_LOOPS)
-        for number, line in section.lines if section else ():
+        yield page.path, section.lines if section else ()
+    for file in files:
+        if file.path == OWN_TASKS:
+            yield file.path, tuple(enumerate(file.lines, start=1))
+
+
+def _aging_loops(
+    holders: Iterable[tuple[str, Sequence[tuple[int, str]]]], thresholds: Thresholds
+) -> Iterator[Finding]:
+    """An open loop past its due date, or open longer than the loop age, among the loop lines
+    of each of `holders`: a file's path, and its lines (`_loop_lines`)."""
+    for path, lines in holders:
+        for number, line in lines:
             loop = parse_loop(line)
             if loop is None or not loop.is_open:
                 continue
@@ -727,21 +779,21 @@ def _aging_loops(pages: Sequence[Page], thresholds: Thresholds) -> Iterator[Find
             if loop.due is not None and loop.due < thresholds.today:
                 late = (thresholds.today - loop.due).days
                 yield Finding(
-                    page.path,
+                    path,
                     f"a loop past due: due {loop.due}, {late} days ago",
                     number,
                     kind=CandidateKind.LOOP_PAST_DUE,
-                    pages=(page.path,),
+                    pages=(path,),
                     episodes=loop.citations,
                 )
             elif age > thresholds.loop_age_days:
                 yield Finding(
-                    page.path,
+                    path,
                     f"a loop open {age} days, more than {thresholds.loop_age_days}: is it "
                     "settled, or still owed?",
                     number,
                     kind=CandidateKind.LOOP_AGING,
-                    pages=(page.path,),
+                    pages=(path,),
                     episodes=loop.citations,
                 )
 
@@ -865,4 +917,4 @@ def _is_date(text: str) -> bool:
     return len(text) == 10
 
 
-_RULES: tuple[Rule, ...] = (_observations, _pages, _cited_episodes_exist, _retired)
+_RULES: tuple[Rule, ...] = (_observations, _pages, _cited_episodes_exist, _retired, _own_tasks)

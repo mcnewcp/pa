@@ -105,16 +105,20 @@ Someone asking someone else to do something, made in a statement and open until 
 _Avoid_: Ask, task
 
 **Commitment**:
-A promise by someone to do something for someone, made in a statement and open until it is fulfilled, withdrawn, or superseded by a newer promise.
-_Avoid_: Task, to-do, action item
+A promise by someone to do something for someone, made in a statement and open until it is fulfilled, withdrawn, or superseded by a newer promise. The owner can make one to themselves, which is an own task.
+_Avoid_: Task, to-do, action item ("action item" names the action items page, never a commitment)
 
 **Calendar event**:
 Something on the owner's calendar at a set time, such as a meeting or an appointment. It can be moved, cancelled, or deleted; each change arrives as a new episode, and the latest shows where it stands now.
 _Avoid_: Appointment, meeting, event
 
 **Open loop**:
-A request or commitment that is still open: something owed by one party to another. It is overdue when its due date has passed, which depends on when you ask, not on anything recorded.
+A request or commitment that is still open: something owed by one party to another, or by the owner to themselves (an own task). It is overdue when its due date has passed, which depends on when you ask, not on anything recorded.
 _Avoid_: Pending item, outstanding task
+
+**Own task**:
+A commitment the owner makes to themselves, which involves nobody else, such as cleaning the gutters. While it is open it is an open loop like any other, and the wiki writes both its parties as `me`. The wiki keeps it on its topic's page, or else in `own-tasks.md` at its root, where the host drops it 30 days after it closed. The action items page lists it under Mine with everything else the owner owes, so the owner has one list.
+_Avoid_: To-do, personal task, chore, self-loop
 
 **Decision**:
 Where a choice about a topic stands (proposed, made, or rejected), by whom, and when. A later decision on the same choice supersedes it.

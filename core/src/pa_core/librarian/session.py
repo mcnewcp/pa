@@ -34,6 +34,7 @@ from pa_core.errors import PaError
 from pa_core.librarian.lint import Finding, LintReport
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
+    OWN_TASKS,
     PAGE_FOLDERS,
     PROPOSALS,
     Proposal,
@@ -147,8 +148,9 @@ def finding_key(finding: Finding) -> tuple[str, str]:
 
 
 def in_pages(finding: Finding) -> bool:
-    """Whether `finding` is about a page."""
-    return finding.path.partition("/")[0] in PAGE_FOLDERS
+    """Whether `finding` is about a page, or about the own-tasks file, which a session writes
+    as it writes a page: what consolidation and dreaming can put right."""
+    return finding.path.partition("/")[0] in PAGE_FOLDERS or finding.path == OWN_TASKS
 
 
 def findings_text(findings: Sequence[Finding]) -> str:

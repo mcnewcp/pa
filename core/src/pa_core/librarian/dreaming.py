@@ -14,7 +14,8 @@ anything fails. It differs in what it asks and what it records:
 
 - its prompt carries the candidates, the open proposals, where the answered ones are, and
   the retired slugs;
-- the session may change only pages and `proposals.md`, and there only add proposals: each one
+- the session may change only pages, the own-tasks file (`own-tasks.md`, which an applied
+  outcome names as it names a page), and `proposals.md`, and there only add proposals: each one
   named by a proposed outcome, numbered above every id either proposals file holds, and
   within the caps on a run's new proposals and on how many are open at once. The host's
   checks weigh both files together (`read_proposals`): every proposal the session found is
@@ -140,6 +141,7 @@ from pa_core.librarian.wiki import (
     INDEX,
     OPEN_LOOPS,
     ORGANIZATION,
+    OWN_TASKS,
     OWNER,
     PAGE_FOLDERS,
     PROPOSALS,
@@ -482,7 +484,7 @@ def _dream(
             raise LibrarianRunError(
                 f"the dreaming session changed {', '.join(outside)}, outside the pages; "
                 f"dreaming may change only pages, in {', '.join(f'{f}/' for f in PAGE_FOLDERS)}, "
-                f"and {PROPOSALS}"
+                f"{OWN_TASKS}, and {PROPOSALS}"
             )
 
     def carry_out(attempt: SessionResult) -> tuple[Outcome, ...] | Refused:
@@ -504,8 +506,13 @@ def _dream(
         problems += retirements.carry_out(outcomes)
         problems += _closure_problems(was, pages(tree), l0, owner)
         # The bounds held, so everything changed in a folder is a page; a page merged away or
-        # retired is gone by now, and gone is changed.
-        changed = [path for path in changed_paths(before, tree_state(tree)) if "/" in path]
+        # retired is gone by now, and gone is changed. The own-tasks file is claimed as a page
+        # is: it changes only to settle a candidate.
+        changed = [
+            path
+            for path in changed_paths(before, tree_state(tree))
+            if "/" in path or path == OWN_TASKS
+        ]
         try:
             check_outcomes(
                 outcomes,
@@ -1153,13 +1160,15 @@ def dreaming_prompt(offered: Sequence[Candidate], paths: SessionPaths) -> str:
         f"{len(offered)} candidate problems below: judge each one against L0, and give each "
         "exactly one outcome. Read any page, any day log, and any episode you need, in "
         f"`{paths.wiki}` and `{paths.l0}`. Write only pages, in {', '.join(folders[:-1])}, and "
-        f"{folders[-1]}, and only to settle a candidate; and `{paths.wiki / PROPOSALS}`, only "
-        "to add a proposal, as the Open proposals section below says. Never change a day log, "
+        f"{folders[-1]}, and `{paths.wiki / OWN_TASKS}`, and only to settle a candidate; and "
+        f"`{paths.wiki / PROPOSALS}`, only to add a proposal, as the Open proposals section "
+        "below says. Never change a day log, "
         f"and never write `{INDEX}`: the host generates it.\n\n"
         "End your final message with the outcomes, as CLAUDE.md describes them: the run can't "
         "be committed without one outcome for every candidate.\n\n"
         f"{CANDIDATES_PROMPT_HEADING}\n\n"
-        "Each candidate has its `id`, its `kind`, the `pages` it is about, and the file "
+        "Each candidate has its `id`, its `kind`, the `pages` it is about (for an own task "
+        f"that is on no page, `{OWN_TASKS}`), and the file "
         "(`path`, and `line` when it is on one) and `message` of what the host flagged, with "
         "paths relative to the wiki. A loop's candidate lists the `episodes` its line cites, "
         "since its line number moves as the page is edited; a slug without a page gives the "
