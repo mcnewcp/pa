@@ -3,8 +3,8 @@
 - Mail by its Gmail category (`category`). Promotions and Social are bulk mail to skip; Updates
   and Forums need a check before they are read; Primary, no category, or one this module doesn't
   know is read, so nothing personal is ever skipped by accident.
-- Of a daily note's versions, only the latest by capture time (`latest_note_versions`,
-  ADR-0002).
+- Of a daily note's versions, only the latest by capture time (`latest_versions`, ADR-0002),
+  and so of a check-off's: the owner's latest mark on an item of the action items page.
 - Of a chat, only the owner's turns (`pa_core.normalizers.assistant_chat.owner_turns`).
 
 A message's category is read from its labels by name (`Category Promotions`, as a Gmail Takeout
@@ -51,21 +51,33 @@ def category(envelope: Envelope) -> Category:
     return Category.PRIMARY
 
 
-def latest_note_versions(envelopes: Sequence[Envelope]) -> list[Envelope]:
-    """`envelopes` without the daily note versions a later version of the same note supersedes.
+def versioned_item(envelope: Envelope) -> tuple[Kind, str] | None:
+    """What `envelope` is a version of, or None for an episode that has no versions: a daily
+    note is a version of the note at its vault path, and a check-off of the owner's mark on
+    its item. Both carry it as their `native_id`."""
+    if envelope.kind in (Kind.NOTE, Kind.CHECK_OFF):
+        return envelope.kind, envelope.native_id
+    return None
 
-    A note's versions share its vault path (`native_id`) and are ordered by when each was
-    captured, which ADR-0002 has the capture header record, then by episode id.
+
+def latest_versions(envelopes: Sequence[Envelope]) -> list[Envelope]:
+    """`envelopes` without the versions a later version of the same item supersedes: a daily
+    note's, and a check-off's.
+
+    An item's versions are ordered by when each was captured, which the capture header records
+    (ADR-0002), then by episode id.
     """
-    latest: dict[str, Envelope] = {}
+    latest: dict[tuple[Kind, str], Envelope] = {}
     for envelope in envelopes:
-        if envelope.kind is not Kind.NOTE:
+        item = versioned_item(envelope)
+        if item is None:
             continue
-        known = latest.get(envelope.native_id)
-        if known is None or _version_order(envelope) > _version_order(known):
-            latest[envelope.native_id] = envelope
-    return [e for e in envelopes if e.kind is not Kind.NOTE or latest[e.native_id] is e]
+        known = latest.get(item)
+        if known is None or version_order(envelope) > version_order(known):
+            latest[item] = envelope
+    return [e for e in envelopes if (item := versioned_item(e)) is None or latest[item] is e]
 
 
-def _version_order(envelope: Envelope) -> tuple[datetime, str]:
+def version_order(envelope: Envelope) -> tuple[datetime, str]:
+    """Where `envelope` comes among the versions of its item: later is greater."""
     return (envelope.captured_at, envelope.episode_id)

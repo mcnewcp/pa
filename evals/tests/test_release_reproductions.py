@@ -1451,6 +1451,23 @@ CHAT = {
     ],
 }
 
+CHECK_OFF = """\
+Captured-At: 2026-09-26T10:40:00-05:00
+
+{
+  "reference": {
+    "page": "people/pru-tanager.md",
+    "owed_by": "pru-tanager",
+    "owed_to": "me",
+    "episodes": ["gmail_1a2b3c4d5e6f7a8b"],
+    "text": "5d0c1f6f3a2b4c7e"
+  },
+  "ticked": true,
+  "note": "it shipped"
+}
+"""
+"""The owner's check-off of a loop, as the check-off collector writes it (#198)."""
+
 DATES_AND_TIMES = {
     "a calendar's date": ("payloads/icloud_calendar/pickup.ics", "DTSTART;VALUE=DATE:20260926"),
     "a calendar's time": ("payloads/icloud_calendar/pickup.ics", "20260926T100000"),
@@ -1667,6 +1684,30 @@ def test_a_name_a_payload_holds_where_ingest_doesnt_read_it_is_refused(
     notes = desk.refused(desk.release(), names=1)
 
     assert f"- reproductions/f1/{path}: {decoding}: the name 'ottoline varga'" in notes
+
+
+def test_a_name_a_check_offs_note_writes_across_an_escaped_line_break_is_refused(
+    desk, leave, reproduction
+):
+    # No line of the file holds the name: JSON reads the escape, and so does ingest.
+    path = "payloads/action_items/marmalade.checkoff"
+    reproduction[path] = CHECK_OFF.replace("it shipped", "Packed by Ottoline\\nVarga")
+    desk.diagnose(leave(reproduction))
+
+    notes = desk.refused(desk.release(), names=2)
+
+    where = f"- reproductions/f1/{path}"
+    assert f"{where}: its strings, as JSON reads them: the name 'ottoline varga'" in notes
+
+
+def test_a_check_off_that_holds_nothing_real_is_released_as_it_was_left(desk, leave, reproduction):
+    reproduction["payloads/action_items/marmalade.checkoff"] = CHECK_OFF
+    desk.diagnose(leave(reproduction))
+
+    assert desk.release().code == 0
+
+    released = desk.released / "reproductions" / "f1" / "payloads" / "action_items"
+    assert (released / "marmalade.checkoff").read_text() == CHECK_OFF
 
 
 def test_every_word_of_a_part_ingest_doesnt_read_is_held_to_every_rule(desk, leave, reproduction):

@@ -11,9 +11,10 @@ This module gives the check those forms:
 
 - `decode_payload`: a raw payload's decodings by its source's format. A mail's every header
   and parameter, and every part by its transfer encoding and character set, an HTML part also
-  as it shows; a calendar file's lines unfolded, and its text unescaped; a chat's strings as
-  JSON reads them. And what in the payload can't be decoded to text at all (`Decoded.unread`:
-  a part that isn't text, an encoding or a character set nobody knows), which refuses it.
+  as it shows; a calendar file's lines unfolded, and its text unescaped; a chat's strings, and
+  a check-off's, as JSON reads them. And what in the payload can't be decoded to text at all
+  (`Decoded.unread`: a part that isn't text, an encoding or a character set nobody knows),
+  which refuses it.
 - `text_decodings`: the encodings any text may hold, whatever file it is in: character
   references, percent-encoding, and backslash escapes.
 - `embedded_data`: data a text carries encoded in a `data:` URI, which nothing here reads.
@@ -71,10 +72,17 @@ def decode_payload(source: Source, raw: bytes) -> Decoded:
         case Source.ICLOUD_CALENDAR:
             return _calendar(raw.decode())
         case Source.ASSISTANT_CHAT:
-            return _chat(raw.decode())
+            return _json(raw.decode())
         case Source.OBSIDIAN:
             # A note is its own text, behind a capture header of plain lines.
             return Decoded()
+        case Source.ACTION_ITEMS:
+            # A check-off is JSON behind a capture header of plain lines.
+            return _json(_HEADER_END.split(raw.decode(), maxsplit=1)[-1])
+
+
+_HEADER_END = re.compile(r"\r?\n\r?\n")
+"""The blank line that ends a capture header (ADR-0002)."""
 
 
 # Any text.
@@ -365,10 +373,10 @@ def _before_its_value(line: str) -> str:
     return line
 
 
-# A chat (JSON).
+# A chat, and a check-off after its capture header (JSON).
 
 
-def _chat(text: str) -> Decoded:
+def _json(text: str) -> Decoded:
     """Every string of a JSON payload, names and values, as JSON reads them: a string may
     write any character as an escape."""
     try:
