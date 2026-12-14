@@ -311,9 +311,10 @@ and holds none of its text, so consolidation's prompt lists each check-off under
   Ticking twice changes nothing.
 - **A note is the owner's own word**, read as an owner turn in a chat is, about the loop it
   sits under, and cited by its check-off. It can open a loop ("paid by check, they'll send a
-  receipt" opens the receipt, theirs to send), give a date, or correct the page.
+  receipt" opens the receipt, theirs to send), correct the page, or say when the loop is
+  due, which is applied as When a loop is due says.
 - **An unticked check-off closes nothing** and reopens nothing. Its note still counts:
-  "pushed to January" moves the loop's due date and leaves it open.
+  "pushed to January" moves when the loop is due and leaves it open.
 - **A loop closed on a check-off stays closed** until an owner turn in a chat reopens it. A
   daily note that still shows the task's box unticked leaves it closed, and opens no second
   loop for the same task: the owner ticked it in one place, which is enough.
