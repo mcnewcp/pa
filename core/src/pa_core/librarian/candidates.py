@@ -391,8 +391,8 @@ def _held_back(history: DreamingHistory, open_ids: Collection[str]) -> set[Ident
     changes: until a page's content differs from what the run that dismissed it committed,
     whoever changed it (a librarian run, a later dreaming run, the host rewriting a link in it,
     the owner by hand). A candidate about no page (a slug without one, a marker in a day log,
-    a daily note) waits out the days. A candidate dismissed for lack of room (`no_room`) isn't held back
-    at all.
+    a daily note) waits out the days. A candidate dismissed for lack of room (`no_room`) isn't
+    held back at all.
     """
     held: set[Identity] = set()
     judged: set[Identity] = set()
