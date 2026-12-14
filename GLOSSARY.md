@@ -147,7 +147,7 @@ The host's published copy of the wiki in one folder of the owner's Obsidian vaul
 _Avoid_: Mirror, clone, export, vault (the vault is the owner's; the view is one folder of it)
 
 **Action items page**:
-The page at the root of the wiki view that lists every open loop in order of when it is due, each as a checkbox line. The host generates it from the wiki's loop lines at every publish: no model writes it, and the wiki never holds it. Its groups are near term (overdue, or due within 7 days), mid term (due within 60), long term (the rest), and Unsure (no due date). Each group lists what the owner owes under Mine, then what others owe under Waiting on, soonest first. A last section lists what closed in the last 7 days. An item is one line of the page, and carries an id that names its loop.
+The page at the root of the wiki view that lists every open loop in order of when it is due, each as a checkbox line. The host generates it from the wiki's loop lines at every publish: no model writes it, and the wiki never holds it. Its groups are near term (overdue, or due within 7 days), mid term (due within 60), long term (the rest), and Unsure (no due date). Each group lists what the owner owes under Mine, then what others owe under Waiting on, soonest first. A last section lists what closed in the last 7 days. An item is one line of the page, and carries an id that names its loop. An item the owner ticked stays checked, with their note under it, from its latest check-off in L0 and from whatever the page holds that L0 doesn't yet.
 _Avoid_: Task list, to-do list, backlog, board
 
 **Page**:
