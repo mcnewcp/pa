@@ -132,6 +132,55 @@ def test_consolidations_instructions_hold_the_page_creation_rules_and_the_cold_r
         assert rule in consolidation, rule
 
 
+def test_consolidations_instructions_say_when_to_estimate_a_due_date_and_when_to_leave_none():
+    consolidation = _section("Consolidation")
+
+    for rule in (
+        # A loop opened with no given date gets an estimate, when the episodes support one.
+        "When you open a loop that has no given date, estimate one if the episodes support it",
+        "an event the thing must come before",
+        "a season",
+        "how the owner wrote it",
+        "the usual course of such a thing",
+        "`· due ~`",
+        # An estimate is a reading, not a deadline, and cites nothing of its own.
+        "It adds no citation to the line",
+        # With nothing to go on, the loop stays undated.
+        "Leave the loop undated when the episodes give nothing to go on",
+        # A real date replaces the estimate.
+        "When a later episode gives a real date for a loop that has an estimate, the date "
+        "replaces the estimate",
+    ):
+        assert rule in consolidation, rule
+
+
+def test_the_corrections_instructions_say_how_to_write_a_date_or_a_horizon_the_owner_gives():
+    corrections = _section("Corrections")
+
+    for rule in (
+        # A date the owner gives is a given date, citing the chat.
+        "A date the owner gives for a loop",
+        "is written as its given date, `· due`",
+        # A horizon is an estimate inside it, citing the chat.
+        "A horizon the owner gives",
+        "is written as an estimate, `· due ~`, on a day inside that horizon",
+        "add the chat's citation to the line",
+    ):
+        assert rule in corrections, rule
+
+
+def test_the_glossary_tells_an_estimated_due_date_from_a_given_one():
+    glossary = (LIBRARIAN_PROJECT.parent / "GLOSSARY.md").read_text()
+    estimate = re.search(r"^\*\*Estimated due date\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+    loop = re.search(r"^\*\*Open loop\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+
+    assert estimate is not None and loop is not None
+    for said in ("no date was given", "never overdue by", "`due ~`"):
+        assert said in estimate[1], said
+    # A loop is overdue only by a date that was given.
+    assert "only by a date that was given" in loop[1]
+
+
 def test_observations_instructions_link_an_automated_mailbox_by_its_organization():
     assert "marked `automated`, link its organization" in _section("Observation")
 
@@ -166,6 +215,88 @@ def test_the_wiki_schemas_example_lines_are_well_formed():
             or parse_retirement(line)
         )
         assert parsed is not None, line
+
+
+def test_the_wiki_schema_gives_a_loops_due_date_as_given_or_estimated():
+    schema = WIKI_SCHEMA.read_text()
+    loop_lines = re.search(r"^### Loop lines\n(.*?)(?=^###? )", schema, re.MULTILINE | re.DOTALL)
+    assert loop_lines is not None
+    said = " ".join(loop_lines[1].split())
+
+    assert (
+        "- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD"
+        "[ · due YYYY-MM-DD | · due ~YYYY-MM-DD] [ep:<id>]"
+    ) in loop_lines[1]
+    for rule in (
+        # A given date stays what it was, and an estimate is told apart from it.
+        "`due` is a given date",
+        "`due ~` is an estimated due date",
+        "the librarian's reading of when the thing will need doing",
+        # An estimate is never a deadline, and cites nothing unless the owner gave the horizon.
+        "no loop is overdue by an estimate",
+        "It cites nothing of its own",
+        "the chat's citation joins the line's",
+        # One or the other, or neither; and a closed loop keeps what it had.
+        "never both",
+        "keeps its opening citation, and its due date or estimate",
+    ):
+        assert rule in said, rule
+    # It shows an open loop with an estimate, beside one with a given date.
+    shown = [loop for loop in map(parse_loop, loop_lines[1].splitlines()) if loop is not None]
+    assert [loop.estimate.isoformat() for loop in shown if loop.estimate] == ["2026-12-12"]
+    assert any(loop.due and loop.is_open for loop in shown)
+
+
+LOOPS_BY_DUE_DATE = {
+    "given": [
+        "- [ ] me → [[jordan-reyes]]: send the gate code · promised 2026-12-01 · due 2026-12-09 "
+        "[ep:gmail_0001]",
+        "- [ ] [[pinecrest-dental]] → me: X-rays by email (implied) · promised 2026-10-01 · "
+        "due 2026-10-08 [ep:obsidian_0002] [ep:gmail_0003]",
+    ],
+    "estimated": [
+        "- [ ] me → [[summit-roofing]]: book the gutter cleaning · promised 2026-12-05 · "
+        "due ~2026-12-12 [ep:obsidian_0004]",
+        "- [ ] me → me: renew the passport · promised 2026-12-05 · due ~2027-06-01 "
+        "[ep:obsidian_0005] [ep:assistant_chat_0006]",
+    ],
+    "undated": [
+        "- [ ] me → [[jordan-reyes]]: return the ladder · promised 2026-11-20 [ep:gmail_0007]",
+        "- [ ] [[summit-roofing]] → me: a call back · asked 2026-11-20 [ep:gmail_0008] "
+        "[ep:gmail_0009]",
+    ],
+    # A closed loop is none of the three, whatever date it had.
+    "closed": [
+        "- [x] me → [[jordan-reyes]]: RSVP · asked 2026-09-30 · due 2026-10-09 [ep:gmail_0010] "
+        "· closed 2026-10-02 [ep:gmail_0011]",
+        "- [x] me → [[jordan-reyes]]: rake the leaves · promised 2026-11-01 · due ~2026-11-10 "
+        "[ep:gmail_0012] · closed 2026-11-04 [ep:gmail_0013]",
+        "- [x] me → [[jordan-reyes]]: lend the tile saw · promised 2026-11-01 [ep:gmail_0014] "
+        "· closed 2026-11-04 [ep:gmail_0015]",
+    ],
+}
+"""Loop lines by how each is dated, for the schema's grep patterns."""
+
+
+@pytest.mark.parametrize(
+    ("finds", "to_find"),
+    [
+        ("given", "open loops with a given due date (overdue is due before now)"),
+        ("estimated", "open loops with an estimated due date (never overdue)"),
+        ("undated", "open loops with no due date, given or estimated"),
+    ],
+)
+def test_the_wiki_schema_gives_a_grep_pattern_for_each_way_a_loop_is_dated(
+    finds: str, to_find: str
+):
+    rows = re.findall(r"^\| (.+?) \| `(.+?)` \| `(.+?)` \|$", WIKI_SCHEMA.read_text(), re.MULTILINE)
+    [(pattern, where)] = [(pattern, where) for found, pattern, where in rows if found == to_find]
+
+    assert where.startswith("people/ orgs/ topics/")
+    for dated, lines in LOOPS_BY_DUE_DATE.items():
+        for line in lines:
+            assert parse_loop(line) is not None, line
+            assert bool(re.search(pattern, line)) == (dated == finds), (pattern, line)
 
 
 def test_the_wiki_schema_gives_the_proposals_file_and_its_line_format():

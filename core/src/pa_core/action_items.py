@@ -11,11 +11,15 @@ the line format and the ids:
 - **Groups.** Near term is anything overdue or due within 7 days, mid term anything due within
   60, long term the rest, and Unsure holds the loops with no due date. Each group lists what the
   owner owes under Mine, then what others owe under Waiting on, soonest first.
+- **Estimates.** A loop with an estimated due date is placed by it, in its group and in the
+  order, and reads `about Dec 12` where a given date reads `due Dec 12`. Nothing is overdue by
+  an estimate: once it has passed, its item stays in near term, after the overdue ones and
+  before the rest, unmarked.
 - **The day.** A page is for one day, the day of the publish in the owner's time zone, and says
   which. It shows no time of day: the same loops on the same day give the same page, so a
   publish with nothing new leaves the file alone and the Sync client has nothing to send.
 - **A line** is a Markdown task line: what the loop is, a link to the other party and to the
-  topic whose page it is on, and its date. It shows no citation.
+  topic whose page it is on, and its date, given or estimated. It shows no citation.
 - **An item's id** is a digest of its loop's reference (`LoopReference`), written as an Obsidian
   block id at the end of the line, where reading view hides it. A device that ticks a line may
   change more of it than its box, so nothing reads the id by its place: `find_item_id` finds it
@@ -231,7 +235,7 @@ def action_items_page(
                     if item.loop.is_open
                     and (_group(item.loop, day, thresholds), _side(item.loop)) == (group, side)
                 ),
-                key=_order,
+                key=lambda item: _order(item, day),
             )
             if under:
                 lines += [] if listed[group] else ["", f"## {group}"]
@@ -245,6 +249,7 @@ def action_items_page(
         days = "day" if thresholds.closed_days == 1 else f"{thresholds.closed_days} days"
         lines += ["", f"## Closed in the last {days}", ""]
         lines += [_closed_line(item, day) for item in closed]
+    dated = [*listed[_NEAR_TERM], *listed[_MID_TERM], *listed[_LONG_TERM]]
     return ActionItems(
         text="".join(f"{line}\n" for line in lines),
         published=PublishedItems(
@@ -257,6 +262,8 @@ def action_items_page(
             long_term=len(listed[_LONG_TERM]),
             unsure=len(listed[_UNSURE]),
             overdue=sum(_is_overdue(item.loop, day) for item in listed[_NEAR_TERM]),
+            given=sum(item.loop.due is not None for item in dated),
+            estimated=sum(item.loop.due is None for item in dated),
         ),
     )
 
@@ -274,11 +281,18 @@ class _Item:
         return self.found.loop
 
 
+def _placed_by(loop: Loop) -> date | None:
+    """The day a loop is placed by on the page: the day it was given as due, or else its
+    estimate. None for a loop with neither."""
+    return loop.due or loop.estimate
+
+
 def _group(loop: Loop, day: date, thresholds: Thresholds) -> str:
     """The group an open loop is listed in on `day`."""
-    if loop.due is None:
+    placed_by = _placed_by(loop)
+    if placed_by is None:
         return _UNSURE
-    ahead = (loop.due - day).days
+    ahead = (placed_by - day).days
     if ahead <= thresholds.near_days:
         return _NEAR_TERM
     return _MID_TERM if ahead <= thresholds.mid_days else _LONG_TERM
@@ -290,6 +304,7 @@ def _side(loop: Loop) -> str:
 
 
 def _is_overdue(loop: Loop, day: date) -> bool:
+    """Whether the day a loop was given as due has passed. Nothing is overdue by an estimate."""
     return loop.due is not None and loop.due < day
 
 
@@ -298,11 +313,13 @@ def _closed_within(loop: Loop, day: date, thresholds: Thresholds) -> bool:
     return loop.closed is not None and (day - loop.closed.day).days <= thresholds.closed_days
 
 
-def _order(item: _Item) -> tuple[date, date, str, str]:
-    """What a group's items are sorted by: the day due, soonest first, so an overdue item
-    comes before every other; then the day opened, which alone orders undated items."""
+def _order(item: _Item, day: date) -> tuple[bool, date, date, str, str]:
+    """What a group's items are sorted by: the overdue ones first; then the day each is placed
+    by, soonest first, so an item whose estimate has passed comes before every other that
+    isn't overdue; then the day opened, which alone orders undated items."""
     loop = item.loop
-    return loop.due or date.min, loop.opened, loop.what.casefold(), item.id
+    placed_by = _placed_by(loop) or date.min
+    return not _is_overdue(loop, day), placed_by, loop.opened, loop.what.casefold(), item.id
 
 
 def _latest(item: _Item) -> tuple[int, str, str]:
@@ -318,6 +335,8 @@ def _open_line(item: _Item, day: date) -> str:
     parts += _what(item.found)
     if loop.due is not None:
         parts.append(f"due {_day(loop.due, day)}")
+    elif loop.estimate is not None:
+        parts.append(f"about {_day(loop.estimate, day)}")
     return f"- [ ] {' · '.join(parts)} ^{item.id}"
 
 
