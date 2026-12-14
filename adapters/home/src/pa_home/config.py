@@ -511,8 +511,9 @@ def _view(environ: Mapping[str, str], vault: VaultConfig | None) -> ViewConfig |
     isn't the view's alone is refused, by the rules the units' grant of it goes by
     (deploy/home/lib.sh, vault_view). So is one that is the daily-notes folder, holds it, or is
     in it, since the wiki's day logs would be captured as the owner's daily notes: compared
-    without case, as the filesystem of the owner's Mac compares them. The folder's name is the
-    owner's, and is never printed.
+    without case, as the filesystem of the owner's Mac compares them. And so is one whose name a
+    link couldn't carry, since every published link names its file by the folder's path
+    (`pa_home.view_text`). The folder's name is the owner's, and is never printed.
     """
     view = environ.get(VAULT_VIEW_VAR)
     if view is None:
@@ -540,6 +541,7 @@ def _view(environ: Mapping[str, str], vault: VaultConfig | None) -> ViewConfig |
             folded[:shared] == daily_notes[:shared],
             "is the daily-notes folder, holds it, or is in it",
         ),
+        (any(char in "#^|[]" for char in view), "holds a character a link can't (# ^ | [ ])"),
     )
     for found, problem in problems:
         if found:

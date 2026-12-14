@@ -709,6 +709,8 @@ set_vault_daily_notes() {
 # - the daily-notes folder (PA_VAULT_DAILY_NOTES), a folder holding it, or a folder in it;
 # - holding a quote, a backslash or a control character, which a unit's quoted path can't carry
 #   (set_env_value refuses the first two as well).
+# And one a published link couldn't name stops it too, as it stops pa (#196): every link in the
+# view names its file by the folder's path, and Obsidian reads # ^ | [ ] in a link.
 vault_view() {
   [[ -f $PA_VAULT_ENV ]] || return 0
   (
@@ -730,6 +732,7 @@ vault_view() {
     if [[ -n $daily && (/$view/ == "/$daily/"* || /$daily/ == "/$view/"*) ]]; then
       refuse "is the daily-notes folder, holds it, or is in it"
     fi
+    [[ $view != *[#^\|\[\]]* ]] || refuse "holds a character a link can't (# ^ | [ ])"
     printf '%s\n' "$view"
   )
 }
