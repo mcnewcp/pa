@@ -39,8 +39,9 @@ An error fails the run. The rules so far:
 A warning doesn't fail the run; it's recorded with it, and handed to the next consolidation:
 
 - **Orphan pages**, which nothing in the wiki links to.
-- **Aging loops**: open past their due date, or open longer than the loop age (30 days unless
-  configured otherwise).
+- **Aging loops**: open past the date they were given as due, or open longer than the loop
+  age (30 days unless configured otherwise). An estimated due date (`due ~`) makes no loop
+  past due.
 - **Duplicate candidates**: pages sharing an alias, a page with an alias that's another page's
   slug or name, or pages with near-identical slugs.
 - **Slugs without pages**: linked on enough days to reach the page threshold, and engaged
@@ -716,7 +717,8 @@ def _orphans(files: Sequence[WikiFile], pages: Sequence[Page]) -> Iterator[Findi
 
 
 def _aging_loops(pages: Sequence[Page], thresholds: Thresholds) -> Iterator[Finding]:
-    """An open loop past its due date, or open longer than the loop age."""
+    """An open loop past the date it was given as due, or open longer than the loop age. A
+    loop is never past due by its estimate, which ages like a loop with no date."""
     for page in pages:
         section = page.section(OPEN_LOOPS)
         for number, line in section.lines if section else ():

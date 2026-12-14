@@ -113,8 +113,12 @@ Something on the owner's calendar at a set time, such as a meeting or an appoint
 _Avoid_: Appointment, meeting, event
 
 **Open loop**:
-A request or commitment that is still open: something owed by one party to another. It is overdue when its due date has passed, which depends on when you ask, not on anything recorded.
+A request or commitment that is still open: something owed by one party to another. It is overdue when its due date has passed, which depends on when you ask, not on anything recorded, and only by a date that was given: one someone gave, or one that follows from what was said. It is never overdue by an estimated due date.
 _Avoid_: Pending item, outstanding task
+
+**Estimated due date**:
+The librarian's reading of when an open loop will need doing, written when no date was given and marked apart from a given date (`due ~`). It comes from what the episodes show: an event the thing must precede, a season, how the owner wrote it, or the usual course of such a thing. When they show nothing, the loop stays undated. The owner can also give a horizon in chat ("long term"), which is written as an estimate inside it. An estimate places a loop in order and is shown as "about" a day, but a loop is never overdue by it, and a given date replaces it.
+_Avoid_: Guessed date, soft deadline, target date, inferred due date
 
 **Decision**:
 Where a choice about a topic stands (proposed, made, or rejected), by whom, and when. A later decision on the same choice supersedes it.
@@ -139,7 +143,7 @@ The host's published copy of the wiki in one folder of the owner's Obsidian vaul
 _Avoid_: Mirror, clone, export, vault (the vault is the owner's; the view is one folder of it)
 
 **Action items page**:
-The page at the root of the wiki view that lists every open loop in order of when it is due, each as a checkbox line. The host generates it from the wiki's loop lines at every publish: no model writes it, and the wiki never holds it. Its groups are near term (overdue, or due within 7 days), mid term (due within 60), long term (the rest), and Unsure (no due date). Each group lists what the owner owes under Mine, then what others owe under Waiting on, soonest first. A last section lists what closed in the last 7 days. An item is one line of the page, and carries an id that names its loop.
+The page at the root of the wiki view that lists every open loop in order of when it is due, each as a checkbox line. The host generates it from the wiki's loop lines at every publish: no model writes it, and the wiki never holds it. Its groups are near term (overdue, or due within 7 days), mid term (due within 60), long term (the rest), and Unsure (no due date). An estimated due date places an item as a given one does and reads "about" its day; one that has passed keeps its item in near term, never marked overdue. Each group lists what the owner owes under Mine, then what others owe under Waiting on, soonest first. A last section lists what closed in the last 7 days. An item is one line of the page, and carries an id that names its loop.
 _Avoid_: Task list, to-do list, backlog, board
 
 **Page**:

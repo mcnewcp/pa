@@ -985,6 +985,12 @@ def pages_with(path: str, old: str, new: str) -> list[dict]:
 PERSON, ORG, TOPIC = "people/david-kim.md", "orgs/north-shore-lodge.md", "topics/wedding.md"
 HOTEL_DAY_LOG = f"- email about Hotel block with [[someone]] [ep:{HOTEL_EMAIL_ID}]\n"
 
+ESTIMATE_FORMAT = (
+    "- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD"
+    "[ · due YYYY-MM-DD | · due ~YYYY-MM-DD] [ep:<id>]"
+)
+"""A loop line's format as a lint error gives it: one due date at most, given or estimated."""
+
 CONSOLIDATION_FAILURES = {
     "session error": ([{"fail": "API Error: overloaded"}], "API Error: overloaded"),
     "a day-log line added": (
@@ -1087,6 +1093,30 @@ CONSOLIDATION_FAILURES = {
         pages_with(TOPIC, "- [ ] [[north-shore-lodge]]", "- [x] [[north-shore-lodge]]"),
         "malformed loop",
     ),
+    "a loop with a given date and an estimate": (
+        pages_with(
+            TOPIC,
+            "asked 2026-09-30 [ep:",
+            "asked 2026-09-30 · due 2026-10-09 · due ~2026-10-12 [ep:",
+        ),
+        f"malformed loop: expected `{ESTIMATE_FORMAT}",
+    ),
+    "a loop with a malformed estimate": (
+        pages_with(TOPIC, "asked 2026-09-30 [ep:", "asked 2026-09-30 · due ~Oct 12 [ep:"),
+        f"malformed loop: expected `{ESTIMATE_FORMAT}",
+    ),
+    "a loop with an estimate on a day no month has": (
+        pages_with(TOPIC, "asked 2026-09-30 [ep:", "asked 2026-09-30 · due ~2026-10-32 [ep:"),
+        "malformed loop",
+    ),
+    "a loop with its estimate before the day it opened": (
+        pages_with(
+            TOPIC,
+            "the room list · asked 2026-09-30",
+            "the room list · due ~2026-10-12 · asked 2026-09-30",
+        ),
+        "malformed loop",
+    ),
     "a line without a citation": (
         pages_with(TOPIC, f"The block closes on Oct 9 [ep:{HOTEL_EMAIL_ID}].", "The block closes."),
         "without a citation",
@@ -1177,6 +1207,23 @@ def test_the_wedding_pages_pass_lint(data_root: Path):
     assert run_librarian() == 0
 
     assert set(wiki_files(data_root)) >= {PERSON, ORG, TOPIC}
+
+
+def test_a_loop_with_an_estimate_passes_lint_open_or_closed(data_root: Path):
+    """The control for the estimate failures above."""
+    ingest(data_root, {"gmail/hotel.eml": email()})
+    pages = wedding_pages(HOTEL_EMAIL_ID, HOTEL_EMAIL_ID)
+    pages[TOPIC] = pages[TOPIC].replace(
+        "asked 2026-09-30 [ep:", "asked 2026-09-30 · due ~2026-10-12 [ep:"
+    )
+    pages[TOPIC] = pages[TOPIC].replace("· due 2026-10-09 [ep:", "· due ~2026-10-09 [ep:")
+    script(data_root, consolidation=[{"write": page, "text": text} for page, text in pages.items()])
+
+    assert run_librarian() == 0
+
+    written = wiki_files(data_root)[TOPIC]
+    assert "the room list · asked 2026-09-30 · due ~2026-10-12 [ep:" in written
+    assert "- [x] me → [[david-kim]]: RSVP · asked 2026-09-30 · due ~2026-10-09 [ep:" in written
 
 
 def test_a_pages_addresses_and_domains_may_come_from_any_mail_in_l0(data_root: Path):
@@ -1714,6 +1761,43 @@ def test_lint_warnings_dont_block_the_run_and_are_recorded_in_its_commit(
     script(data_root)
     assert run_librarian() == 0
     assert [e["subject"] for e in sessions(data_root, "observation")[-1]["episodes"]] == ["Gift"]
+
+
+def test_a_loop_whose_estimate_has_passed_makes_no_past_due_warning(data_root: Path):
+    """Nothing is overdue by an estimate: the same loop with that day given is the past-due
+    warning above."""
+    passed = _edit(
+        TOPIC, f"asked {days_ago(1)} [ep:", f"asked {days_ago(5)} · due ~{days_ago(2)} [ep:"
+    )
+
+    run_with_wedding_pages(data_root, passed)
+
+    [message, *_] = commit_messages(data_root)
+    assert trailers(message)["Lint-Warnings"] == "0"
+    assert "past due" not in message
+    assert f"· due ~{days_ago(2)} [ep:" in wiki_files(data_root)[TOPIC]
+
+
+def test_a_later_run_may_replace_a_loops_estimate_with_a_given_date_which_can_be_past_due(
+    data_root: Path,
+):
+    opened = f"the room list · asked {days_ago(5)}"
+    run_with_wedding_pages(
+        data_root,
+        _edit(TOPIC, f"the room list · asked {days_ago(1)}", f"{opened} · due ~{days_ago(2)}"),
+    )
+    estimated = wiki_files(data_root)[TOPIC]
+    ingest(data_root, wedding_mail("Rooms", "Tue, 6 Oct 2026 09:00:00 -0500"))
+    # The new mail gives the day: the date stands where the estimate stood.
+    given = estimated.replace(f"{opened} · due ~{days_ago(2)}", f"{opened} · due {days_ago(2)}")
+    assert given != estimated
+    script(data_root, consolidation=[{"write": TOPIC, "text": given}])
+
+    assert run_librarian() == 0
+
+    assert wiki_files(data_root)[TOPIC] == given
+    [message, *_] = commit_messages(data_root)
+    assert f"{TOPIC}:20: a loop past due: due {days_ago(2)}, 2 days ago" in message
 
 
 def test_lint_warnings_are_handed_to_the_next_consolidation(data_root: Path):

@@ -128,9 +128,15 @@ class ActionItemCounts(_Model):
     mid_term: int = 0
     long_term: int = 0
     unsure: int = 0
-    """The items with no due date."""
+    """The items with no due date: neither a given date nor an estimate."""
     overdue: int = 0
-    """How many of the near-term items are past the day they were due."""
+    """How many of the near-term items are past the day they were given as due. An item is
+    never overdue by an estimate."""
+    given: int = 0
+    """The items with a given due date, in whichever group. With `estimated` and `unsure` it
+    counts every open item once."""
+    estimated: int = 0
+    """The items with an estimated due date and no given one, in whichever group."""
 
 
 class ViewStatus(_Model):

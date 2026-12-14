@@ -341,7 +341,104 @@ def test_the_counts_are_of_open_items_by_group_and_of_the_overdue_ones():
     page = action_items_page(loops, day=DAY)
 
     assert page.counts == ActionItemCounts(
-        near_term=3, mid_term=1, long_term=1, unsure=2, overdue=2
+        near_term=3, mid_term=1, long_term=1, unsure=2, overdue=2, given=5
+    )
+
+
+# Estimated due dates
+
+
+def estimated(what: str, *, due_in: int, to: str = "[[jordan-reyes]]") -> str:
+    """A loop line the owner owes `to`, with an estimate `due_in` days after the publish."""
+    return f"- [ ] me → {to}: {what} · promised 2026-11-20 · due ~{due(due_in)} [ep:gmail_0001]"
+
+
+def test_an_estimated_item_reads_about_its_day_in_the_group_its_estimate_falls_in():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        estimated("clean the gutters", due_in=7),
+        estimated("book the chimney sweep", due_in=8),
+        estimated("stain the deck", due_in=60),
+        estimated("renew the passport", due_in=61),
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": ["[ ] Clean the gutters · [[jordan-reyes]] · about Dec 12"],
+        "Mid term / Mine": [
+            "[ ] Book the chimney sweep · [[jordan-reyes]] · about Dec 13",
+            "[ ] Stain the deck · [[jordan-reyes]] · about Feb 3, 2027",
+        ],
+        "Long term / Mine": ["[ ] Renew the passport · [[jordan-reyes]] · about Feb 4, 2027"],
+    }
+
+
+def test_an_item_whose_estimate_has_passed_is_at_the_top_of_near_term_and_not_called_overdue():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        owed("send the gate code", due_in=0),
+        estimated("book the chimney sweep", due_in=1),
+        estimated("clean the gutters", due_in=-3),
+        estimated("stain the deck", due_in=-40),
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": [
+            "[ ] Stain the deck · [[jordan-reyes]] · about Oct 26",
+            "[ ] Clean the gutters · [[jordan-reyes]] · about Dec 2",
+            "[ ] Send the gate code · [[jordan-reyes]] · due Dec 5",
+            "[ ] Book the chimney sweep · [[jordan-reyes]] · about Dec 6",
+        ]
+    }
+    assert "Overdue" not in page.text
+
+
+def test_an_overdue_item_comes_before_one_whose_estimate_has_passed():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        estimated("clean the gutters", due_in=-9),
+        owed("pay the deposit", due_in=-2),
+        estimated("stain the deck", due_in=-1),
+        owed("pay the surveyor", due_in=-5),
+        owed("send the gate code", due_in=0),
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": [
+            "[ ] **Overdue** · Pay the surveyor · [[jordan-reyes]] · due Nov 30",
+            "[ ] **Overdue** · Pay the deposit · [[jordan-reyes]] · due Dec 3",
+            "[ ] Clean the gutters · [[jordan-reyes]] · about Nov 26",
+            "[ ] Stain the deck · [[jordan-reyes]] · about Dec 4",
+            "[ ] Send the gate code · [[jordan-reyes]] · due Dec 5",
+        ]
+    }
+
+
+def test_the_counts_tell_given_dates_from_estimates_and_count_overdue_by_given_dates_alone():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        owed("pay the deposit", due_in=-2),
+        owed("send the gate code", due_in=3),
+        owed("lend the tile saw", due_in=200),
+        estimated("clean the gutters", due_in=-3),
+        estimated("stain the deck", due_in=30),
+        owed("ask about the fence"),
+        "- [ ] [[jordan-reyes]] → me: the spare key · promised 2026-11-20 [ep:gmail_0002]",
+        # Closed loops are in no count, whatever date they had.
+        closed("return the loaner", days_ago=1),
+        "- [x] me → [[jordan-reyes]]: rake the leaves · promised 2026-11-01 · due ~2026-11-10 "
+        "[ep:gmail_0003] · closed 2026-12-04 [ep:gmail_0009]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert page.counts == ActionItemCounts(
+        near_term=3, mid_term=1, long_term=1, unsure=2, overdue=1, given=3, estimated=2
     )
 
 
@@ -448,6 +545,20 @@ def test_a_loops_id_doesnt_change_when_another_loop_is_added_or_its_date_moves()
     assert len(among.published.open) == 3
     assert the_id(moved) == the_id(alone)
     assert the_id(later) == the_id(alone)
+
+
+def test_a_loops_id_doesnt_change_when_it_gains_an_estimate_or_a_date_replaces_it():
+    undated = action_items_page(
+        loops_on("people/jordan-reyes.md", owed("clean the gutters")), day=DAY
+    )
+    placed = action_items_page(
+        loops_on("people/jordan-reyes.md", estimated("clean the gutters", due_in=7)), day=DAY
+    )
+    given = action_items_page(
+        loops_on("people/jordan-reyes.md", owed("clean the gutters", due_in=5)), day=DAY
+    )
+
+    assert the_id(placed) == the_id(undated) == the_id(given)
 
 
 @pytest.mark.parametrize(
