@@ -1,7 +1,8 @@
 """The status model: how current the PA is, in one file the assistant can read.
 
 The status file holds each source's watermark and expected cadence, the last attempt and
-failure of every job, and how many payloads each source has had quarantined. It never holds
+failure of every job, how many payloads each source has had quarantined, and how many items
+the action items page lists. It never holds
 content: a failure is recorded as a reason written without subjects, names, addresses, or
 bodies. Each job updates its own part and writes the whole file atomically, under the data
 root's lock, so a reader always sees one whole status.

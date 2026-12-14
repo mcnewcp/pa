@@ -1405,6 +1405,24 @@ def test_a_page_cant_take_the_name_of_a_file_at_the_wikis_top_level(
     assert "the consolidation session left 1 lint errors after 2 resumes" in error
 
 
+def test_a_page_cant_take_the_name_of_the_wiki_views_action_items_page(data_root: Path, capsys):
+    run_with_pages(data_root)
+    ingest(data_root, gift())
+    # A topic the mail calls "action items": in the view, `[[action-items]]` is the host's page.
+    named = {"write": "topics/action-items.md", "text": page("topic", "Action items")}
+    script(data_root, consolidation=[named], consolidation_resume=[])
+    capsys.readouterr()
+
+    assert run_librarian() != 0
+
+    error = run_error(data_root)
+    assert (
+        "topics/action-items.md: a page can't be named `action-items`: action-items.md is the "
+        "wiki view's action items page, and [[action-items]] links it"
+    ) in error
+    assert "the consolidation session left 1 lint errors after 2 resumes" in error
+
+
 def test_a_dreaming_session_is_given_the_retired_slugs(data_root: Path):
     run_with_pages(data_root)
     commit_by_hand(data_root, {RETIRED: retired_file(SHIPPING)})

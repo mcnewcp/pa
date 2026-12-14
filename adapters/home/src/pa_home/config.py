@@ -11,6 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pa_core.action_items import THRESHOLDS, Thresholds
 from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.librarian.dreaming import DREAMING_SETTINGS, DreamingSettings, ProposalCaps
@@ -62,6 +63,12 @@ VAULT_DAILY_NOTES_VAR = "PA_VAULT_DAILY_NOTES"
 # The wiki view: the one folder of the vault copy the host publishes the wiki into, relative to
 # the vault, such as Wiki. Unset, there is no view and nothing is published.
 VAULT_VIEW_VAR = "PA_VAULT_VIEW"
+# The action items page of the view: where its near-term and mid-term groups end, and how far
+# back its closed section goes, each in days from the day of the publish (7, 60 and 7 unless
+# set).
+ACTION_ITEMS_NEAR_VAR = "PA_ACTION_ITEMS_NEAR_DAYS"
+ACTION_ITEMS_MID_VAR = "PA_ACTION_ITEMS_MID_DAYS"
+ACTION_ITEMS_CLOSED_VAR = "PA_ACTION_ITEMS_CLOSED_DAYS"
 # Gmail: the OAuth token `pa gmail auth` saves (Gmail is captured when it's set), and the OAuth
 # client from the owner's Cloud project that the consent needs. Both live in the owner's
 # configuration directory, readable only by them.
@@ -146,6 +153,13 @@ class DataRoot:
     def state(self) -> Path:
         """Collector state and pending watermarks: the capture cycle's own records, outside L0."""
         return self.path / "state"
+
+    @property
+    def published_items(self) -> Path:
+        """The published-items record: each id on the action items page as last published,
+        with the reference of its loop (`pa_core.action_items`). The view publisher writes it,
+        and the check-off collector reads a ticked line through it."""
+        return self.state / "view" / "published-items.json"
 
     @property
     def status(self) -> Path:
@@ -240,6 +254,9 @@ class ViewConfig:
     """The vault copy."""
     path: str
     """The view's folder, relative to the vault, such as `Wiki`."""
+    thresholds: Thresholds = THRESHOLDS
+    """Where the groups of the view's action items page end, and how far back its closed
+    section goes."""
 
     @property
     def folder(self) -> Path:
@@ -549,7 +566,21 @@ def _view(environ: Mapping[str, str], vault: VaultConfig | None) -> ViewConfig |
                 f"{VAULT_VIEW_VAR} {problem}: name a folder inside the vault, such as Wiki, or "
                 "unset it for no view."
             )
-    return ViewConfig(vault=vault.path, path=view)
+    return ViewConfig(vault=vault.path, path=view, thresholds=_thresholds(environ))
+
+
+def _thresholds(environ: Mapping[str, str]) -> Thresholds:
+    """The thresholds of the action items page that `environ` sets, each a whole number of
+    days. Mid term starts where near term ends, so its boundary is the later one."""
+    near = _positive_integer(environ, ACTION_ITEMS_NEAR_VAR, THRESHOLDS.near_days)
+    mid = _positive_integer(environ, ACTION_ITEMS_MID_VAR, THRESHOLDS.mid_days)
+    if mid <= near:
+        raise ConfigError(
+            f"{ACTION_ITEMS_MID_VAR} must be more than {ACTION_ITEMS_NEAR_VAR} "
+            f"(got {mid} and {near}): mid term is what is due after near term ends."
+        )
+    closed = _positive_integer(environ, ACTION_ITEMS_CLOSED_VAR, THRESHOLDS.closed_days)
+    return Thresholds(near_days=near, mid_days=mid, closed_days=closed)
 
 
 def load_icloud_calendars(

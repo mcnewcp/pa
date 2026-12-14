@@ -10,12 +10,17 @@ and the pages.
 - A published file differs from the wiki's in two ways (`pa_home.view_text`): its links carry
   the folder's path, and its text is inert. Both follow from the wiki and the folder's name
   alone, so a second publish still writes nothing. The wiki's own files stay as they are.
+- It adds one file of its own at the folder's root, the action items page
+  (`pa_core.action_items`), generated from the wiki's loop lines for the day of the publish in
+  the owner's time zone. The page is published as every file is, and the ids it holds are kept
+  in the host's state (`DataRoot.published_items`). The wiki never holds it.
 - A file is replaced by a rename over it. Its new bytes are first written whole under a hidden
   directory of the view's folder (`STAGING`), which the Sync client never scans, so no device
   ever gets part of a file or a temporary one.
 
 `publish_view` is the step the capture cycle, the nightly job and `pa view publish` run, under
-the data root's lock: it publishes and records the outcome in the status.
+the data root's lock: it publishes and records the outcome in the status, with the counts of
+the page's open items.
 """
 
 from __future__ import annotations
@@ -23,10 +28,11 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, tzinfo
 from pathlib import Path, PurePosixPath
 
+from pa_core.action_items import PAGE, action_items_page, write_published_items
 from pa_core.errors import PaError
 from pa_core.librarian.wiki import (
     DAYS,
@@ -36,8 +42,9 @@ from pa_core.librarian.wiki import (
     day_of,
     folder_files,
     is_page_name,
+    read_loops,
 )
-from pa_core.status import Failure, read_status, write_status
+from pa_core.status import ActionItemCounts, Failure, read_status, write_status
 from pa_home.config import DataRoot, ViewConfig
 from pa_home.view_text import published_text
 
@@ -60,21 +67,27 @@ class Publish:
     """How many files it removed."""
     failure: str | None = None
     """Why it failed, leaving the view as it was; None when it published."""
+    items: ActionItemCounts | None = None
+    """How many open items the action items page it published lists; None when it failed."""
 
 
-def publish_view(data_root: DataRoot, view: ViewConfig, *, now: Callable[[], datetime]) -> Publish:
-    """Publish the data root's wiki into `view` and record it in the status: when it
-    published, or why it failed, as a reason without content. The caller holds the data root's
-    lock. A failed publish fails nothing else, so it is returned and never raised, and the
-    next publish tries again."""
+def publish_view(
+    data_root: DataRoot, view: ViewConfig, *, time_zone: tzinfo, now: Callable[[], datetime]
+) -> Publish:
+    """Publish the data root's wiki into `view`, with the action items page for the day it is
+    in `time_zone`, the owner's, and record it in the status: when it published and how many
+    items are open, or why it failed, as a reason without content. The caller holds the data
+    root's lock. A failed publish fails nothing else, so it is returned and never raised, and
+    the next publish tries again."""
     started = now()
     try:
-        done = _mirror(_folder(view), _published(_wiki_files(data_root.wiki), view.path))
+        done = _publish(data_root, view, started.astimezone(time_zone).date())
     except Exception as error:
         done = Publish(failure=_failure_reason(error))
     status = read_status(data_root.status)
     if done.failure is None:
-        recorded = status.view.model_copy(update={"last_published": started})
+        counted = {"last_published": started, "action_items": done.items}
+        recorded = status.view.model_copy(update=counted)
     else:
         failure = Failure(at=started, reason=done.failure)
         recorded = status.view.model_copy(update={"last_failure": failure})
@@ -123,6 +136,22 @@ def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
         for name in names
         if (tree / name).is_file() and not (tree / name).is_symlink()
     }
+
+
+def _publish(data_root: DataRoot, view: ViewConfig, day: date) -> Publish:
+    """Publish the data root's wiki into `view`, with the action items page for `day`.
+
+    The page's published-items record goes into the host's state before anything in the folder
+    changes, so the view never holds an id the record lacks. A publish that then fails leaves
+    the record ahead of the page, which costs nothing: an id is a digest of its loop's
+    reference, so every id the older page holds still names its loop.
+    """
+    folder, files = _folder(view), _wiki_files(data_root.wiki)
+    page = action_items_page(read_loops(data_root.wiki), day=day, thresholds=view.thresholds)
+    files[PurePosixPath(PAGE)] = page.text.encode()
+    published = _published(files, view.path)
+    write_published_items(data_root.published_items, page.published)
+    return replace(_mirror(folder, published), items=page.counts)
 
 
 def _published(files: Mapping[PurePosixPath, bytes], path: str) -> dict[PurePosixPath, bytes]:

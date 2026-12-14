@@ -34,13 +34,12 @@ from pathlib import Path
 from typing import Any
 
 from pa_core.atomic import write_atomically
-from pa_core.librarian.wiki import OWNER, TOPIC, Loop, WikiLoop
+from pa_core.librarian.wiki import ACTION_ITEMS, OWNER, TOPIC, Loop, WikiLoop
 from pa_core.status import ActionItemCounts
 
-PAGE = "action-items.md"
-"""The page's file, at the root of the view's folder."""
-SLUG = PAGE.removesuffix(".md")
-"""The name a link to the page goes by, which no wiki page may have."""
+PAGE = ACTION_ITEMS
+"""The page's file, at the root of the view's folder. A link to it goes by its name, which lint
+keeps from every wiki page."""
 
 NEAR_TERM, MID_TERM, LONG_TERM, UNSURE = "Near term", "Mid term", "Long term", "Unsure"
 """The groups of open items, in the page's order."""
@@ -206,20 +205,10 @@ def action_items_page(
     record. A loop line the wiki holds twice is one item, and an open one where the wiki holds
     it both open and closed.
     """
-    items: dict[str, tuple[LoopReference, WikiLoop]] = {}
+    items: dict[str, _Item] = {}
     for found in sorted(loops, key=lambda found: not found.loop.is_open):
         reference = LoopReference.of(found)
-        items.setdefault(reference.id, (reference, found))
-    listed: dict[tuple[str, str], list[tuple[str, WikiLoop]]] = {}
-    closed: list[tuple[str, WikiLoop]] = []
-    for item, (_, found) in items.items():
-        loop = found.loop
-        if loop.closed is None:
-            place = _group(loop, day, thresholds), _side(loop)
-            listed.setdefault(place, []).append((item, found))
-        elif (day - loop.closed.day).days <= thresholds.closed_days:
-            closed.append((item, found))
-
+        items.setdefault(reference.id, _Item(reference.id, reference, found))
     lines = [
         "# Action items",
         "",
@@ -227,38 +216,59 @@ def action_items_page(
         "",
         f"Generated {_day(day, day)}.",
     ]
+    # Each group's items, in the page's order.
+    listed: dict[str, list[_Item]] = {}
     for group in (NEAR_TERM, MID_TERM, LONG_TERM, UNSURE):
-        if any((group, side) in listed for side in (MINE, WAITING_ON)):
-            lines += ["", f"## {group}"]
+        listed[group] = []
         for side in (MINE, WAITING_ON):
-            under = sorted(listed.get((group, side), ()), key=_order)
+            under = sorted(
+                (
+                    item
+                    for item in items.values()
+                    if item.loop.is_open
+                    and (_group(item.loop, day, thresholds), _side(item.loop)) == (group, side)
+                ),
+                key=_order,
+            )
             if under:
-                lines += ["", f"### {side}", ""]
-                lines += [_open_line(item, found, day) for item, found in under]
+                lines += [] if listed[group] else ["", f"## {group}"]
+                lines += ["", f"### {side}", "", *(_open_line(item, day) for item in under)]
+                listed[group] += under
+    closed = sorted(
+        (item for item in items.values() if _closed_within(item.loop, day, thresholds)),
+        key=_latest,
+    )
     if closed:
         days = "day" if thresholds.closed_days == 1 else f"{thresholds.closed_days} days"
         lines += ["", f"## Closed in the last {days}", ""]
-        lines += [_closed_line(item, found, day) for item, found in sorted(closed, key=_latest)]
-
-    def count(group: str) -> int:
-        return sum(len(listed.get((group, side), ())) for side in (MINE, WAITING_ON))
-
+        lines += [_closed_line(item, day) for item in closed]
     return ActionItems(
         text="".join(f"{line}\n" for line in lines),
         published=PublishedItems(
-            open={item: items[item][0] for under in listed.values() for item, _ in under},
-            closed={item: items[item][0] for item, _ in closed},
+            open={item.id: item.reference for group in listed.values() for item in group},
+            closed={item.id: item.reference for item in closed},
         ),
         counts=ActionItemCounts(
-            near_term=count(NEAR_TERM),
-            mid_term=count(MID_TERM),
-            long_term=count(LONG_TERM),
-            unsure=count(UNSURE),
-            overdue=sum(
-                _is_overdue(found.loop, day) for under in listed.values() for _, found in under
-            ),
+            near_term=len(listed[NEAR_TERM]),
+            mid_term=len(listed[MID_TERM]),
+            long_term=len(listed[LONG_TERM]),
+            unsure=len(listed[UNSURE]),
+            overdue=sum(_is_overdue(item.loop, day) for item in listed[NEAR_TERM]),
         ),
     )
+
+
+@dataclass(frozen=True)
+class _Item:
+    """A loop as the page lists it."""
+
+    id: str
+    reference: LoopReference
+    found: WikiLoop
+
+    @property
+    def loop(self) -> Loop:
+        return self.found.loop
 
 
 def _group(loop: Loop, day: date, thresholds: Thresholds) -> str:
@@ -280,36 +290,39 @@ def _is_overdue(loop: Loop, day: date) -> bool:
     return loop.due is not None and loop.due < day
 
 
-def _order(listed: tuple[str, WikiLoop]) -> tuple[date, date, str, str]:
+def _closed_within(loop: Loop, day: date, thresholds: Thresholds) -> bool:
+    """Whether a loop closed inside the closed section's window, which ends on `day`."""
+    return loop.closed is not None and (day - loop.closed.day).days <= thresholds.closed_days
+
+
+def _order(item: _Item) -> tuple[date, date, str, str]:
     """What a group's items are sorted by: the day due, soonest first, so an overdue item
     comes before every other; then the day opened, which alone orders undated items."""
-    item, found = listed
-    loop = found.loop
-    return loop.due or date.min, loop.opened, loop.what.casefold(), item
+    loop = item.loop
+    return loop.due or date.min, loop.opened, loop.what.casefold(), item.id
 
 
-def _latest(listed: tuple[str, WikiLoop]) -> tuple[int, str, str]:
+def _latest(item: _Item) -> tuple[int, str, str]:
     """What the closed section's lines are sorted by: the day closed, latest first."""
-    item, found = listed
-    closed = found.loop.closed
-    return -closed.day.toordinal() if closed else 0, found.loop.what.casefold(), item
+    closed = item.loop.closed
+    return -closed.day.toordinal() if closed else 0, item.loop.what.casefold(), item.id
 
 
-def _open_line(item: str, found: WikiLoop, day: date) -> str:
+def _open_line(item: _Item, day: date) -> str:
     """An open loop's task line."""
-    loop = found.loop
+    loop = item.loop
     parts = ["**Overdue**"] if _is_overdue(loop, day) else []
-    parts += _what(found)
+    parts += _what(item.found)
     if loop.due is not None:
         parts.append(f"due {_day(loop.due, day)}")
-    return f"- [ ] {' · '.join(parts)} ^{item}"
+    return f"- [ ] {' · '.join(parts)} ^{item.id}"
 
 
-def _closed_line(item: str, found: WikiLoop, day: date) -> str:
+def _closed_line(item: _Item, day: date) -> str:
     """A closed loop's line: checked, with the day it closed in place of the day it was due."""
-    closed = found.loop.closed
-    parts = [*_what(found), *([f"closed {_day(closed.day, day)}"] if closed else [])]
-    return f"- [x] {' · '.join(parts)} ^{item}"
+    closed = item.loop.closed
+    parts = [*_what(item.found), *([f"closed {_day(closed.day, day)}"] if closed else [])]
+    return f"- [x] {' · '.join(parts)} ^{item.id}"
 
 
 def _what(found: WikiLoop) -> list[str]:
