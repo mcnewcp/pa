@@ -168,8 +168,9 @@ def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> Publish:
     _clear(staging)
     try:
         for name, data in changed.items():
-            (staging / name).parent.mkdir(parents=True, exist_ok=True)
-            with (staging / name).open("wb") as file:
+            _make((staging / name).parent, folder)
+            staged = os.open(staging / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(staged, "wb") as file:
                 file.write(data)
                 file.flush()
                 os.fsync(file.fileno())
@@ -180,11 +181,20 @@ def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> Publish:
             if not any(directory.iterdir()):
                 directory.rmdir()
         for name in changed:
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            _make((folder / name).parent, folder)
             (staging / name).replace(folder / name)
     finally:
         _clear(staging)
     return Publish(written=len(changed), removed=len(stale))
+
+
+def _make(directory: Path, folder: Path) -> None:
+    """Make `directory`, in `folder`, and each directory between them that is missing. Like
+    the files a publish writes, they are the devbox user's alone, as what the Sync client
+    writes in the copy is."""
+    for missing in reversed([directory, *directory.parents]):
+        if missing.is_relative_to(folder) and missing != folder:
+            missing.mkdir(mode=0o700, exist_ok=True)
 
 
 def _clear(staging: Path) -> None:

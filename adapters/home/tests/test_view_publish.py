@@ -9,6 +9,7 @@ copy, the wiki, and the status.
 import os
 import re
 import shutil
+import stat
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -115,6 +116,39 @@ def test_a_capture_cycle_publishes_the_wiki_and_a_second_cycle_writes_nothing(
 
     assert stamps(view) == written
     assert "capture: view: wrote 0, removed 0" in capsys.readouterr().out
+
+
+def test_what_a_publish_writes_is_the_devbox_users_alone_as_the_rest_of_the_copy_is(
+    data_root: Path, view: Path
+):
+    write_wiki(data_root, WIKI)
+
+    assert main(["capture"]) == 0
+
+    modes = {
+        path.relative_to(view).as_posix(): stat.S_IMODE(path.stat().st_mode)
+        for path in view.rglob("*")
+    }
+    assert {name: mode for name, mode in modes.items() if name in WIKI} == dict.fromkeys(
+        WIKI, 0o600
+    )
+    assert {name: mode for name, mode in modes.items() if name not in WIKI} == {
+        "days": 0o700,
+        "people": 0o700,
+        "topics": 0o700,
+    }
+
+
+def test_what_an_interrupted_publish_left_is_cleared_by_the_next(data_root: Path, view: Path):
+    write_wiki(data_root, WIKI)
+    # A publish stopped between writing a file and renaming it into place.
+    (view / ".pa-publish" / "people").mkdir(parents=True)
+    (view / ".pa-publish" / "people" / "jordan-reyes.md").write_text("# Jordan Re")
+
+    assert main(["capture"]) == 0
+
+    assert files_in(view) == WIKI
+    assert not (view / ".pa-publish").exists()
 
 
 def test_the_folder_holds_what_the_wiki_has_and_nothing_else(
