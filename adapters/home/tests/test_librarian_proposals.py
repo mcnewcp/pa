@@ -191,9 +191,16 @@ ANSWERED_PAGE = "proposals-answered.md"
 """The answered page (#182): where the host files what the owner answered."""
 
 
+AHEAD = days_ago(-20)
+"""A day ahead of every run here."""
+
+
 def loop(what: str = "the room list", opened: int = 1) -> str:
-    """An open loop on the wedding's page, opened `opened` days ago."""
-    return f"- [ ] [[david-kim]] → me: {what} · asked {days_ago(opened)} [ep:{HOTEL}]"
+    """An open loop on the wedding's page, opened `opened` days ago and estimated for a day
+    ahead, so it is placed in time: no undated loop for dreaming to place (#202)."""
+    return (
+        f"- [ ] [[david-kim]] → me: {what} · asked {days_ago(opened)} · due ~{AHEAD} [ep:{HOTEL}]"
+    )
 
 
 def pages(*loops: str) -> dict[str, str]:

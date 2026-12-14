@@ -19,7 +19,7 @@ Petrillo's caters lasagna and salad for 40 at $520, delivered at 12:30. {ep:cate
 
 ## Open loops
 - [x] [[nora-castillo]] → me: look into venues · asked 2026-10-15 {ep:party-kickoff} · closed 2026-10-26 {ep:venue-booked}
-- [ ] me → [[nora-castillo]]: send her $260 for half the catering · asked 2026-11-08 {ep:caterer-nora}
+- [ ] me → [[nora-castillo]]: send her $260 for half the catering · asked 2026-11-08 · due ~2026-12-05 {ep:caterer-nora}
 
 ## Notes
 The other venues Nora looked at were Petrillo's back room ($450, 30 people at most) and the church hall (free, no kitchen). {ep:venue-shortlist}

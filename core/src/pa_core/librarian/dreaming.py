@@ -40,6 +40,10 @@ anything fails. It differs in what it asks and what it records:
   other closure resumes the session to write the loop back open: a closed loop is never a
   candidate again, so one closed on an episode that only implies the thing was done would
   stand unseen;
+- the session may never propose an undated loop, nor dismiss one for lack of room, which says
+  it would have: when a loop is due isn't asked of the owner in a proposal. And an undated
+  loop it reports as applied is placed in time: its line has an estimate or a date now, or is
+  closed (`_placement_problems`, #202). Anything else resumes the session;
 - it is held to what it changed. A lint error the last commit already had (a rule tightened
   since, or a seeded wiki) neither resumes its session nor fails the run: dreaming has rules
   for its candidates and none for such an error, so it is committed again as it was, for
@@ -155,6 +159,7 @@ from pa_core.librarian.wiki import (
     file_proposals,
     pages,
     parse_loop,
+    read_loops,
     read_proposals,
     read_retired,
     slugify,
@@ -465,6 +470,7 @@ def _dream(
     held to `l0`, for `owner` (`_closure_problems`)."""
     before = tree_state(tree)
     was = pages(tree)
+    loops_were = _loops(tree)
     as_found = read_proposals(tree)
     retirements = _Retirements(tree, before, now.date())
     merges = _Merges(tree, before)
@@ -525,6 +531,7 @@ def _dream(
         except InvalidOutcomesError as error:
             return Refused((*error.problems, *problems))
         problems += _room_problems(outcomes, as_found, left, caps)
+        problems += _placement_problems(outcomes, offered, loops_were, _loops(tree))
         applied = [o for o in outcomes if isinstance(o, Applied)]
         claimed = {page for o in applied for page in o.pages}
         # A retired page left out of `pages` is a problem to resume for, above; it is claimed.
@@ -986,6 +993,70 @@ def _room_problems(
     ]
 
 
+def _loops(tree: Path) -> list[Loop]:
+    """Every loop of the wiki at `tree`, open and closed, on its pages and in the own-tasks
+    file."""
+    return [held.loop for held in read_loops(tree)]
+
+
+def _placement_problems(
+    outcomes: Sequence[Outcome],
+    offered: Sequence[Candidate],
+    were: Sequence[Loop],
+    left: Sequence[Loop],
+) -> list[str]:
+    """What's wrong with the undated loops a session reports as applied, among the candidates
+    it was `offered`, given the wiki's loops as last committed (`were`) and as it left them
+    (`left`): each one it left with neither a due date nor an estimate, or took out.
+
+    An applied `loop-undated` candidate is a loop placed in time: it has an estimate now, or
+    a date an episode gave, or it is closed, which `_closure_problems` holds to its own rule.
+    A loop is told by the episodes its line cites, and several may cite the same ones (two
+    things asked in one email), so they are counted: of the loops citing a candidate's
+    episodes, as many more are placed as its candidates are applied. A citation the session
+    added to the line (the owner's chat giving a horizon) leaves it the same loop.
+    """
+    undated = {c.id: c for c in offered if c.kind is CandidateKind.LOOP_UNDATED}
+    reported: dict[frozenset[str], list[Candidate]] = defaultdict(list)
+    for outcome in outcomes:
+        if isinstance(outcome, Applied) and outcome.candidate in undated:
+            candidate = undated[outcome.candidate]
+            reported[frozenset(candidate.episodes)].append(candidate)
+    problems: list[str] = []
+    for episodes, about in reported.items():
+        unplaced = len(about) - (_placed(left, episodes) - _placed(were, episodes))
+        if unplaced <= 0:
+            continue
+        held = ", ".join(dict.fromkeys(candidate.path for candidate in about))
+        cited = " ".join(f"[ep:{episode}]" for episode in about[0].episodes)
+        if len(about) == 1:
+            said = f"{about[0].id} is applied, but the loop it is about, which {held} held "
+            said += f"citing {cited}, still has"
+        else:
+            said = f"{' and '.join(candidate.id for candidate in about)} are applied, but of the "
+            said += f"{len(about)} loops they are about, which {held} held citing {cited}, "
+            said += f"{unplaced} still {'has' if unplaced == 1 else 'have'}"
+        problems.append(
+            f"{said} neither a due date nor an estimate, or is on no page now. An applied "
+            f"`{CandidateKind.LOOP_UNDATED}` candidate leaves its loop where it was, with an "
+            "estimate, written `· due ~YYYY-MM-DD` after the day it opened, or with a date an "
+            "episode gives, written `· due YYYY-MM-DD`. Write it, or put the loop back as it "
+            "was and dismiss the candidate"
+        )
+    return problems
+
+
+def _placed(loops: Sequence[Loop], episodes: Collection[str]) -> int:
+    """How many of `loops` that cite all of `episodes` as opening them are placed in time:
+    closed, or with a due date or an estimate."""
+    return sum(
+        1
+        for loop in loops
+        if set(episodes) <= set(loop.citations)
+        and not (loop.is_open and loop.due is None and loop.estimate is None)
+    )
+
+
 OUTCOMES_REMINDER = (
     "\nThen end your reply with the outcomes again, complete and as CLAUDE.md describes them: "
     "one for every candidate, each applied one naming every page you have changed for it in "
@@ -1052,7 +1123,9 @@ def check_outcomes(
     Raises InvalidOutcomesError unless every candidate has exactly one outcome, and none is
     for anything else but one template suggestion (a proposed outcome with no candidate); each
     applied outcome names pages, all of which changed; each proposed outcome names an open
-    proposal, the suggestion one of its own that the session added; every proposal the
+    proposal, the suggestion one of its own that the session added; no undated loop is
+    proposed, or dismissed for lack of room, since when a loop is due is never asked of the
+    owner in a proposal; every proposal the
     session added is named; and every merged page is named by an applied outcome whose
     candidate is a duplicate naming it and a page it was merged into. Dreaming merges two
     pages only to settle the candidate that asks whether they are one.
@@ -1085,6 +1158,7 @@ def check_outcomes(
     for_candidates = {
         o.proposal for o in outcomes if isinstance(o, Proposed) and o.candidate is not None
     }
+    undated = {c.id for c in offered if c.kind is CandidateKind.LOOP_UNDATED}
     for outcome in outcomes:
         if isinstance(outcome, Proposed) and outcome.candidate is None:
             if outcome.proposal not in added:
@@ -1102,6 +1176,13 @@ def check_outcomes(
                 f"{outcome.candidate} names {outcome.proposal}, which isn't an open proposal in "
                 f"{PROPOSALS}: a proposed outcome names the proposal you added for it, or "
                 "the one that already asks, by its id"
+            )
+        if outcome.candidate in undated and (did := _asking(outcome)) is not None:
+            problems.append(
+                f"{outcome.candidate} is {did}, but a `{CandidateKind.LOOP_UNDATED}` candidate "
+                "is never proposed: when a loop is due isn't asked of the owner in "
+                f"{PROPOSALS}. Take out any proposal you added for it, and estimate it and "
+                "report it applied, or dismiss it plainly and leave the loop undated"
             )
         if not isinstance(outcome, Applied):
             continue
@@ -1145,6 +1226,16 @@ def check_outcomes(
         )
     if problems:
         raise InvalidOutcomesError(problems)
+
+
+def _asking(outcome: Outcome) -> str | None:
+    """How `outcome` would have the owner asked about its candidate, if it would: it is
+    proposed, or dismissed only for lack of room, which says it would have been."""
+    if isinstance(outcome, Proposed):
+        return "proposed"
+    if isinstance(outcome, Dismissed) and outcome.no_room:
+        return "dismissed for lack of room"
+    return None
 
 
 CANDIDATES_PROMPT_HEADING = "## Candidates"

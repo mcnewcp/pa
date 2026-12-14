@@ -348,10 +348,17 @@ def test_a_dreaming_commit_carries_the_cursor_and_version_forward(data_root: Pat
     assert [e["subject"] for e in sessions(data_root, "observation")[-1]["episodes"]] == ["Gift"]
 
 
+AHEAD = days_ago(-20)
+"""A day ahead: a loop estimated for it is placed in time, and no candidate (#202)."""
+
+
 def settled_pages() -> dict[str, str]:
-    """The wedding pages with the loop opened yesterday: nothing for lint to warn about."""
+    """The wedding pages with the loop opened yesterday and estimated for a day ahead: nothing
+    for lint to warn about, and nothing for dreaming to place."""
     pages = wedding_pages()
-    pages[TOPIC] = pages[TOPIC].replace(f"asked {days_ago(40)}", f"asked {days_ago(1)}")
+    pages[TOPIC] = pages[TOPIC].replace(
+        f"asked {days_ago(40)}", f"asked {days_ago(1)} · due ~{AHEAD}"
+    )
     return pages
 
 
@@ -445,7 +452,7 @@ def _edit(path: str, old: str, new: str):
     return edit
 
 
-YESTERDAY = f"asked {days_ago(1)} [ep:"
+YESTERDAY = f"asked {days_ago(1)} · due ~{AHEAD} [ep:"
 
 # Each kind of lint warning: what puts it in the settled pages, the candidate the session is
 # given for it (after its id, `c01`), and the environment that brings it out.
@@ -585,11 +592,13 @@ def test_a_loop_whose_estimate_has_passed_is_no_past_due_candidate(data_root: Pa
     pages = settled_pages()
     _edit(TOPIC, YESTERDAY, f"asked {days_ago(5)} · due ~{days_ago(2)} [ep:")(pages)
     run_with_pages(data_root, pages)
+    script(data_root, dreaming=[{"outcomes": [{"candidate": "c01", "outcome": "dismissed"}]}])
 
     assert dream() == 0
 
+    # It is a candidate of its own kind (#202): the loop is looked at again, and never as late.
     offered = [c["kind"] for s in sessions(data_root, "dreaming") for c in s["candidates"]]
-    assert "loop-past-due" not in offered
+    assert offered == ["loop-estimate-passed"]
     assert f"· due ~{days_ago(2)} [ep:" in wiki_files(data_root)[TOPIC]
 
 
@@ -1121,9 +1130,9 @@ def _each(*edits):
     return edit
 
 
-OPEN = ROOM_LIST.replace(f"asked {days_ago(40)}", f"asked {days_ago(1)}")
+OPEN = ROOM_LIST.replace(f"asked {days_ago(40)}", f"asked {days_ago(1)} · due ~{AHEAD}")
 """The wedding's loop as the settled pages have it: open since yesterday, owed by Dave."""
-RSVP = f"- [ ] me → [[david-kim]]: an RSVP · promised {days_ago(1)} [ep:{HOTEL}]"
+RSVP = f"- [ ] me → [[david-kim]]: an RSVP · promised {days_ago(1)} · due ~{AHEAD} [ep:{HOTEL}]"
 """A loop for Dave's own page."""
 MISMATCH = "a status that disagrees with its loops: "
 

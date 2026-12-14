@@ -19,7 +19,10 @@ one of two things:
     or dormant topic, an inactive person or organization) while one of its loops is open;
   - a quiet page: an active one that no observation has linked for a long time;
   - an unengaged page: a person's or an organization's that the owner has never had a hand in
-    (`pa_core.librarian.engagement`), which dreaming may retire.
+    (`pa_core.librarian.engagement`), which dreaming may retire;
+  - a loop nothing places in time (`_unplaced_loops`): an open loop whose estimated due date
+    has passed, which is never past due by it, and an undated one, with neither a due date
+    nor an estimate. Dreaming estimates an undated loop or leaves it, and never proposes it.
 
 They are offered in a fixed order of kinds (`ORDER`), which matters because a run is offered
 only so many (`CANDIDATE_CAP`, unless configured) and the rest wait for the next run:
@@ -33,6 +36,15 @@ only so many (`CANDIDATE_CAP`, unless configured) and the rest wait for the next
    judged before it, and leaving one for the next run costs only the index's order.
 5. Unengaged pages. Whether one may be retired depends on its loops and on whether it is
    another page's duplicate, all judged before it.
+6. Loops nothing places in time, after every kind that can close a loop: all those above.
+   Leaving one for the next run costs only its place on the owner's action items page, so
+   the backlog of them takes what the cap leaves. A passed estimate comes first, since
+   looking at it again may close its loop, and then the undated loops.
+
+A loop is one candidate in a run (`_one_per_loop`). One that is open longer than the loop age
+and that nothing places in time is flagged twice, and offered as aging: whether it is settled
+is asked before when it is due. It is offered to be placed once the first question is held
+back.
 
 Days after the run's own date never count. Day logs exist for them wherever a calendar event
 is booked ahead, and what hasn't happened yet has left no page behind.
@@ -55,7 +67,7 @@ together.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from enum import StrEnum
@@ -67,16 +79,20 @@ from pa_core.librarian.lint import Finding, Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.wiki import (
     DAYS,
+    OPEN_LOOPS,
     ORGANIZATION,
     OWN_TASKS,
     PAGE_FOLDERS,
     PERSON,
+    Loop,
     Page,
     citations,
     linked_days,
     links,
     open_proposals,
     pages,
+    parse_loop,
+    root_lines,
 )
 from pa_core.owner import Owner
 
@@ -277,7 +293,8 @@ def candidates(
 
     A candidate that `history` shows an earlier run dismissed is held back until one of its
     pages changes or `DISMISSAL_DAYS` pass, and one an earlier run proposed, while that
-    proposal is open in the wiki.
+    proposal is open in the wiki. A loop flagged under two kinds is one candidate, of the
+    first kind that isn't held back (`_one_per_loop`); the other is in no part of the `Offer`.
 
     The ids follow from the wiki and the history alone, so the same wiki on the same day
     offers the same candidates under the same ids.
@@ -291,11 +308,12 @@ def candidates(
         *(_of_warning(warning) for warning in report.warnings),
         *_quiet(found, linked, thresholds),
         *_unengaged(found, report.engaged_days),
+        *_unplaced_loops(_loop_lines(tree, found), thresholds.today),
     ]
     held = _held_back(history, {proposal.id for proposal in open_proposals(tree)})
     # The sort is stable: within a row of `ORDER`, candidates stay as they were found.
     flagged.sort(key=lambda candidate: _RANK[candidate.kind])
-    free = [candidate for candidate in flagged if candidate.identity not in held]
+    free = _one_per_loop(candidate for candidate in flagged if candidate.identity not in held)
     return Offer(
         offered=tuple(
             replace(candidate, id=f"c{number:02d}")
@@ -336,10 +354,40 @@ ORDER: tuple[tuple[CandidateKind, ...], ...] = (
     (CandidateKind.NEEDS_LOOKUP,),
     (CandidateKind.QUIET,),
     (CandidateKind.UNENGAGED,),
+    (CandidateKind.LOOP_ESTIMATE_PASSED,),
+    (CandidateKind.LOOP_UNDATED,),
 )
 """The fixed order the kinds are offered in, one row per place: what a capped run reaches
 first. The module's docstring gives the reasons. A new kind is a row here."""
 _RANK = {kind: rank for rank, row in enumerate(ORDER) for kind in row}
+_LOOP_KINDS = (
+    CandidateKind.LOOP_PAST_DUE,
+    CandidateKind.LOOP_AGING,
+    CandidateKind.LOOP_ESTIMATE_PASSED,
+    CandidateKind.LOOP_UNDATED,
+)
+"""The kinds that are about one loop line, which each give as their `path` and `line`."""
+
+
+def _one_per_loop(free: Iterable[Candidate]) -> list[Candidate]:
+    """`free`, the candidates history doesn't hold back, in the order offered, less each one
+    about a loop line that an earlier one is about: a loop is one candidate in a run.
+
+    A loop open longer than the loop age that nothing places in time is flagged twice, as
+    aging and as undated or with a passed estimate. Whether it is settled is asked first, so
+    a loop about to be closed isn't dated. The second question is flagged once the first is
+    held back: the run after it was dismissed as still owed, or proposed.
+    """
+    seen: set[tuple[str, int | None]] = set()
+    once: list[Candidate] = []
+    for candidate in free:
+        line = (candidate.path, candidate.line)
+        if candidate.kind in _LOOP_KINDS:
+            if line in seen:
+                continue
+            seen.add(line)
+        once.append(candidate)
+    return once
 
 
 def _held_back(history: DreamingHistory, open_ids: Collection[str]) -> set[Identity]:
@@ -495,6 +543,49 @@ def _unengaged(pages: Sequence[Page], engaged: Collection[str]) -> Iterator[Cand
                 message=f"an unengaged page: no observation linking [[{page.slug}]] cites an "
                 "episode the owner sent, wrote, organized, or attends",
             )
+
+
+def _loop_lines(tree: Path, pages: Sequence[Page]) -> Iterator[tuple[str, int, Loop]]:
+    """Each open loop of the wiki at `tree`, with the file whose line it is and that line's
+    number, counting from the file's top: each of `pages`' loops, then the own-tasks file's."""
+    holders: list[tuple[str, Sequence[tuple[int, str]]]] = []
+    for page in pages:
+        section = page.section(OPEN_LOOPS)
+        holders.append((page.path, section.lines if section else ()))
+    holders.append((OWN_TASKS, tuple(enumerate(root_lines(tree, OWN_TASKS) or (), start=1))))
+    for path, lines in holders:
+        for number, line in lines:
+            loop = parse_loop(line)
+            if loop is not None and loop.is_open:
+                yield path, number, loop
+
+
+def _unplaced_loops(loops: Iterable[tuple[str, int, Loop]], today: date) -> Iterator[Candidate]:
+    """An open loop among `loops` (`_loop_lines`) that nothing places in time on `today`: one
+    with neither a due date nor an estimate, and one whose estimate has passed. A loop with a
+    date someone gave is neither: once that day passes it is past due, which is lint's
+    warning."""
+    for path, number, loop in loops:
+        if loop.due is not None:
+            continue
+        if loop.estimate is None:
+            kind = CandidateKind.LOOP_UNDATED
+            message = "an undated loop: it has neither a due date nor an estimate"
+        elif loop.estimate < today:
+            kind = CandidateKind.LOOP_ESTIMATE_PASSED
+            passed = _count((today - loop.estimate).days, "day")
+            message = f"a loop whose estimate has passed: due ~{loop.estimate}, {passed} ago"
+        else:
+            continue
+        yield Candidate(
+            id=_UNNUMBERED,
+            kind=kind,
+            pages=(path,),
+            path=path,
+            message=message,
+            line=number,
+            episodes=loop.citations,
+        )
 
 
 def _count(number: int, noun: str) -> str:
