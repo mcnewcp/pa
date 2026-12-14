@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from pa_core.action_items import CheckOff, LoopReference
+from pa_core.normalizers.check_off import encode_check_off
 from pa_core.status import Status, read_status
 from pa_evals.agent import (
     AgentAnswer,
@@ -303,6 +305,47 @@ def test_a_payload_in_two_of_a_corpuss_directories_is_refused(eval_set, tmp_path
 
     with pytest.raises(CorpusCopyError, match=r"gmail/reply_with_cc\.eml"):
         run_eval((mail, rest), eval_set, ScriptedAgent({}), ScriptedJudge({}))
+
+
+HOTEL_LOOP = LoopReference(
+    "topics/daves-wedding.md", "me", "david-kim", (DEADLINE_EMAIL,), "5d0c1f6f3a2b4c7e"
+)
+"""A loop of the wiki's as the action items page names it, for the owner to check off."""
+
+
+def test_a_corpus_holding_check_offs_is_ingested_with_them_as_evidence_to_cite(eval_set, tmp_path):
+    eval_set = eval_set.only("hotel-block-deadline")
+    corpus = tmp_path / "corpus"
+    shutil.copytree(CORPUS, corpus)
+    booked = encode_check_off(
+        CheckOff(HOTEL_LOOP, ticked=True, note="booked two rooms"),
+        captured_at=eval_set.as_of - timedelta(hours=3),
+    )
+    (corpus / "action_items").mkdir()
+    (corpus / "action_items" / "hotel.checkoff").write_bytes(booked)
+    seen: list[str] = []
+
+    class LookingAgent:
+        def answer(self, request: AgentRequest) -> AgentAnswer:
+            [check_off] = request.data_root.l0.glob("episodes/action_items/*/*.json")
+            seen.extend(p.stem for p in request.data_root.l0.glob("episodes/*/*/*.json"))
+            return AgentAnswer(f"You booked two rooms [ep:{check_off.stem}].")
+
+    judge = ScriptedJudge({"hotel-block-deadline": correct()})
+    results = run_eval(corpus, eval_set, LookingAgent(), judge)
+
+    assert results.ingest == IngestCounts(ingested=5, unchanged=0, quarantined=0)
+    [check_off] = set(seen) - {DEADLINE_EMAIL, FIRST_EMAIL, SWIM_EVENT, SWIM_NOTE}
+    [question] = results.questions
+    assert (question.cited, question.unknown_citations) == ([check_off], [])
+    [request] = judge.requests
+    [cited] = request.cited_episodes
+    assert (cited.source, cited.kind, cited.thread_ref) == (
+        "action_items",
+        "check_off",
+        HOTEL_LOOP.id,
+    )
+    assert cited.body.endswith("The owner's note:\nbooked two rooms")
 
 
 def test_questions_run_concurrently_up_to_the_limit(eval_set):
