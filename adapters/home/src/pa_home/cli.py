@@ -82,9 +82,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     capture = commands.add_parser(
         "capture",
-        help="Run a capture cycle: collect each configured source into the inbox, ingest, and "
-        "publish each source's watermark once its payloads have landed. Skips if another job "
-        "holds the data root's lock.",
+        help="Run a capture cycle: collect each configured source into the inbox, ingest, "
+        "publish each source's watermark once its payloads have landed, and publish the wiki "
+        f"view when one is named ({VAULT_VIEW_VAR}). Skips if another job holds the data "
+        "root's lock.",
     )
     capture_kind = capture.add_mutually_exclusive_group()
     capture_kind.add_argument(
@@ -164,8 +165,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "reconciliation, then the librarian run, then a dreaming run when one is due "
         f"(every {LIBRARIAN_DREAMING_INTERVAL_VAR} days, {DREAMING_INTERVAL_DAYS} unless set; "
         "0 for never), then the "
-        "backup, each recorded in the status. A step that fails doesn't stop the next. Skips "
-        "if another job holds the lock.",
+        "backup, each recorded in the status, publishing the wiki view after each step that "
+        "changes the wiki. A step that fails doesn't stop the next. Skips if another job holds "
+        "the lock.",
     )
     commands.add_parser(
         "status",
@@ -608,6 +610,7 @@ def _nightly(data_root: DataRoot) -> int:
         owner=owner,
         cadences=config.cadences,
         time_zone=time_zone,
+        view=config.view,
     )
     if outcome.skipped:
         print(skipped("nightly"))
@@ -620,10 +623,14 @@ def _nightly(data_root: DataRoot) -> int:
         _report_run(outcome.librarian, "nightly: librarian")
     if outcome.librarian_failure is not None:
         print(f"pa: nightly: librarian: {outcome.librarian_failure}", file=sys.stderr)
+    if outcome.view_after_librarian is not None:
+        _report_publish(outcome.view_after_librarian, "nightly: librarian: view")
     if outcome.dreaming is not None:
         print(f"nightly: dreaming: {librarian.dreaming_report(outcome.dreaming)}")
     if outcome.dreaming_failure is not None:
         print(f"pa: nightly: dreaming: {outcome.dreaming_failure}", file=sys.stderr)
+    if outcome.view_after_dreaming is not None:
+        _report_publish(outcome.view_after_dreaming, "nightly: dreaming: view")
     if outcome.snapshot is not None:
         print(f"nightly: backup: took snapshot {outcome.snapshot[:8]}")
     if outcome.backup_failure is not None:
