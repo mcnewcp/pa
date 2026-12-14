@@ -580,6 +580,19 @@ def test_every_lint_warning_is_offered_as_a_candidate_with_its_kind_and_pages(
     assert summary == "dreaming run: 1 candidates, 0 applied, 0 proposed, 1 dismissed"
 
 
+def test_a_loop_whose_estimate_has_passed_is_no_past_due_candidate(data_root: Path):
+    """The same loop with that day given is the `loop-past-due` candidate above."""
+    pages = settled_pages()
+    _edit(TOPIC, YESTERDAY, f"asked {days_ago(5)} · due ~{days_ago(2)} [ep:")(pages)
+    run_with_pages(data_root, pages)
+
+    assert dream() == 0
+
+    offered = [c["kind"] for s in sessions(data_root, "dreaming") for c in s["candidates"]]
+    assert "loop-past-due" not in offered
+    assert f"· due ~{days_ago(2)} [ep:" in wiki_files(data_root)[TOPIC]
+
+
 def test_a_slug_at_the_threshold_is_a_candidate_only_once_the_owner_has_engaged_with_it(
     data_root: Path, monkeypatch: pytest.MonkeyPatch
 ):

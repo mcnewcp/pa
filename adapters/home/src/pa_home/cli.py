@@ -758,6 +758,9 @@ def _print_status(data_root: DataRoot) -> None:
             f"action items: near term {items.near_term} ({items.overdue} overdue), "
             f"mid term {items.mid_term}, long term {items.long_term}, unsure {items.unsure}"
         )
+        print(
+            f"due dates: given {items.given}, estimated {items.estimated}, neither {items.unsure}"
+        )
     print(
         f"backup: last success {moment(status.backup.last_success)}; "
         f"last failure {failure(status.backup.last_failure)}"

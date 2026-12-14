@@ -220,9 +220,13 @@ _SUPERSEDED_DECISION = re.compile(
 )
 _LOOP = re.compile(
     rf"- \[(?P<mark>[ x])\] (?P<by>{_PARTY}) → (?P<to>{_PARTY}): (?P<what>\S.*?) · "
-    rf"(?P<kind>asked|promised) (?P<opened>{_DATE})(?: · due (?P<due>{_DATE}))? "
+    rf"(?P<kind>asked|promised) (?P<opened>{_DATE})"
+    rf"(?: · due (?P<due>{_DATE})| · due ~(?P<estimate>{_DATE}))? "
     rf"(?P<citations>{_CITES})(?: · closed (?P<closed>{_DATE}) (?P<closing>{_CITES}))?"
 )
+_MISPLACED_ESTIMATE = " · due ~"
+"""An estimate anywhere but after the day a loop opened would read as part of what is owed,
+and its loop as undated."""
 
 DECISION_FORMAT = (
     "- YYYY-MM-DD · <subject>: <proposed|decided|rejected> <choice> (<who>) [ep:<id>], "
@@ -230,8 +234,8 @@ DECISION_FORMAT = (
     "YYYY-MM-DD by <choice> [ep:<id>]"
 )
 LOOP_FORMAT = (
-    "- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD] "
-    "[ep:<id>], closed as - [x] <the same> · closed YYYY-MM-DD [ep:<id>]"
+    "- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD | "
+    "· due ~YYYY-MM-DD] [ep:<id>], closed as - [x] <the same> · closed YYYY-MM-DD [ep:<id>]"
 )
 
 
@@ -279,9 +283,14 @@ class Loop:
     """asked (the party owed asked) or promised (the party owing promised)."""
     opened: date
     due: date | None
+    """The day it is due, when one was given: a date someone gave, or one that follows from
+    what was said. A loop is overdue by this day alone."""
     citations: tuple[str, ...]
     """The episodes that opened it."""
     closed: Closure | None = None
+    estimate: date | None = None
+    """Its estimated due date, when no date was given (`due ~`): the librarian's reading of
+    when the thing will need doing. A loop has a given date, an estimate, or neither."""
 
     @property
     def is_open(self) -> bool:
@@ -316,14 +325,20 @@ def parse_decision(line: str) -> Decision | None:
 
 def parse_loop(line: str) -> Loop | None:
     """The loop `line` holds, or None if it isn't one in the schema's format. A closed loop
-    (`- [x]`) must say when it closed and cite what closed it; an open one must not."""
+    (`- [x]`) must say when it closed and cite what closed it; an open one must not. A loop
+    has one due date at most, given (`due`) or estimated (`due ~`)."""
     match = _LOOP.fullmatch(line)
     if match is None or (match["mark"] == "x") != (match["closed"] is not None):
         return None
     opened = _date(match["opened"])
     due = _date(match["due"]) if match["due"] else None
+    estimate = _date(match["estimate"]) if match["estimate"] else None
     closed_on = _date(match["closed"]) if match["closed"] else None
-    if opened is None or (match["due"] and due is None) or (match["closed"] and not closed_on):
+    if opened is None or (match["closed"] and not closed_on):
+        return None
+    if (match["due"] and due is None) or (match["estimate"] and estimate is None):
+        return None
+    if _MISPLACED_ESTIMATE in match["what"]:
         return None
     closure = Closure(closed_on, tuple(citations(match["closing"]))) if closed_on else None
     return Loop(
@@ -335,6 +350,7 @@ def parse_loop(line: str) -> Loop | None:
         due=due,
         citations=tuple(citations(match["citations"])),
         closed=closure,
+        estimate=estimate,
     )
 
 

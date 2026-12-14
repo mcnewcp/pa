@@ -176,6 +176,19 @@ and the identity table, and may give lint warnings and the batch's check-offs.
    - One thing owed is one loop. Two things asked in one email are two loops, so each closes
      on its own. When the owing party later promises an open request, or a date for it, add
      the due date and the promise's citation to that loop rather than opening another.
+   - Write `· due` only for a date that was given, or that follows from one. When you open a
+     loop that has no given date, estimate one if the episodes support it, and write it
+     `· due ~`: your reading of when the thing will need doing. What supports an estimate is
+     an event the thing must come before (a trip, a visit, a hearing), a season it belongs
+     to, how the owner wrote it ("soon", "this winter", "sometime next year"), or the usual
+     course of such a thing (a renewal ahead of its expiry, a thank-you within days). An
+     estimate is a reading, never a deadline. It adds no citation to the line.
+   - Leave the loop undated when the episodes give nothing to go on. A day picked from
+     nowhere tells the owner less than no day at all: an undated loop is one they know to
+     place themselves.
+   - When a later episode gives a real date for a loop that has an estimate, the date
+     replaces the estimate: write `· due` where `· due ~` stood, and add that episode's
+     citation.
    - Close a loop when any episode settles it, in any thread and from anyone: a builder's
      receipt forwarded by a neighbor closes the lender's request for that receipt. For each
      new observation, check the open loops on the pages it touches.
@@ -217,6 +230,15 @@ Observation records it like any episode; consolidation applies it.
   the other one onto its page, creating it if needed, and drop the alias that joined them.
 - A correction that closes a loop or changes a decision is applied like any other evidence,
   citing the chat.
+- **When a loop is due.** The owner may also say in chat when a loop is due, and that is
+  applied to the loop it names. A date the owner gives for a loop ("the gutters need doing
+  before Christmas") is written as its given date, `· due`, in place of any estimate. A
+  horizon the owner gives ("the passport renewal is long term", "that can wait a month or
+  two") is written as an estimate, `· due ~`, on a day inside that horizon, counted from the
+  day they said it. Either way, add the chat's citation to the line. The owner's action
+  items page lists open loops as near term (due within about a week), mid term (within
+  about two months), and long term (later than that): a horizon named in those words gets
+  a day well inside its group.
 - **Bringing a page back.** When the owner asks for a page that was retired ("keep a page for
   Parcel Post"), or says its person or organization matters, create the page again whatever
   its reference count says. Write it as step 3 creates any page, from the day-log lines that

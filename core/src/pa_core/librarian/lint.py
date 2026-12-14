@@ -42,8 +42,9 @@ An error fails the run. The rules so far:
 A warning doesn't fail the run; it's recorded with it, and handed to the next consolidation:
 
 - **Orphan pages**, which nothing in the wiki links to.
-- **Aging loops**: open past their due date, or open longer than the loop age (30 days unless
-  configured otherwise), on a page or in `own-tasks.md`.
+- **Aging loops**: open past the date they were given as due, or open longer than the loop
+  age (30 days unless configured otherwise), on a page or in `own-tasks.md`. An estimated
+  due date (`due ~`) makes no loop past due.
 - **Duplicate candidates**: pages sharing an alias, a page with an alias that's another page's
   slug or name, or pages with near-identical slugs.
 - **Slugs without pages**: linked on enough days to reach the page threshold, and engaged
@@ -768,8 +769,9 @@ def _loop_lines(
 def _aging_loops(
     holders: Iterable[tuple[str, Sequence[tuple[int, str]]]], thresholds: Thresholds
 ) -> Iterator[Finding]:
-    """An open loop past its due date, or open longer than the loop age, among the loop lines
-    of each of `holders`: a file's path, and its lines (`_loop_lines`)."""
+    """An open loop past the date it was given as due, or open longer than the loop age, among
+    the loop lines of each of `holders`: a file's path, and its lines (`_loop_lines`). A loop
+    is never past due by its estimate, which ages like a loop with no date."""
     for path, lines in holders:
         for number, line in lines:
             loop = parse_loop(line)
