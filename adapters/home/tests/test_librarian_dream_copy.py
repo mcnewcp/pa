@@ -163,8 +163,11 @@ def tree_state(directory: Path) -> dict[str, object]:
 
 
 PERSON, TOPIC = "people/david-kim.md", "topics/wedding.md"
-ROOM_LIST = f"- [ ] [[david-kim]] → me: the room list · asked 2026-08-20 [ep:{HOTEL}]"
-"""The wedding's loop, open 55 days at the as-of time: more than lint's 30."""
+ROOM_LIST = (
+    f"- [ ] [[david-kim]] → me: the room list · asked 2026-08-20 · due ~2026-11-15 [ep:{HOTEL}]"
+)
+"""The wedding's loop, open 55 days at the as-of time: more than lint's 30. Its estimate is
+still ahead then, so it is an aging loop and nothing more (#202)."""
 PAGES = {
     PERSON: textwrap.dedent(
         f"""\
