@@ -19,7 +19,7 @@ _Avoid_: Company, vendor, entity
 ## Capture and L0
 
 **Source**:
-A system the PA captures from, such as Gmail, iCloud Calendar, or the Obsidian vault.
+A system the PA captures from, such as Gmail, iCloud Calendar, or the Obsidian vault. One source is of the PA's own making: the action items page, which the host publishes and the owner marks, and whose check-offs are captured like anything else. Each source has its own inbox directory and one kind of raw payload.
 _Avoid_: Feed, channel, integration
 
 **Collector**:
@@ -77,6 +77,10 @@ _Avoid_: Dead letter, rejects
 **Daily note**:
 The owner's single Obsidian note for one day of their own calendar (the day in the owner's time zone), with topics organized under headings. Finished, and captured, once the day is over. A correction captured later is a new version of it; the latest version by capture time supersedes the earlier ones.
 _Avoid_: Journal, log
+
+**Check-off**:
+The owner's mark on one item of the action items page: its box, ticked or not, and the note indented under it. A note on an item that isn't ticked is a check-off too. Each is captured as an episode the owner authored, in the thread of its item. A later change to the tick or the note is a new version of it; the latest version by capture time supersedes the earlier ones. It names its loop by reference (the loop's page, its parties, the episodes that opened it, and a digest of its text) and never holds the item's text, so text derived from mail never becomes the owner's word.
+_Avoid_: Tick (that's the box alone), completion, task update
 
 **Catalog**:
 A derived, rebuildable index of the episodes in L0, for fast lookups by id, source, time, and participant.
