@@ -14,6 +14,8 @@
   its resume loop, tree states, and the commit message's fields.
 - `run`: one librarian run, over the two ports an adapter provides (a session runner and the
   wiki repository).
+- `check_offs`: the owner's check-offs in a run: the loop each names, what the sessions are
+  told, and the host's check that a ticked one closed its loop.
 - `candidates`: what the host flags in the wiki for dreaming to judge.
 - `dreaming`: one dreaming run, the librarian's review of the whole wiki, over the same ports.
 - `retirement`: the pages dreaming cleared: which slugs stay retired, and `retired.md`.

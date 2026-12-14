@@ -82,6 +82,10 @@ class LibrarianRun(_Model):
     cost_usd: float | None = None
     warnings: int | None = None
     """How many lint warnings the run left."""
+    check_offs_unplaced: int | None = None
+    """How many check-offs of the run's batch it left unapplied: the owner's marks on the
+    action items page that it found no loop for, or could place among none of the loops
+    sharing their citations. None for a failed run, and for one that had nothing new."""
 
 
 class DreamingRun(_Model):

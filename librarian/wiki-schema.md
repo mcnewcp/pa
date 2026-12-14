@@ -167,6 +167,14 @@ it; it keeps its opening citation, and its due date or estimate:
 - [x] [[pinecrest-dental]] → me: email the X-rays · promised 2026-10-01 · due 2026-10-08 [ep:gmail_3333333333333333] · closed 2026-10-04 [ep:gmail_4444444444444444]
 ```
 
+The episode that settled it may be the owner's check-off of the loop: their tick of its item
+on the action items page of their copy of the wiki, an episode like any other. The loop then
+closed on the day the owner ticked it, whoever owed it:
+
+```
+- [x] me → [[summit-roofing]]: pay the deposit · asked 2026-11-30 · due 2026-12-03 [ep:gmail_cccccccccccccccc] · closed 2026-12-08 [ep:action_items_dddddddddddddddd]
+```
+
 Each loop lives on one page: its topic's page, or else the page of its party other than `me`.
 An own task with no topic has no such page, and lives in `own-tasks.md`.
 
