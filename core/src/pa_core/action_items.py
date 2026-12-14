@@ -11,6 +11,9 @@ the line format and the ids:
 - **Groups.** Near term is anything overdue or due within 7 days, mid term anything due within
   60, long term the rest, and Unsure holds the loops with no due date. Each group lists what the
   owner owes under Mine, then what others owe under Waiting on, soonest first.
+- **The day.** A page is for one day, the day of the publish in the owner's time zone, and says
+  which. It shows no time of day: the same loops on the same day give the same page, so a
+  publish with nothing new leaves the file alone and the Sync client has nothing to send.
 - **A line** is a Markdown task line: what the loop is, a link to the other party and to the
   topic whose page it is on, and its date. It shows no citation.
 - **An item's id** is a digest of its loop's reference (`LoopReference`), written as an Obsidian
@@ -41,9 +44,9 @@ PAGE = ACTION_ITEMS
 """The page's file, at the root of the view's folder. A link to it goes by its name, which lint
 keeps from every wiki page."""
 
-NEAR_TERM, MID_TERM, LONG_TERM, UNSURE = "Near term", "Mid term", "Long term", "Unsure"
+_NEAR_TERM, _MID_TERM, _LONG_TERM, _UNSURE = "Near term", "Mid term", "Long term", "Unsure"
 """The groups of open items, in the page's order."""
-MINE, WAITING_ON = "Mine", "Waiting on"
+_MINE, _WAITING_ON = "Mine", "Waiting on"
 """The two headings of a group: what the owner owes, then what others owe."""
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -218,9 +221,9 @@ def action_items_page(
     ]
     # Each group's items, in the page's order.
     listed: dict[str, list[_Item]] = {}
-    for group in (NEAR_TERM, MID_TERM, LONG_TERM, UNSURE):
+    for group in (_NEAR_TERM, _MID_TERM, _LONG_TERM, _UNSURE):
         listed[group] = []
-        for side in (MINE, WAITING_ON):
+        for side in (_MINE, _WAITING_ON):
             under = sorted(
                 (
                     item
@@ -249,11 +252,11 @@ def action_items_page(
             closed={item.id: item.reference for item in closed},
         ),
         counts=ActionItemCounts(
-            near_term=len(listed[NEAR_TERM]),
-            mid_term=len(listed[MID_TERM]),
-            long_term=len(listed[LONG_TERM]),
-            unsure=len(listed[UNSURE]),
-            overdue=sum(_is_overdue(item.loop, day) for item in listed[NEAR_TERM]),
+            near_term=len(listed[_NEAR_TERM]),
+            mid_term=len(listed[_MID_TERM]),
+            long_term=len(listed[_LONG_TERM]),
+            unsure=len(listed[_UNSURE]),
+            overdue=sum(_is_overdue(item.loop, day) for item in listed[_NEAR_TERM]),
         ),
     )
 
@@ -274,16 +277,16 @@ class _Item:
 def _group(loop: Loop, day: date, thresholds: Thresholds) -> str:
     """The group an open loop is listed in on `day`."""
     if loop.due is None:
-        return UNSURE
+        return _UNSURE
     ahead = (loop.due - day).days
     if ahead <= thresholds.near_days:
-        return NEAR_TERM
-    return MID_TERM if ahead <= thresholds.mid_days else LONG_TERM
+        return _NEAR_TERM
+    return _MID_TERM if ahead <= thresholds.mid_days else _LONG_TERM
 
 
 def _side(loop: Loop) -> str:
     """Whose a loop is to settle: the owner's own, or one they wait on."""
-    return MINE if loop.owed_by == OWNER else WAITING_ON
+    return _MINE if loop.owed_by == OWNER else _WAITING_ON
 
 
 def _is_overdue(loop: Loop, day: date) -> bool:
