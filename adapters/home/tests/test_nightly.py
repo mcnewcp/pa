@@ -8,6 +8,7 @@ status file.
 """
 
 import json
+import shlex
 import stat
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from pa_home.capture import capture_cycle
 from pa_home.cli import main
 from pa_home.collectors import SourceInbox
 from pa_home.collectors.vault import VaultCollector
-from pa_home.config import DataRoot
+from pa_home.config import DataRoot, ViewConfig
 from pa_home.git_wiki import GitWikiRepository
 from pa_home.lock import data_root_lock
 from pa_home.nightly import HELD_BACK, NightlyOutcome, nightly_job
@@ -529,14 +530,18 @@ FIRST_NIGHT = datetime.combine(
 """When the first night with dreaming on starts: after everything the `orphan` fixture did."""
 
 
-def night(data_root: Path, vault: Path, at: datetime) -> NightlyOutcome:
-    """The nightly job, started at `at`."""
+def night(
+    data_root: Path, vault: Path, at: datetime, *, view: Path | None = None
+) -> NightlyOutcome:
+    """The nightly job, started at `at`, publishing into `view`, a folder of the vault copy, if
+    given."""
     return nightly_job(
         DataRoot(data_root),
         collectors=[VaultCollector(vault, "Daily", CHICAGO)],
         owner=OWNER,
         cadences=CADENCES,
         time_zone=CHICAGO,
+        view=None if view is None else ViewConfig(vault=vault, path=view.name),
         now=lambda: at,
     )
 
@@ -724,3 +729,126 @@ def test_a_reverted_dreaming_run_is_due_again_the_next_night(
     # again.
     assert outcome.dreaming is not None and outcome.dreaming.commit is not None
     assert len(sessions(tmp_path, "dreaming")) == 2
+
+
+# The wiki view: the night publishes the wiki into the view's folder of the vault copy at the
+# end of its capture cycle, after its librarian step, and after its dreaming step.
+
+
+def name_view(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Name a folder of the vault copy as the view's, and make it, as install-schedules.sh
+    does."""
+    folder = vault / "Wiki"
+    folder.mkdir()
+    monkeypatch.setenv("PA_VAULT_VIEW", "Wiki")
+    return folder
+
+
+def files_in(folder: Path) -> dict[str, str]:
+    return {
+        path.relative_to(folder).as_posix(): path.read_text()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
+
+
+WATCHER = """\
+import json, os, sys
+from pathlib import Path
+view, log, claude = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+held = sorted(path.relative_to(view).as_posix() for path in view.rglob("*") if path.is_file())
+with open(log, "a") as file:
+    file.write(json.dumps(held) + "\\n")
+os.execv(claude, [claude, *sys.argv[4:]])
+"""
+"""Records the files the view's folder holds, then becomes the stand-in `claude`."""
+
+
+def watch_the_view(
+    view: Path, tmp_path: Path, stand_in_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Have each session's start record the files the view's folder holds then, as a line of
+    the log this returns."""
+    log, watcher = tmp_path / "view.jsonl", tmp_path / "watcher.py"
+    watcher.write_text(WATCHER)
+    command = [sys.executable, str(watcher), str(view), str(log), str(stand_in_claude)]
+    monkeypatch.setenv("PA_LIBRARIAN_COMMAND", shlex.join(command))
+    return log
+
+
+def test_the_nightly_job_publishes_the_view_after_its_librarian_step_and_after_dreaming(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    orphan: str,
+    stand_in_claude: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    view = name_view(vault, monkeypatch)
+    seen = watch_the_view(view, tmp_path, stand_in_claude, monkeypatch)
+    write_note(vault, "2020-01-02", "## Errands\nPicked up the bikes.\n")
+    on_hold = kitchen_page(orphan).replace("remodel.", "remodel, on hold.")
+    fixing = [
+        {"write": "topics/kitchen.md", "text": on_hold},
+        {"outcomes": [{"candidate": "c01", "outcome": "applied", "pages": ["topics/kitchen.md"]}]},
+    ]
+    script(tmp_path, dreaming=fixing)
+
+    outcome = night(data_root, vault, FIRST_NIGHT, view=view)
+
+    assert not outcome.failed
+    phases = [session["phase"] for session in all_sessions(tmp_path)][-3:]
+    assert phases == ["observation", "consolidation", "dreaming"]
+    at_observation, _, at_dreaming = [json.loads(line) for line in seen.read_text().splitlines()]
+    # The night's cycle published the wiki as the night before left it.
+    assert "days/2020-01-01.md" in at_observation and "topics/kitchen.md" in at_observation
+    assert "days/2020-01-02.md" not in at_observation
+    # By the time dreaming started, the view held what the night's librarian run wrote.
+    assert "days/2020-01-02.md" in at_dreaming
+    # And at the end, what dreaming changed.
+    assert files_in(view) == files_in(data_root / "wiki")
+    assert files_in(view)["topics/kitchen.md"] == on_hold
+    assert status(data_root).view.last_published == FIRST_NIGHT
+    assert status(data_root).view.last_failure is None
+
+
+def test_a_night_without_a_dreaming_run_publishes_after_its_librarian_step(
+    data_root: Path, vault: Path, orphan: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv(INTERVAL, "0")
+    view = name_view(vault, monkeypatch)
+    write_note(vault, "2020-01-02", "## Errands\nPicked up the bikes.\n")
+
+    outcome = night(data_root, vault, FIRST_NIGHT, view=view)
+
+    assert not outcome.failed and outcome.dreaming is None
+    assert "days/2020-01-02.md" in files_in(view)
+    assert files_in(view) == files_in(data_root / "wiki")
+
+
+def test_a_night_whose_publish_fails_records_it_and_still_runs_every_other_step(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    orphan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    name_view(vault, monkeypatch).rmdir()
+    write_note(vault, "2020-01-02", "## Errands\nPicked up the bikes.\n")
+    script(tmp_path, dreaming=DISMISSING)
+    capsys.readouterr()
+
+    assert main(["nightly"]) == 1
+
+    recorded = status(data_root)
+    assert recorded.view.last_failure is not None and recorded.view.last_published is None
+    assert recorded.view.last_failure.reason == "the view's folder isn't in the vault copy"
+    assert recorded.wiki.last_run is not None and recorded.wiki.last_run.succeeded
+    assert recorded.wiki.last_dreaming is not None and recorded.wiki.last_dreaming.succeeded
+    assert backups(tmp_path)[-1]["wiki_head"] == wiki_head(data_root)
+    output = capsys.readouterr()
+    reason = "publish failed: the view's folder isn't in the vault copy"
+    for step in ("capture", "librarian", "dreaming"):
+        assert f"pa: nightly: {step}: view: {reason}" in output.err
+    assert "nightly: backup: took snapshot 5d3f0a9b" in output.out

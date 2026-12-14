@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -58,6 +59,9 @@ BACKUP_PASSWORD_VARS = ("RESTIC_PASSWORD", "RESTIC_PASSWORD_FILE", "RESTIC_PASSW
 # often each source's watermark is expected to move (`PA_<SOURCE>_CADENCE_MINUTES`).
 VAULT_DIR_VAR = "PA_VAULT_DIR"
 VAULT_DAILY_NOTES_VAR = "PA_VAULT_DAILY_NOTES"
+# The wiki view: the one folder of the vault copy the host publishes the wiki into, relative to
+# the vault, such as Wiki. Unset, there is no view and nothing is published.
+VAULT_VIEW_VAR = "PA_VAULT_VIEW"
 # Gmail: the OAuth token `pa gmail auth` saves (Gmail is captured when it's set), and the OAuth
 # client from the owner's Cloud project that the consent needs. Both live in the owner's
 # configuration directory, readable only by them.
@@ -229,13 +233,31 @@ class VaultConfig:
 
 
 @dataclass(frozen=True)
+class ViewConfig:
+    """The wiki view: the one folder of the vault copy the PA writes (`pa_home.view`)."""
+
+    vault: Path
+    """The vault copy."""
+    path: str
+    """The view's folder, relative to the vault, such as `Wiki`."""
+
+    @property
+    def folder(self) -> Path:
+        """The view's folder, in the vault copy."""
+        return self.vault / self.path
+
+
+@dataclass(frozen=True)
 class CaptureConfig:
-    """What the capture cycle collects, and how often each source is expected to move."""
+    """What the capture cycle collects, how often each source is expected to move, and where it
+    publishes the wiki view."""
 
     vault: VaultConfig | None
     """The vault copy, or None when the vault isn't captured."""
     cadences: Mapping[Source, timedelta]
     """Each collected source's expected cadence."""
+    view: ViewConfig | None = None
+    """The wiki view, or None when no view is named: nothing is published."""
     gmail_token: Path | None = None
     """Gmail's OAuth token, or None when Gmail isn't captured."""
     icloud_calendars: tuple[str, ...] = ()
@@ -476,9 +498,56 @@ def load_capture_config(environ: Mapping[str, str] = os.environ) -> CaptureConfi
     return CaptureConfig(
         vault=vault,
         cadences=cadences,
+        view=_view(environ, vault),
         gmail_token=gmail_token,
         icloud_calendars=load_icloud_calendars(environ, required=False),
     )
+
+
+def _view(environ: Mapping[str, str], vault: VaultConfig | None) -> ViewConfig | None:
+    """The wiki view `environ` names in the vault copy `vault`, or None when it names none.
+
+    The host removes from the view's folder whatever the wiki doesn't have, so a folder that
+    isn't the view's alone is refused, by the rules the units' grant of it goes by
+    (deploy/home/lib.sh, vault_view). So is one that is the daily-notes folder, holds it, or is
+    in it, since the wiki's day logs would be captured as the owner's daily notes: compared
+    without case, as the filesystem of the owner's Mac compares them. The folder's name is the
+    owner's, and is never printed.
+    """
+    view = environ.get(VAULT_VIEW_VAR)
+    if view is None:
+        return None
+    if vault is None:
+        raise ConfigError(
+            f"{VAULT_VIEW_VAR} is set but {VAULT_DIR_VAR} is not: the view is a folder of the "
+            "vault copy."
+        )
+    parts = view.split("/")
+    daily_notes = [part.casefold() for part in vault.daily_notes.split("/")]
+    folded = [part.casefold() for part in parts]
+    shared = min(len(folded), len(daily_notes))
+    problems = (
+        (not view, "is empty"),
+        (view.startswith("/"), "is an absolute path"),
+        (
+            any(char in '"\\' or unicodedata.category(char) == "Cc" for char in view),
+            "holds a quote, a backslash or a control character",
+        ),
+        (".." in parts, "climbs out of the vault"),
+        ("" in parts or "." in parts, "isn't a folder's plain path"),
+        (any(part.startswith(".") for part in parts), "is hidden, or in a hidden folder"),
+        (
+            folded[:shared] == daily_notes[:shared],
+            "is the daily-notes folder, holds it, or is in it",
+        ),
+    )
+    for found, problem in problems:
+        if found:
+            raise ConfigError(
+                f"{VAULT_VIEW_VAR} {problem}: name a folder inside the vault, such as Wiki, or "
+                "unset it for no view."
+            )
+    return ViewConfig(vault=vault.path, path=view)
 
 
 def load_icloud_calendars(
