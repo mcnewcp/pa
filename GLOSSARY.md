@@ -39,11 +39,11 @@ The time through which a source is known to be fully captured into L0. An absenc
 _Avoid_: Cursor, last sync, sync time
 
 **Capture cycle**:
-One pass of every collector, then ingest, then publishing each watermark whose payloads have landed, all under the data root's lock, every 15 minutes. A cycle that finds the lock held skips.
+One pass of every collector, then ingest, then publishing each watermark whose payloads have landed, then publishing the wiki view when one is named, all under the data root's lock, every 15 minutes. A cycle that finds the lock held skips.
 _Avoid_: Sync, poll, run
 
 **Nightly job**:
-The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, and the backup, in that order, recording each in the status.
+The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, and the backup, in that order, recording each in the status. It publishes the wiki view again after the librarian and after dreaming.
 _Avoid_: Cron, batch, nightly run
 
 **Raw payload**:
@@ -133,6 +133,10 @@ _Avoid_: Extractor, indexer, pipeline
 **Wiki**:
 L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from.
 _Avoid_: Knowledge base, memory, vault, notes
+
+**Wiki view**:
+The host's published copy of the wiki in one folder of the owner's Obsidian vault, which Obsidian Sync carries to their devices. It is derived and the host's alone: each publish writes what changed in the wiki, puts back an edit made in the folder, and removes what the wiki doesn't have. The folder is the one place the PA writes outside its own store (ADR-0011).
+_Avoid_: Mirror, clone, export, vault (the vault is the owner's; the view is one folder of it)
 
 **Page**:
 One wiki file about one person, organization, or topic: where things stand, its decisions and open loops, and notes.
