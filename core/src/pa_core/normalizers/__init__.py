@@ -8,7 +8,7 @@ from functools import partial
 from typing import Protocol
 
 from pa_core.envelope import Envelope, Source
-from pa_core.normalizers import assistant_chat, calendar, daily_note, email
+from pa_core.normalizers import assistant_chat, calendar, check_off, daily_note, email
 from pa_core.owner import Owner
 
 
@@ -31,6 +31,10 @@ _FORMATS: dict[Source, tuple[str, Callable[[Owner, tzinfo], Normalizer]]] = {
     Source.ASSISTANT_CHAT: (
         assistant_chat.EXTENSION,
         lambda owner, _time_zone: partial(assistant_chat.normalize_assistant_chat, owner=owner),
+    ),
+    Source.ACTION_ITEMS: (
+        check_off.EXTENSION,
+        lambda owner, _time_zone: partial(check_off.normalize_check_off, owner=owner),
     ),
 }
 """Each source's one payload format: its native extension, and its normalizer for an owner and

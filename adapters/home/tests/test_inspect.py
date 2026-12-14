@@ -304,6 +304,61 @@ def test_a_chat_exchange_shows_its_fields_and_turns(
     assert "turns: 2 (owner 1, assistant 1)" in out
 
 
+CHECK_OFF_NOTE = f"{BODY}\n{HTML_BODY}"
+# The ids and the digest of a real reference are opaque, and never printed either.
+OPAQUE = ("1a2b3c4d5e6f7a8b", "0510599eb323eee0", "5d0c1f6f3a2b4c7e")
+
+
+def check_off(**more: object) -> bytes:
+    """A check-off as the collector writes it: a loop's reference, the tick, and the note."""
+    payload = {
+        "reference": {
+            "page": "people/zebulon-quackenbush.md",
+            "owed_by": "me",
+            "owed_to": "zebulon-quackenbush",
+            "episodes": ["gmail_1a2b3c4d5e6f7a8b", "obsidian_0510599eb323eee0"],
+            "text": "5d0c1f6f3a2b4c7e",
+        },
+        "ticked": True,
+        "note": CHECK_OFF_NOTE,
+        **more,
+    }
+    return f"Captured-At: 2026-10-18T09:15:00-05:00\n\n{json.dumps(payload, indent=2)}\n".encode()
+
+
+def test_a_check_off_shows_its_fields_its_tick_and_the_size_of_its_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    out = inspect(write(tmp_path, "item.checkoff", check_off()), capsys)
+
+    assert "format: check-off" in out
+    assert "capture header: Captured-At" in out
+    assert "fields: reference, ticked, note" in out
+    assert "reference: page, owed_by, owed_to, episodes, text" in out
+    assert "episodes: 2" in out
+    assert "ticked: yes" in out
+    assert f"note: {len(CHECK_OFF_NOTE.encode())} bytes, 2 lines" in out
+    assert [opaque for opaque in OPAQUE if opaque in out] == []
+
+
+def test_a_check_off_that_holds_more_than_its_schema_or_is_cut_short_shows_how_far_it_reads(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    # A field named for what it holds: its name is content too.
+    extra = check_off(**{"Pumpkin": SUBJECT, "ticked": NAME})
+    cut = check_off()[:120]
+
+    extra_out = inspect(write(tmp_path, "extra.checkoff", extra), capsys)
+    cut_out = inspect(write(tmp_path, "cut.checkoff", cut), capsys)
+
+    assert "fields: reference, ticked, note, 1 other name" in extra_out
+    assert "ticked: not true or false" in extra_out
+    assert "capture header: Captured-At" in cut_out
+    # Lines are counted from the JSON, after the capture header.
+    assert "parse: stopped at line 4 column 16 (Unterminated string" in cut_out
+    assert [opaque for opaque in OPAQUE if opaque in extra_out + cut_out] == []
+
+
 CAPTURED_AT = datetime(2026, 10, 18, 6, 0, tzinfo=UTC)
 
 
@@ -339,6 +394,24 @@ def test_an_envelope_shows_which_fields_are_present(
     assert "source: gmail" in out
     assert "kind: email" in out
     assert "participants: 3 (sender 1, recipient 2)" in out
+
+
+def test_a_check_offs_envelope_and_raw_payload_in_l0_show_their_structure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    l0 = land(tmp_path, "action_items/item.checkoff", check_off())
+    [envelope] = (l0 / "episodes").rglob("*.json")
+    [raw] = (l0 / "raw").rglob("*.checkoff")
+
+    envelope_out = inspect(envelope, capsys)
+    raw_out = inspect(raw, capsys)
+
+    assert "source: action_items" in envelope_out
+    assert "kind: check_off" in envelope_out
+    assert "participants: 1 (author 1)" in envelope_out
+    assert "format: check-off" in raw_out
+    assert "ticked: yes" in raw_out
+    assert [opaque for opaque in OPAQUE if opaque in envelope_out + raw_out] == []
 
 
 def test_a_payload_that_fails_to_parse_reports_how_far_parsing_got(
@@ -447,6 +520,18 @@ MALFORMED = {
     "chat-schema": (
         "assistant_chat/exchange.json",
         exchange().replace(b'"owner"', f'"{NAME}"'.encode()),
+    ),
+    "check-off-items-text": (
+        "action_items/item.checkoff",
+        check_off(**{"Pumpkin": SUBJECT}),
+    ),
+    "check-off-reference": (
+        "action_items/item.checkoff",
+        check_off().replace(b"5d0c1f6f3a2b4c7e", DESCRIPTION.encode()),
+    ),
+    "check-off-capture-time": (
+        "action_items/item.checkoff",
+        check_off().replace(b"2026-10-18T09:15:00-05:00", f"after {SUBJECT}".encode()),
     ),
 }
 

@@ -21,6 +21,7 @@ class Source(StrEnum):
     ICLOUD_CALENDAR = "icloud_calendar"
     OBSIDIAN = "obsidian"
     ASSISTANT_CHAT = "assistant_chat"
+    ACTION_ITEMS = "action_items"
 
 
 class Kind(StrEnum):
@@ -28,6 +29,7 @@ class Kind(StrEnum):
     CALENDAR_EVENT = "calendar_event"
     NOTE = "note"
     CHAT = "chat"
+    CHECK_OFF = "check_off"
 
 
 class Role(StrEnum):

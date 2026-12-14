@@ -31,6 +31,13 @@ Options considered for where the zone comes from:
 - **The UTC offset of `Captured-At`.** Rejected: it is the offset when the collector read the note, which differs from the offset on the note's day across a clock change, and nothing obliges a writer to give the time in the owner's zone.
 - **Keep the UTC span and correct for it wherever a time is read.** Rejected: batches already carried such a rule for the day log, and every other reader (the assistant reading an envelope, a time range in the catalog, the judge) would need it too.
 
+## A check-off's capture header (amended for #198)
+
+A check-off, the owner's mark on an item of the action items page (#183), is captured behind the same header, with `Captured-At` alone: its payload already names its item. Its versions are ordered by `Captured-At` as a note's are, and it differs from a note in two ways:
+
+- **It occurred at `Captured-At`.** A mark has no day of its own, and nothing records when the owner made it. The collector reads the page every capture cycle and writes a payload only when an item's mark changes, so `Captured-At` is when it first read that version.
+- **`Captured-At` is part of its episode id.** A mark made, undone and made again is three versions. With versions told apart by content alone, as a note's are, the third would be the first again: ingest would find it unchanged, and the undone mark would stay the latest. So the same mark read at another time is another episode, which says the same thing and supersedes the earlier one.
+
 ## Considered Options
 
 - **Inject the path into the note's YAML frontmatter.** Rejected: it rewrites the owner's own properties block, and a note that already has frontmatter would need merging rather than prefixing.
