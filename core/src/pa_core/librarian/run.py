@@ -195,7 +195,7 @@ class RunOutcome:
 
 
 @dataclass(frozen=True)
-class CheckOffCounts:
+class CheckOffTally:
     """What became of a batch's check-offs, in counts."""
 
     offered: int = 0
@@ -204,7 +204,7 @@ class CheckOffCounts:
     """How many of them the run left unapplied."""
 
 
-NO_CHECK_OFFS = CheckOffCounts()
+NO_CHECK_OFFS = CheckOffTally()
 """The counts of a batch that offered no check-off."""
 
 CURSOR_FIELD = "Cursor"
@@ -310,7 +310,7 @@ def run_librarian(
                 f"the wiki has {len(report.errors)} lint errors"
                 f"{committed.blame(report.errors)}:\n" + findings_text(report.errors)
             )
-        marks = CheckOffCounts(len(check_offs), unplaced(check_offs, tree))
+        marks = CheckOffTally(len(check_offs), unplaced(check_offs, tree))
         commit = repository.commit(
             commit_message(batch, librarian, sessions, report.warnings, marks)
         )
@@ -911,7 +911,7 @@ def commit_message(
     librarian: Librarian,
     sessions: Sequence[tuple[Phase, SessionResult]],
     warnings: Sequence[Finding] = (),
-    check_offs: CheckOffCounts = NO_CHECK_OFFS,
+    check_offs: CheckOffTally = NO_CHECK_OFFS,
 ) -> str:
     """The run's commit message: a summary line, lint's warnings (if any) as a list, then one
     `Field: value` line per fact, in the last paragraph. A run whose batch offered check-offs
