@@ -1,4 +1,5 @@
-"""The capture cycle: collect every source into the inbox, ingest, and publish watermarks.
+"""The capture cycle: collect every source into the inbox, ingest, publish watermarks, and
+publish the wiki view.
 
 One cycle, under the data root's lock:
 1. runs each collector. A collection that succeeds records a pending watermark for its source:
@@ -7,6 +8,8 @@ One cycle, under the data root's lock:
 2. ingests the whole inbox, whichever collector (or the chat capture) wrote it.
 3. publishes each pending watermark whose source's payloads have all landed, in L0 or in
    quarantine, and writes the status.
+4. publishes the wiki into the view's folder of the vault copy, when a view is named
+   (`pa_home.view`).
 """
 
 from __future__ import annotations
@@ -31,9 +34,10 @@ from pa_home.collectors import (
     read_state,
     write_state,
 )
-from pa_home.config import DataRoot
+from pa_home.config import DataRoot, ViewConfig
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.lock import LockHeld, data_root_lock
+from pa_home.view import Publish, publish_view
 
 _PENDING = "watermarks.json"
 
@@ -59,6 +63,8 @@ class CycleOutcome:
     ingest_failure: str | None = None
     published: dict[Source, datetime] = field(default_factory=dict)
     """Each watermark this cycle published."""
+    view: Publish | None = None
+    """What publishing the wiki view did; None when no view is named."""
 
     @property
     def failed(self) -> bool:
@@ -75,6 +81,7 @@ def capture_cycle(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     window_start: datetime | None = None,
     reconcile: bool = False,
+    view: ViewConfig | None = None,
 ) -> CycleOutcome:
     """Run one capture cycle over `data_root` under its lock, or skip it if another job holds
     the lock (`run_capture_cycle` says what the cycle does)."""
@@ -89,6 +96,7 @@ def capture_cycle(
                 now=now,
                 window_start=window_start,
                 reconcile=reconcile,
+                view=view,
             )
     except LockHeld:
         return CycleOutcome(skipped=True)
@@ -104,6 +112,7 @@ def run_capture_cycle(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     window_start: datetime | None = None,
     reconcile: bool = False,
+    view: ViewConfig | None = None,
 ) -> CycleOutcome:
     """Run one capture cycle over `data_root`, whose lock the caller holds (the nightly job).
 
@@ -111,7 +120,8 @@ def run_capture_cycle(
     ingested for `owner`, whose days are `time_zone`'s. With `window_start`, the cycle is a
     backfill: each collector captures its source's history from then on instead of collecting
     what's new. With `reconcile` (the nightly job's), each collector that reconciles does so
-    instead of collecting; the others collect.
+    instead of collecting; the others collect. The cycle ends by publishing the wiki into
+    `view`, when there is one.
     """
     if window_start is not None and reconcile:
         raise ValueError("a backfill doesn't reconcile")
@@ -182,6 +192,7 @@ def run_capture_cycle(
         status.model_copy(update={"sources": sources, "ingest": ingest_status}),
         at=now(),
     )
+    outcome.view = publish_view(data_root, view, now=now)
     return outcome
 
 

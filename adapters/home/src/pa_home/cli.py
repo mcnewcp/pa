@@ -56,6 +56,7 @@ from pa_home.gmail_api import DEFAULT_AUTH_PORT, GoogleGmailClient, authorize
 from pa_home.librarian_project import render_librarian_project
 from pa_home.lock import LockHeld, data_root_lock, skipped
 from pa_home.nightly import nightly_job
+from pa_home.view import Publish
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -522,6 +523,7 @@ def _capture(
         time_zone=time_zone,
         window_start=None if window_start is None else _in_time_zone(window_start, time_zone),
         reconcile=reconcile,
+        view=config.view,
     )
     if outcome.skipped:
         print(skipped("capture"))
@@ -558,6 +560,13 @@ def _report_cycle(outcome: CycleOutcome, time_zone: ZoneInfo, name: str) -> None
         print(f"pa: {name}: ingest failed: {outcome.ingest_failure}", file=sys.stderr)
     for source, watermark in outcome.published.items():
         print(f"{name}: {source}: watermark {_moment(watermark, time_zone)}")
+    if outcome.view is not None:
+        _report_publish(outcome.view, f"{name}: view")
+
+
+def _report_publish(publish: Publish, name: str) -> None:
+    """Print what publishing the wiki view did, as `name`: counts, never content."""
+    print(f"{name}: wrote {publish.written}, removed {publish.removed}")
 
 
 def _nightly(data_root: DataRoot) -> int:

@@ -119,6 +119,17 @@ class WikiStatus(_Model):
     waiting on the owner for. None until a run first counts them."""
 
 
+class ViewStatus(_Model):
+    """The wiki view: the folder of the owner's vault the host publishes the wiki into."""
+
+    last_published: AwareDatetime | None = None
+    """When a publish last succeeded, whether or not it had anything to write. None until the
+    first, and while no view is named."""
+    last_failure: Failure | None = None
+    """The most recent failed publish, kept after later successes. A failed publish leaves the
+    view as it was, and the next capture cycle tries again."""
+
+
 class NightlyStatus(_Model):
     running_since: AwareDatetime | None = None
     """When the nightly job now running started, or None when none is. While it runs it holds
@@ -142,6 +153,7 @@ class Status(_Model):
     """Each collected source's status, saved under its name (`gmail`, `obsidian`, ...)."""
     ingest: JobStatus = JobStatus()
     wiki: WikiStatus = WikiStatus()
+    view: ViewStatus = ViewStatus()
     backup: JobStatus = JobStatus()
     nightly: NightlyStatus = NightlyStatus()
     assistant_login: AssistantLogin | None = None

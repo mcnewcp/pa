@@ -58,6 +58,9 @@ BACKUP_PASSWORD_VARS = ("RESTIC_PASSWORD", "RESTIC_PASSWORD_FILE", "RESTIC_PASSW
 # often each source's watermark is expected to move (`PA_<SOURCE>_CADENCE_MINUTES`).
 VAULT_DIR_VAR = "PA_VAULT_DIR"
 VAULT_DAILY_NOTES_VAR = "PA_VAULT_DAILY_NOTES"
+# The wiki view: the one folder of the vault copy the host publishes the wiki into, relative to
+# the vault, such as Wiki. Unset, there is no view and nothing is published.
+VAULT_VIEW_VAR = "PA_VAULT_VIEW"
 # Gmail: the OAuth token `pa gmail auth` saves (Gmail is captured when it's set), and the OAuth
 # client from the owner's Cloud project that the consent needs. Both live in the owner's
 # configuration directory, readable only by them.
@@ -229,13 +232,24 @@ class VaultConfig:
 
 
 @dataclass(frozen=True)
+class ViewConfig:
+    """The wiki view: the one folder of the vault copy the PA writes (`pa_home.view`)."""
+
+    folder: Path
+    """The view's folder, in the vault copy."""
+
+
+@dataclass(frozen=True)
 class CaptureConfig:
-    """What the capture cycle collects, and how often each source is expected to move."""
+    """What the capture cycle collects, how often each source is expected to move, and where it
+    publishes the wiki view."""
 
     vault: VaultConfig | None
     """The vault copy, or None when the vault isn't captured."""
     cadences: Mapping[Source, timedelta]
     """Each collected source's expected cadence."""
+    view: ViewConfig | None = None
+    """The wiki view, or None when no view is named: nothing is published."""
     gmail_token: Path | None = None
     """Gmail's OAuth token, or None when Gmail isn't captured."""
     icloud_calendars: tuple[str, ...] = ()
@@ -476,9 +490,18 @@ def load_capture_config(environ: Mapping[str, str] = os.environ) -> CaptureConfi
     return CaptureConfig(
         vault=vault,
         cadences=cadences,
+        view=_view(environ, vault),
         gmail_token=gmail_token,
         icloud_calendars=load_icloud_calendars(environ, required=False),
     )
+
+
+def _view(environ: Mapping[str, str], vault: VaultConfig | None) -> ViewConfig | None:
+    """The wiki view `environ` names in the vault copy `vault`, or None when it names none."""
+    view = environ.get(VAULT_VIEW_VAR)
+    if view is None or vault is None:
+        return None
+    return ViewConfig(folder=vault.path / view)
 
 
 def load_icloud_calendars(
