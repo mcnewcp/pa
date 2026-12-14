@@ -5,11 +5,15 @@ One cycle, under the data root's lock:
 1. runs each collector. A collection that succeeds records a pending watermark for its source:
    the time it started. One that fails is recorded in the status, as a reason without
    content, and leaves its source's watermark where it was; the other collectors still run.
+   With a view named, one of them is the check-off collector, which reads the owner's marks
+   on the action items page as the last publish and their devices left it, and says how many
+   of its lines it ignored.
 2. ingests the whole inbox, whichever collector (or the chat capture) wrote it.
 3. publishes each pending watermark whose source's payloads have all landed, in L0 or in
    quarantine, and writes the status.
 4. publishes the wiki into the view's folder of the vault copy, when a view is named
-   (`pa_home.view`).
+   (`pa_home.view`). It comes last, so the action items page shows the marks the cycle just
+   landed in L0.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from pa_home.collectors import (
     read_state,
     write_state,
 )
+from pa_home.collectors.check_off import CheckOffCollector
 from pa_home.config import DataRoot, ViewConfig
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.lock import LockHeld, data_root_lock
@@ -63,6 +68,9 @@ class CycleOutcome:
     ingest_failure: str | None = None
     published: dict[Source, datetime] = field(default_factory=dict)
     """Each watermark this cycle published."""
+    ignored_lines: int | None = None
+    """How many lines of the action items page the check-off collector ignored; None when it
+    didn't read the page."""
     view: Publish | None = None
     """What publishing the wiki view did; None when no view is named."""
 
@@ -157,6 +165,8 @@ def run_capture_cycle(
         else:
             pending[source] = started
         outcome.collected[source] = inbox.written
+        if isinstance(collector, CheckOffCollector):
+            outcome.ignored_lines = collector.ignored
         sources[source] = current.model_copy(
             update={"last_attempt": started, "cadence": cadences[source]}
         )
@@ -191,9 +201,14 @@ def run_capture_cycle(
                 del pending[source]
         write_state(pending_file, PendingWatermarks(pending=pending))
 
+    check_offs = status.check_offs
+    if outcome.ignored_lines is not None:
+        check_offs = check_offs.model_copy(update={"ignored": outcome.ignored_lines})
     write_status(
         data_root.status,
-        status.model_copy(update={"sources": sources, "ingest": ingest_status}),
+        status.model_copy(
+            update={"sources": sources, "ingest": ingest_status, "check_offs": check_offs}
+        ),
         at=now(),
     )
     if view is not None:
