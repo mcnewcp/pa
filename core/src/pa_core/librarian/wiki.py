@@ -570,6 +570,21 @@ def pages(tree: Path) -> list[Page]:
     return found
 
 
+@dataclass(frozen=True)
+class WikiLoop:
+    """A loop, and the file of the wiki whose line it is."""
+
+    path: str
+    """The file's path in the wiki, such as `topics/pergola-build.md`."""
+    loop: Loop
+
+
+def read_loops(tree: Path) -> list[WikiLoop]:
+    """Every well-formed loop line in the wiki at `tree`, open and closed: each page's, by
+    folder, then slug, in the page's order."""
+    return [WikiLoop(page.path, loop) for page in pages(tree) for loop in page.loops]
+
+
 # Proposals
 
 PROPOSALS_TITLE = "# Proposals"

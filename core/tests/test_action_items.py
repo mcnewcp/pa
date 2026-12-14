@@ -1,0 +1,536 @@
+"""The action items page, through its one entry point: the wiki's loops in, the page's text
+and the published-items record out (#197).
+
+Loops are written as the wiki writes them and read by the wiki model. A test reads the page as
+the owner does in reading view, which hides each item's id, unless it is about the ids.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, timedelta
+
+import pytest
+
+from pa_core.action_items import (
+    ActionItems,
+    LoopReference,
+    PublishedItems,
+    Thresholds,
+    action_items_page,
+    find_item_id,
+)
+from pa_core.librarian.wiki import WikiLoop, parse_loop
+from pa_core.status import ActionItemCounts
+
+DAY = date(2026, 12, 5)
+"""The day of every publish here, a Saturday."""
+
+OPENING = (
+    "# Action items\n"
+    "\n"
+    "Tick an item's box when it's done. To add a note, indent a line under the item.\n"
+    "\n"
+    "Generated Dec 5.\n"
+)
+"""What every page opens with: how to mark an item, and the day it was generated."""
+
+
+def loops_on(page: str, *lines: str) -> list[WikiLoop]:
+    """The loops `lines` hold, as loop lines of the wiki's file at `page`."""
+    found = []
+    for line in lines:
+        loop = parse_loop(line)
+        assert loop is not None, line
+        found.append(WikiLoop(page, loop))
+    return found
+
+
+def due(days: int) -> str:
+    """The day `days` after the publish, as a loop line writes it."""
+    return (DAY + timedelta(days=days)).isoformat()
+
+
+def reading_view(text: str) -> str:
+    """The page as Obsidian's reading view shows it: no block ids."""
+    return re.sub(r" \^[0-9a-z-]+$", "", text, flags=re.MULTILINE)
+
+
+def test_an_open_loop_the_owner_owes_is_a_task_line_that_links_the_other_party():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        "- [ ] me → [[jordan-reyes]]: send the gate code · promised 2026-12-01 · due 2026-12-09 "
+        "[ep:gmail_0001]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert reading_view(page.text) == OPENING + (
+        "\n## Near term\n\n### Mine\n\n- [ ] Send the gate code · [[jordan-reyes]] · due Dec 9\n"
+    )
+
+
+def listed(text: str) -> dict[str, list[str]]:
+    """The page's task lines as reading view shows them, each without its `- `, under the
+    headings they stand under: `Near term / Mine`."""
+    found: dict[str, list[str]] = {}
+    group = heading = ""
+    for line in reading_view(text).splitlines():
+        if line.startswith("## "):
+            group = heading = line.removeprefix("## ")
+        elif line.startswith("### "):
+            heading = f"{group} / {line.removeprefix('### ')}"
+        elif line.startswith("- ["):
+            found.setdefault(heading, []).append(line.removeprefix("- "))
+    return found
+
+
+def owed(what: str, *, due_in: int | None = None, to: str = "[[jordan-reyes]]") -> str:
+    """A loop line the owner owes `to`, due `due_in` days after the publish, or undated."""
+    when = "" if due_in is None else f" · due {due(due_in)}"
+    return f"- [ ] me → {to}: {what} · promised 2026-11-20{when} [ep:gmail_0001]"
+
+
+def test_each_groups_boundary_days_land_where_the_thresholds_say():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        owed("due today", due_in=0),
+        owed("due in 7 days", due_in=7),
+        owed("due in 8 days", due_in=8),
+        owed("due in 60 days", due_in=60),
+        owed("due in 61 days", due_in=61),
+        owed("undated"),
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": [
+            "[ ] Due today · [[jordan-reyes]] · due Dec 5",
+            "[ ] Due in 7 days · [[jordan-reyes]] · due Dec 12",
+        ],
+        "Mid term / Mine": [
+            "[ ] Due in 8 days · [[jordan-reyes]] · due Dec 13",
+            "[ ] Due in 60 days · [[jordan-reyes]] · due Feb 3, 2027",
+        ],
+        "Long term / Mine": ["[ ] Due in 61 days · [[jordan-reyes]] · due Feb 4, 2027"],
+        "Unsure / Mine": ["[ ] Undated · [[jordan-reyes]]"],
+    }
+
+
+def test_changed_thresholds_move_the_boundaries():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        owed("due in 3 days", due_in=3),
+        owed("due in 4 days", due_in=4),
+        owed("due in 10 days", due_in=10),
+        owed("due in 11 days", due_in=11),
+    )
+
+    page = action_items_page(loops, day=DAY, thresholds=Thresholds(near_days=3, mid_days=10))
+
+    assert listed(page.text) == {
+        "Near term / Mine": ["[ ] Due in 3 days · [[jordan-reyes]] · due Dec 8"],
+        "Mid term / Mine": [
+            "[ ] Due in 4 days · [[jordan-reyes]] · due Dec 9",
+            "[ ] Due in 10 days · [[jordan-reyes]] · due Dec 15",
+        ],
+        "Long term / Mine": ["[ ] Due in 11 days · [[jordan-reyes]] · due Dec 16"],
+    }
+
+
+def test_items_are_in_order_of_their_dates_and_an_overdue_one_is_first_and_marked():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        owed("return the ladder", due_in=4),
+        owed("send the gate code", due_in=0),
+        owed("pay the deposit", due_in=-2),
+        owed("book the inspection", due_in=1),
+        owed("pay the surveyor", due_in=-399),
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": [
+            "[ ] **Overdue** · Pay the surveyor · [[jordan-reyes]] · due Nov 1, 2025",
+            "[ ] **Overdue** · Pay the deposit · [[jordan-reyes]] · due Dec 3",
+            "[ ] Send the gate code · [[jordan-reyes]] · due Dec 5",
+            "[ ] Book the inspection · [[jordan-reyes]] · due Dec 6",
+            "[ ] Return the ladder · [[jordan-reyes]] · due Dec 9",
+        ]
+    }
+
+
+def test_undated_items_are_in_the_order_they_were_opened():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        "- [ ] me → [[jordan-reyes]]: return the ladder · promised 2026-11-20 [ep:gmail_0001]",
+        "- [ ] me → [[jordan-reyes]]: lend the tile saw · promised 2026-10-02 [ep:gmail_0002]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Unsure / Mine": [
+            "[ ] Lend the tile saw · [[jordan-reyes]]",
+            "[ ] Return the ladder · [[jordan-reyes]]",
+        ]
+    }
+
+
+def test_each_group_lists_what_the_owner_owes_under_mine_before_what_they_wait_on():
+    loops = loops_on(
+        "orgs/pinecrest-dental.md",
+        "- [ ] [[pinecrest-dental]] → me: X-rays by email · promised 2026-12-01 · due 2026-12-08 "
+        "[ep:gmail_0001]",
+        "- [ ] me → [[pinecrest-dental]]: send the insurance card · asked 2026-12-01 · "
+        "due 2026-12-10 [ep:gmail_0002]",
+        "- [ ] [[pinecrest-dental]] → me: a refund for the crown · promised 2026-12-01 "
+        "[ep:gmail_0003]",
+        "- [ ] me → [[pinecrest-dental]]: book a cleaning · promised 2026-12-01 [ep:gmail_0004]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert reading_view(page.text) == OPENING + (
+        "\n"
+        "## Near term\n"
+        "\n"
+        "### Mine\n"
+        "\n"
+        "- [ ] Send the insurance card · [[pinecrest-dental]] · due Dec 10\n"
+        "\n"
+        "### Waiting on\n"
+        "\n"
+        "- [ ] [[pinecrest-dental]]: X-rays by email · due Dec 8\n"
+        "\n"
+        "## Unsure\n"
+        "\n"
+        "### Mine\n"
+        "\n"
+        "- [ ] Book a cleaning · [[pinecrest-dental]]\n"
+        "\n"
+        "### Waiting on\n"
+        "\n"
+        "- [ ] [[pinecrest-dental]]: A refund for the crown\n"
+    )
+
+
+def test_a_loop_between_two_others_is_waited_on_and_names_both():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        "- [ ] [[jordan-reyes]] → [[summit-roofing]]: the signed estimate · promised 2026-12-01 "
+        "· due 2026-12-03 [ep:gmail_0001]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Waiting on": [
+            "[ ] **Overdue** · [[jordan-reyes]] → [[summit-roofing]]: The signed estimate "
+            "· due Dec 3"
+        ]
+    }
+
+
+def test_a_loop_on_a_topics_page_also_links_the_topic_and_no_line_shows_a_citation():
+    loops = loops_on(
+        "topics/pergola-build.md",
+        "- [ ] me → [[jordan-reyes]]: send the gate code · promised 2026-12-01 · due 2026-12-09 "
+        "[ep:gmail_0001] [ep:obsidian_0002]",
+        "- [ ] [[summit-roofing]] → me: the flashing quote · asked 2026-12-01 · due 2026-12-09 "
+        "[ep:gmail_0003]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": [
+            "[ ] Send the gate code · [[jordan-reyes]] · [[pergola-build]] · due Dec 9"
+        ],
+        "Near term / Waiting on": [
+            "[ ] [[summit-roofing]]: The flashing quote · [[pergola-build]] · due Dec 9"
+        ],
+    }
+    assert "ep:" not in page.text
+    assert "gmail_0001" not in page.text
+
+
+def test_a_loop_the_owner_owes_themselves_is_under_mine_with_no_party_to_link():
+    loops = loops_on(
+        "topics/pergola-build.md",
+        "- [ ] me → me: stain the posts · promised 2026-12-01 · due 2026-12-09 [ep:obsidian_0001]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": ["[ ] Stain the posts · [[pergola-build]] · due Dec 9"]
+    }
+
+
+def closed(what: str, *, days_ago: int) -> str:
+    """A loop line the owner owed, closed `days_ago` days before the publish."""
+    return (
+        f"- [x] me → [[jordan-reyes]]: {what} · promised 2026-11-01 · due 2026-11-10 "
+        f"[ep:gmail_0001] · closed {due(-days_ago)} [ep:gmail_0009]"
+    )
+
+
+def test_the_closed_section_holds_what_closed_inside_the_window_latest_first():
+    loops = loops_on(
+        "topics/car.md",
+        closed("renew the car registration", days_ago=7),
+        closed("return the loaner", days_ago=0),
+        closed("pay the body shop", days_ago=8),
+        "- [x] [[ridgeline-auto]] → me: the title by mail · promised 2026-11-01 "
+        "[ep:gmail_0002] · closed 2026-12-04 [ep:gmail_0008]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert reading_view(page.text) == OPENING + (
+        "\n"
+        "## Closed in the last 7 days\n"
+        "\n"
+        "- [x] Return the loaner · [[jordan-reyes]] · [[car]] · closed Dec 5\n"
+        "- [x] [[ridgeline-auto]]: The title by mail · [[car]] · closed Dec 4\n"
+        "- [x] Renew the car registration · [[jordan-reyes]] · [[car]] · closed Nov 28\n"
+    )
+
+
+def test_the_closed_sections_length_is_a_threshold():
+    loops = loops_on(
+        "topics/car.md",
+        closed("return the loaner", days_ago=2),
+        closed("renew the car registration", days_ago=3),
+    )
+
+    page = action_items_page(loops, day=DAY, thresholds=Thresholds(closed_days=2))
+
+    assert listed(page.text) == {
+        "Closed in the last 2 days": [
+            "[x] Return the loaner · [[jordan-reyes]] · [[car]] · closed Dec 3"
+        ]
+    }
+
+
+def test_an_empty_wiki_gives_a_page_with_its_opening_and_no_items():
+    page = action_items_page([], day=DAY)
+
+    assert page.text == OPENING
+    assert page.published == PublishedItems()
+    assert page.counts == ActionItemCounts()
+
+
+def test_the_counts_are_of_open_items_by_group_and_of_the_overdue_ones():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        owed("pay the deposit", due_in=-2),
+        owed("pay the surveyor", due_in=-9),
+        owed("send the gate code", due_in=3),
+        owed("return the ladder", due_in=30),
+        owed("lend the tile saw", due_in=200),
+        owed("ask about the fence"),
+        "- [ ] [[jordan-reyes]] → me: the spare key · promised 2026-11-20 [ep:gmail_0002]",
+        closed("return the loaner", days_ago=1),
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert page.counts == ActionItemCounts(
+        near_term=3, mid_term=1, long_term=1, unsure=2, overdue=2
+    )
+
+
+# Ids, references and the published-items record
+
+
+def task_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("- [")]
+
+
+def test_every_item_ends_with_its_id_as_a_block_id_and_is_in_the_published_items_record():
+    loops = [
+        *loops_on(
+            "topics/pergola-build.md",
+            "- [ ] me → [[jordan-reyes]]: send the gate code · promised 2026-12-01 · "
+            "due 2026-12-09 [ep:gmail_0001] [ep:obsidian_0002]",
+            closed("return the loaner", days_ago=1),
+        ),
+        *loops_on(
+            "orgs/pinecrest-dental.md",
+            "- [ ] [[pinecrest-dental]] → me: X-rays by email · asked 2026-12-01 [ep:gmail_0003]",
+        ),
+    ]
+
+    page = action_items_page(loops, day=DAY)
+
+    gate_code, x_rays, loaner = task_lines(page.text)
+    ids = [line.rpartition(" ^")[2] for line in (gate_code, x_rays, loaner)]
+    assert all(re.fullmatch(r"[0-9a-f]{12}", item) for item in ids)
+    assert len(set(ids)) == 3
+    assert [find_item_id(line) for line in (gate_code, x_rays, loaner)] == ids
+    # An open item's reference names its loop: where it is, whose it is, and what opened it.
+    assert set(page.published.open) == set(ids[:2])
+    sent = page.published.open[ids[0]]
+    assert (sent.page, sent.owed_by, sent.owed_to, sent.episodes) == (
+        "topics/pergola-build.md",
+        "me",
+        "jordan-reyes",
+        ("gmail_0001", "obsidian_0002"),
+    )
+    assert sent.id == ids[0]
+    awaited = page.published.open[ids[1]]
+    assert (awaited.page, awaited.owed_by, awaited.owed_to, awaited.episodes) == (
+        "orgs/pinecrest-dental.md",
+        "pinecrest-dental",
+        "me",
+        ("gmail_0003",),
+    )
+    # A closed loop's line is the host's too, and takes no tick.
+    assert set(page.published.closed) == {ids[2]}
+    assert page.published.closed[ids[2]].owed_to == "jordan-reyes"
+
+
+def test_the_record_holds_a_digest_of_an_items_text_and_never_the_text():
+    loops = loops_on("people/jordan-reyes.md", owed("send the gate code", due_in=4))
+
+    page = action_items_page(loops, day=DAY)
+
+    record = json.dumps(page.published.to_json())
+    assert "gate" not in record
+    assert PublishedItems.from_json(json.loads(record)) == page.published
+    [reference] = page.published.open.values()
+    assert LoopReference.from_json(reference.to_json()) == reference
+
+
+def test_the_same_inputs_on_the_same_day_give_the_same_page_and_the_same_ids():
+    def loops() -> list[WikiLoop]:
+        return [
+            *loops_on("people/jordan-reyes.md", owed("send the gate code", due_in=4)),
+            *loops_on("topics/car.md", closed("return the loaner", days_ago=1)),
+        ]
+
+    first, second = action_items_page(loops(), day=DAY), action_items_page(loops(), day=DAY)
+
+    assert first == second
+    assert first.text == second.text
+
+
+def the_id(page: ActionItems) -> str:
+    """The id of the one open item `page` has."""
+    [item] = page.published.open
+    return item
+
+
+def test_a_loops_id_doesnt_change_when_another_loop_is_added_or_its_date_moves():
+    line = owed("send the gate code", due_in=4)
+    alone = action_items_page(loops_on("people/jordan-reyes.md", line), day=DAY)
+
+    among = action_items_page(
+        loops_on(
+            "people/jordan-reyes.md",
+            owed("book the inspection", due_in=1),
+            line,
+            owed("return the ladder", due_in=4),
+        ),
+        day=DAY,
+    )
+    moved = action_items_page(
+        loops_on("people/jordan-reyes.md", owed("send the gate code", due_in=40)), day=DAY
+    )
+    later = action_items_page(loops_on("people/jordan-reyes.md", line), day=DAY + timedelta(3))
+
+    assert the_id(alone) in among.published.open
+    assert len(among.published.open) == 3
+    assert the_id(moved) == the_id(alone)
+    assert the_id(later) == the_id(alone)
+
+
+@pytest.mark.parametrize(
+    ("page", "line"),
+    [
+        ("people/jordan-reyes.md", owed("send the gate key", due_in=4)),
+        ("topics/pergola-build.md", owed("send the gate code", due_in=4)),
+        ("people/jordan-reyes.md", owed("send the gate code", due_in=4, to="[[dana-reyes]]")),
+        (
+            "people/jordan-reyes.md",
+            "- [ ] [[jordan-reyes]] → me: send the gate code · promised 2026-11-20 · "
+            f"due {due(4)} [ep:gmail_0001]",
+        ),
+        (
+            "people/jordan-reyes.md",
+            owed("send the gate code", due_in=4).replace("gmail_0001", "gmail_0002"),
+        ),
+    ],
+    ids=["text", "page", "owed to", "owed by", "episodes"],
+)
+def test_a_loop_that_differs_in_any_part_of_its_reference_is_another_item(page: str, line: str):
+    one = action_items_page(
+        loops_on("people/jordan-reyes.md", owed("send the gate code", due_in=4)), day=DAY
+    )
+
+    other = action_items_page(loops_on(page, line), day=DAY)
+
+    assert the_id(other) != the_id(one)
+
+
+def test_a_loop_line_written_twice_is_one_item():
+    line = owed("send the gate code", due_in=4)
+
+    page = action_items_page(loops_on("people/jordan-reyes.md", line, line), day=DAY)
+
+    assert listed(page.text) == {
+        "Near term / Mine": ["[ ] Send the gate code · [[jordan-reyes]] · due Dec 9"]
+    }
+    assert page.counts.near_term == len(page.published.open) == 1
+
+
+def test_a_loop_the_wiki_holds_both_closed_and_open_is_listed_open():
+    still_open = "- [ ] me → [[jordan-reyes]]: return the loaner · promised 2026-11-01 "
+    still_open += "· due 2026-11-10 [ep:gmail_0001]"
+
+    page = action_items_page(
+        loops_on("topics/car.md", closed("return the loaner", days_ago=1), still_open), day=DAY
+    )
+
+    assert listed(page.text) == {
+        "Near term / Mine": [
+            "[ ] **Overdue** · Return the loaner · [[jordan-reyes]] · [[car]] · due Nov 10"
+        ]
+    }
+    assert not page.published.closed
+
+
+def test_an_items_id_is_found_wherever_a_device_left_it_on_the_line():
+    page = action_items_page(
+        loops_on("people/jordan-reyes.md", owed("send the gate code", due_in=4)), day=DAY
+    )
+    [line] = task_lines(page.text)
+    item = the_id(page)
+    start, _, _ = line.rpartition(" ^")
+
+    assert find_item_id(line) == item
+    assert find_item_id(line.replace("- [ ]", "- [x]") + " ✅ 2026-12-06") == item
+    assert find_item_id(f"- [x] ^{item} {start.removeprefix('- [ ] ')}") == item
+    assert find_item_id(start) is None
+    assert find_item_id("- [ ] Something typed on the page") is None
+
+
+def test_text_that_reads_as_an_id_is_never_taken_for_the_items_own():
+    other = the_id(
+        action_items_page(
+            loops_on("people/jordan-reyes.md", owed("return the ladder", due_in=4)), day=DAY
+        )
+    )
+    loops = loops_on("people/jordan-reyes.md", owed(f"send the gate code ^{other} today", due_in=4))
+
+    page = action_items_page(loops, day=DAY)
+
+    [line] = task_lines(page.text)
+    assert find_item_id(line) == the_id(page) != other
+    # It still reads as it was written: Markdown shows an escaped caret as a caret.
+    assert f"Send the gate code \\^{other} today" in line
