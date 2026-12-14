@@ -35,6 +35,13 @@ WIKI = {
 """A wiki's files, by their paths in its tree."""
 
 
+def as_published(files: dict[str, str]) -> dict[str, str]:
+    """`files`, which link no page but Jordan's, as a view's folder named `Wiki` holds them:
+    that link carries the folder's path (#196)."""
+    link = "[[Wiki/people/jordan-reyes|jordan-reyes]]"
+    return {name: text.replace("[[jordan-reyes]]", link) for name, text in files.items()}
+
+
 @pytest.fixture
 def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "pa-data"
@@ -108,7 +115,7 @@ def test_a_capture_cycle_publishes_the_wiki_and_a_second_cycle_writes_nothing(
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == WIKI
+    assert files_in(view) == as_published(WIKI)
     assert "capture: view: wrote 5, removed 0" in capsys.readouterr().out
     written = stamps(view)
 
@@ -147,7 +154,7 @@ def test_what_an_interrupted_publish_left_is_cleared_by_the_next(data_root: Path
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == WIKI
+    assert files_in(view) == as_published(WIKI)
     assert not (view / ".pa-publish").exists()
 
 
@@ -169,7 +176,7 @@ def test_the_folder_holds_what_the_wiki_has_and_nothing_else(
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == {**dropped, ".DS_Store": "a device's own\n"}
+    assert files_in(view) == {**as_published(dropped), ".DS_Store": "a device's own\n"}
     assert sorted(path.name for path in view.iterdir() if path.is_dir()) == ["days", "people"]
     assert "capture: view: wrote 1, removed 3" in capsys.readouterr().out
 
@@ -229,7 +236,7 @@ def test_a_publish_copies_and_never_follows_a_link(data_root: Path, vault: Path,
     assert main(["capture"]) == 0
 
     assert outside(vault, view) == copy
-    assert files_in(view) == WIKI
+    assert files_in(view) == as_published(WIKI)
     published = [path for path in view.rglob("*")]
     assert not any(path.is_symlink() for path in published)
     wiki_inodes = {inode for inode, _ in stamps(data_root / "wiki").values()}
@@ -249,7 +256,7 @@ def test_only_the_files_of_the_wikis_layout_are_published(data_root: Path, vault
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == WIKI
+    assert files_in(view) == as_published(WIKI)
 
 
 def test_with_no_view_named_a_cycle_publishes_nothing_and_records_no_failure(
@@ -312,7 +319,7 @@ def test_a_failed_publish_leaves_the_folder_as_it_was_and_the_next_cycle_publish
     view.chmod(0o700)
     assert main(["capture"]) == 0
 
-    assert files_in(view) == LATER
+    assert files_in(view) == as_published(LATER)
     after = view_status(data_root)
     assert after.last_published is not None and after.last_published > recorded.last_failure.at
     assert after.last_failure == recorded.last_failure
@@ -530,7 +537,7 @@ def test_pa_view_publish_publishes_once_by_hand(
 
     assert main(["view", "publish"]) == 0
 
-    assert files_in(view) == WIKI
+    assert files_in(view) == as_published(WIKI)
     assert capsys.readouterr().out == "view publish: wrote 5, removed 0\n"
     assert view_status(data_root).last_published is not None
     # It publishes and does nothing else: no cycle ran.
@@ -569,3 +576,138 @@ def test_pa_view_publish_that_fails_says_why_and_records_it(
     assert "pa: view publish: publish failed: the wiki is missing" in capsys.readouterr().err
     failure = view_status(data_root).last_failure
     assert failure is not None and failure.reason == "the wiki is missing"
+
+
+# What a publish changes in a file (#196): links carry the folder's path, and text is inert.
+
+
+def publish(data_root: Path, files: dict[str, str]) -> None:
+    """Publish a wiki that holds `files` beside the pages every test here links."""
+    write_wiki(data_root, {**WIKI, **files})
+    assert main(["view", "publish"]) == 0
+
+
+def test_a_link_to_a_page_points_at_its_file_in_the_views_folder_and_reads_the_same(
+    data_root: Path, view: Path
+):
+    publish(data_root, {"days/2026-10-06.md": "- [[jordan-reyes]] called [ep:obsidian_0002]\n"})
+
+    assert (view / "days" / "2026-10-06.md").read_text() == (
+        "- [[Wiki/people/jordan-reyes|jordan-reyes]] called [ep:obsidian_0002]\n"
+    )
+
+
+PAGE = "# Pergola build\n\n## Notes\n"
+"""How the page that `published_text` publishes starts."""
+
+
+def published_text(data_root: Path, view: Path, written: str) -> str:
+    """What a publish makes of `written`, as the free-form text of a page."""
+    publish(data_root, {"topics/pergola-build.md": PAGE + written + "\n"})
+    text = (view / "topics" / "pergola-build.md").read_text()
+    assert text.startswith(PAGE) and text.endswith("\n")
+    return text.removeprefix(PAGE).removesuffix("\n")
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        # Shown text stays what it was.
+        ("[[jordan-reyes|Jordan]] called", "[[Wiki/people/jordan-reyes|Jordan]] called"),
+        ("see [[pergola-build]]", "see [[Wiki/topics/pergola-build|pergola-build]]"),
+        # A day log, named for its day as the owner's daily notes are.
+        ("on [[2026-10-05]]", "on [[Wiki/days/2026-10-05|2026-10-05]]"),
+        ("on [[days/2026-10-05]]", "on [[Wiki/days/2026-10-05|days/2026-10-05]]"),
+        ("see [[people/jordan-reyes]]", "see [[Wiki/people/jordan-reyes|people/jordan-reyes]]"),
+        # The files at the wiki's root.
+        ("in [[proposals]]", "in [[Wiki/proposals|proposals]]"),
+        ("the [[index]]", "the [[Wiki/index|index]]"),
+        # A heading or a block of a page, shown as Obsidian shows it.
+        (
+            "[[jordan-reyes#Current state]]",
+            "[[Wiki/people/jordan-reyes#Current state|jordan-reyes > Current state]]",
+        ),
+        ("[[jordan-reyes#^b1|that]]", "[[Wiki/people/jordan-reyes#^b1|that]]"),
+        # A heading of the file itself names no other note.
+        ("see [[#Notes]]", "see [[#Notes]]"),
+        # Two on a line, and one beside a citation.
+        (
+            "[[jordan-reyes]] on [[pergola-build]] [ep:gmail_0003]",
+            "[[Wiki/people/jordan-reyes|jordan-reyes]] on "
+            "[[Wiki/topics/pergola-build|pergola-build]] [ep:gmail_0003]",
+        ),
+    ],
+)
+def test_every_kind_of_link_carries_the_folders_path_and_shows_what_it_showed(
+    data_root: Path, view: Path, written: str, expected: str
+):
+    assert published_text(data_root, view, written) == expected
+
+
+def targets(text: str) -> list[str]:
+    """The note each link in `text` names, before any heading or shown text."""
+    return re.findall(r"(?<!\\)\[\[([^\]|#]+)[^\]]*\]\]", text)
+
+
+def opened(vault: Path, target: str) -> Path | None:
+    """The note a link to `target` opens, as Obsidian resolves one: the note at that path from
+    the vault's root, or else the note that path ends the path of, the nearest to the root."""
+    notes = {
+        note.relative_to(vault).with_suffix("").as_posix(): note for note in vault.rglob("*.md")
+    }
+    matches = [path for path in notes if path == target or path.endswith(f"/{target}")]
+    return notes[min(matches, key=len)] if matches else None
+
+
+def test_a_note_of_the_owners_that_shares_a_name_is_never_what_a_published_link_opens(
+    data_root: Path, vault: Path, view: Path
+):
+    # Notes of the owner's own: one named as a page's slug is, a daily note for a day that has
+    # a day log, and one named as a slug with no page is.
+    (vault / "jordan-reyes.md").write_text("# My notes on Jordan\n")
+    (vault / "Daily" / "2026-10-05.md").write_text("## Plans\nCall the roofer.\n")
+    (vault / "shipping-updates.md").write_text("# Parcels\n")
+    written = "[[jordan-reyes]] wrote on [[2026-10-05]] about [[shipping-updates]]"
+    # As the wiki writes them, each link would open the owner's note.
+    assert [opened(vault, target) for target in targets(written)] == [
+        vault / "jordan-reyes.md",
+        vault / "Daily" / "2026-10-05.md",
+        vault / "shipping-updates.md",
+    ]
+
+    text = published_text(data_root, view, written)
+
+    assert [opened(vault, target) for target in targets(text)] == [
+        view / "people" / "jordan-reyes.md",
+        view / "days" / "2026-10-05.md",
+        None,
+    ]
+    # The slug with no page still names a path in the folder, which no note of theirs is at.
+    assert text.endswith("about [[Wiki/shipping-updates|shipping-updates]]")
+
+
+def test_a_link_to_a_day_with_no_day_log_points_among_the_folders_day_logs(
+    data_root: Path, vault: Path, view: Path
+):
+    (vault / "Daily" / "2031-01-01.md").write_text("## Plans\nNew year.\n")
+
+    text = published_text(data_root, view, "due [[2031-01-01]]")
+
+    assert text == "due [[Wiki/days/2031-01-01|2031-01-01]]"
+    assert opened(vault, "Wiki/days/2031-01-01") is None
+
+
+@pytest.mark.parametrize("named", ["PA wiki", "Areas/PA wiki"])
+def test_a_folder_named_with_a_space_or_in_another_folder_gives_links_that_resolve(
+    data_root: Path, vault: Path, monkeypatch: pytest.MonkeyPatch, named: str
+):
+    (vault / named).mkdir(parents=True)
+    monkeypatch.setenv("PA_VAULT_VIEW", named)
+    (vault / "jordan-reyes.md").write_text("# My notes on Jordan\n")
+
+    publish(data_root, {"days/2026-10-06.md": "- [[jordan-reyes]] called [ep:obsidian_0002]\n"})
+
+    text = (vault / named / "days" / "2026-10-06.md").read_text()
+    assert text == f"- [[{named}/people/jordan-reyes|jordan-reyes]] called [ep:obsidian_0002]\n"
+    [target] = targets(text)
+    assert opened(vault, target) == vault / named / "people" / "jordan-reyes.md"

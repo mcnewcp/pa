@@ -36,6 +36,7 @@ from pa_core.librarian.wiki import (
 )
 from pa_core.status import Failure, read_status, write_status
 from pa_home.config import DataRoot, ViewConfig
+from pa_home.view_text import published_text
 
 STAGING = ".pa-publish"
 """The hidden directory of the view's folder a publish writes its files under before it renames
@@ -65,7 +66,7 @@ def publish_view(data_root: DataRoot, view: ViewConfig, *, now: Callable[[], dat
     next publish tries again."""
     started = now()
     try:
-        done = _mirror(_folder(view), _wiki_files(data_root.wiki))
+        done = _mirror(_folder(view), _published(_wiki_files(data_root.wiki), view.path))
     except Exception as error:
         done = Publish(failure=_failure_reason(error))
     status = read_status(data_root.status)
@@ -118,6 +119,15 @@ def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
         name: (tree / name).read_bytes()
         for name in names
         if (tree / name).is_file() and not (tree / name).is_symlink()
+    }
+
+
+def _published(files: Mapping[PurePosixPath, bytes], path: str) -> dict[PurePosixPath, bytes]:
+    """`files` as the view's folder at `path` in the vault holds them: each file's text with
+    the two changes a publish makes (`published_text`)."""
+    return {
+        name: published_text(data.decode(errors="replace"), folder=path, files=files).encode()
+        for name, data in files.items()
     }
 
 
