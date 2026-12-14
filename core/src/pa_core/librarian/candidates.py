@@ -39,9 +39,9 @@ only so many (`CANDIDATE_CAP`, unless configured) and the rest wait for the next
    judged before it, and leaving one for the next run costs only the index's order.
 5. Unengaged pages. Whether one may be retired depends on its loops and on whether it is
    another page's duplicate, all judged before it.
-6. What only opens a loop or dates one, after every kind that can close a loop: all those
-   above. A daily note's tasks: the backlog of notes takes what the cap leaves, so it never
-   keeps a run from what is wrong with the wiki as it stands.
+6. A daily note's tasks. A kind that only opens a loop, or dates one, comes after every kind
+   that can close one, which is all of those above. So the backlog of notes takes what the
+   cap leaves, and never keeps a run from what is wrong with the wiki as it stands.
 
 Days after the run's own date never count. Day logs exist for them wherever a calendar event
 is booked ahead, and what hasn't happened yet has left no page behind.
@@ -390,8 +390,8 @@ def _held_back(history: DreamingHistory, open_ids: Collection[str]) -> set[Ident
     A dismissed candidate is held back for `DISMISSAL_DAYS`, or until one of its pages
     changes: until a page's content differs from what the run that dismissed it committed,
     whoever changed it (a librarian run, a later dreaming run, the host rewriting a link in it,
-    the owner by hand). A candidate about no page (a slug without one, a marker in a day log)
-    waits out the days. A candidate dismissed for lack of room (`no_room`) isn't held back
+    the owner by hand). A candidate about no page (a slug without one, a marker in a day log,
+    a daily note) waits out the days. A candidate dismissed for lack of room (`no_room`) isn't held back
     at all.
     """
     held: set[Identity] = set()
