@@ -15,11 +15,14 @@ import pytest
 
 from pa_core.action_items import (
     ActionItems,
+    CheckOff,
     LoopReference,
+    Mark,
     PublishedItems,
     Thresholds,
     action_items_page,
     find_item_id,
+    read_marks,
 )
 from pa_core.librarian.wiki import WikiLoop, parse_loop
 from pa_core.status import ActionItemCounts
@@ -657,3 +660,129 @@ def test_text_that_reads_as_an_id_is_never_taken_for_the_items_own():
     assert find_item_id(line) == the_id(page) != other
     # It still reads as it was written: Markdown shows an escaped caret as a caret.
     assert f"Send the gate code \\^{other} today" in line
+
+
+# The owner's marks (#199)
+
+
+def test_an_item_the_owner_ticked_is_checked_in_place_with_their_note_under_it():
+    loops = loops_on(
+        "people/jordan-reyes.md",
+        owed("send the gate code", due_in=4),
+        owed("return the ladder", due_in=5),
+    )
+    unmarked = action_items_page(loops, day=DAY)
+    gate_code, _ = unmarked.published.open.values()
+    mark = CheckOff(gate_code, ticked=True, note="sent by text\nJordan has it")
+
+    page = action_items_page(loops, [mark], day=DAY)
+
+    assert reading_view(page.text) == OPENING + (
+        "\n## Near term\n\n### Mine\n\n"
+        "- [x] Send the gate code · [[jordan-reyes]] · due Dec 9\n"
+        "    - sent by text\n"
+        "    - Jordan has it\n"
+        "- [ ] Return the ladder · [[jordan-reyes]] · due Dec 10\n"
+    )
+    # A ticked item is still open: it keeps its id, its place in the record and its count.
+    assert (page.published, page.counts) == (unmarked.published, unmarked.counts)
+
+
+def test_a_note_is_written_a_line_at_a_time_without_the_markers_a_device_starts_a_line_with():
+    loops = loops_on("people/jordan-reyes.md", owed("send the gate code", due_in=4))
+    [gate_code] = action_items_page(loops, day=DAY).published.open.values()
+    note = "- [ ] sent by text\n\n\t* Jordan has it  \n- \n[x] - done"
+
+    page = action_items_page(loops, [CheckOff(gate_code, ticked=False, note=note)], day=DAY)
+
+    assert reading_view(page.text).endswith(
+        "- [ ] Send the gate code · [[jordan-reyes]] · due Dec 9\n"
+        "    - sent by text\n"
+        "    - Jordan has it\n"
+        "    - done\n"
+    )
+
+
+def marked_page() -> tuple[ActionItems, str, str, str]:
+    """A page with an item in every group and a closed one, the gate code ticked with a note
+    and the closed loaner noted, and the ids of the gate code, the ladder and the loaner."""
+    loops = [
+        *loops_on(
+            "people/jordan-reyes.md",
+            owed("send the gate code", due_in=4),
+            owed("return the ladder", due_in=30),
+            owed("plan the reunion", due_in=90),
+            owed("find the photo"),
+            "- [ ] [[jordan-reyes]] → me: the spare key · promised 2026-11-20 [ep:gmail_0001]",
+        ),
+        *loops_on("topics/car.md", closed("return the loaner", days_ago=1)),
+    ]
+    unmarked = action_items_page(loops, day=DAY)
+    gate_code, ladder = list(unmarked.published.open)[:2]
+    [loaner] = unmarked.published.closed
+    marks = [
+        CheckOff(
+            unmarked.published.open[gate_code], ticked=True, note="sent by text\nJordan has it"
+        ),
+        CheckOff(unmarked.published.closed[loaner], ticked=True, note="dropped at the dealer"),
+    ]
+    return action_items_page(loops, marks, day=DAY), gate_code, ladder, loaner
+
+
+def test_a_page_reads_back_the_marks_it_was_written_with_and_holds_nothing_to_ignore():
+    page, gate_code, ladder, _ = marked_page()
+
+    found = read_marks(page.text, page.published)
+
+    # Every open item is read, marked or not. The closed one is the host's, note and all.
+    assert reading_view(page.text).endswith(
+        "- [x] Return the loaner · [[jordan-reyes]] · [[car]] · closed Dec 4\n"
+        "    - dropped at the dealer\n"
+    )
+    assert len(found.marks) == len(page.published.open) == 5
+    assert found.marks[gate_code] == Mark(ticked=True, note="sent by text\nJordan has it")
+    assert found.marks[ladder] == Mark()
+    assert [mark for mark in found.marks.values() if mark != Mark()] == [found.marks[gate_code]]
+    assert found.ignored == 0
+
+
+def test_a_line_that_holds_an_id_is_never_a_note_however_a_device_indented_it():
+    page, gate_code, ladder, _ = marked_page()
+    # The ladder's line, indented under the gate code's as a slip of the thumb does it, and a
+    # line with an id nobody published: an item's text, which may derive from mail.
+    slipped = page.text.replace("- [ ] Return the ladder", "\t- [x] Return the ladder")
+    slipped = slipped.replace(
+        "    - Jordan has it\n", "    - Jordan has it\n    - Wire the money ^0123456789ab\n"
+    )
+
+    found = read_marks(slipped, page.published)
+
+    assert found.marks[gate_code] == Mark(ticked=True, note="sent by text\nJordan has it")
+    assert found.marks[ladder] == Mark(ticked=True)
+    assert found.ignored == 1
+    assert not any("ladder" in mark.note or "Wire" in mark.note for mark in found.marks.values())
+
+
+def test_an_item_a_merge_left_twice_is_ticked_if_either_line_is_and_keeps_both_notes():
+    page, gate_code, _, _ = marked_page()
+    [line] = [line for line in page.text.splitlines() if find_item_id(line) == gate_code]
+    again = f"{line.replace('- [x]', '- [ ]')}\n    - sent by text\n    - and by email\n"
+
+    found = read_marks(page.text + again, page.published)
+
+    assert found.marks[gate_code] == Mark(
+        ticked=True, note="sent by text\nJordan has it\nand by email"
+    )
+    assert found.ignored == 0
+
+
+def test_an_items_line_left_with_no_box_gives_no_mark_and_is_counted():
+    page, gate_code, _, _ = marked_page()
+
+    found = read_marks(
+        page.text.replace("- [x] Send the gate code", "Send the gate code"), page.published
+    )
+
+    assert gate_code not in found.marks
+    # Its line, and the two lines of its note, which are now under no item.
+    assert found.ignored == 3

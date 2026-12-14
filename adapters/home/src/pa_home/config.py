@@ -76,8 +76,9 @@ GMAIL_TOKEN_VAR = "PA_GMAIL_TOKEN"
 GMAIL_CLIENT_VAR = "PA_GMAIL_CLIENT"
 DEFAULT_CADENCE = timedelta(minutes=15)
 """A capture cycle runs every 15 minutes, so each source's watermark moves that often."""
-COLLECTED_SOURCES = (Source.GMAIL, Source.ICLOUD_CALENDAR, Source.OBSIDIAN)
-"""The sources a collector captures. Chat is captured by the assistant's hook instead."""
+COLLECTED_SOURCES = (Source.GMAIL, Source.ICLOUD_CALENDAR, Source.OBSIDIAN, Source.ACTION_ITEMS)
+"""The sources a collector captures. Chat is captured by the assistant's hook instead. The
+action items page is collected when a view is named: it is a page of the view."""
 # iCloud Calendar over CalDAV: the Apple ID, the file holding its app-specific password, and
 # the calendars to capture, by display name (iCloud Calendar is captured when they're set).
 ICLOUD_USERNAME_VAR = "PA_ICLOUD_USERNAME"

@@ -237,7 +237,7 @@ def test_a_frozen_corpus_run_gives_the_agent_a_status_with_every_watermark_at_th
     run_eval(CORPUS, eval_set.only("hotel-block-deadline"), agent, ScriptedJudge({}))
 
     status, modes = agent.seen["hotel-block-deadline"]
-    assert set(status.sources) == {"gmail", "icloud_calendar", "obsidian"}
+    assert set(status.sources) == {"gmail", "icloud_calendar", "obsidian", "action_items"}
     for source in status.sources.values():
         assert source.watermark == eval_set.as_of
         assert source.cadence == timedelta(minutes=15)
