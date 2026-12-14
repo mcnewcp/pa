@@ -374,6 +374,18 @@ def test_an_estimated_item_reads_about_its_day_in_the_group_its_estimate_falls_i
     }
 
 
+def test_an_own_task_with_an_estimate_reads_about_its_day_under_mine():
+    loops = loops_on(
+        "own-tasks.md",
+        "- [ ] me → me: clean the gutters · promised 2026-12-05 · due ~2026-12-12 "
+        "[ep:obsidian_0001]",
+    )
+
+    page = action_items_page(loops, day=DAY)
+
+    assert listed(page.text) == {"Near term / Mine": ["[ ] Clean the gutters · about Dec 12"]}
+
+
 def test_an_item_whose_estimate_has_passed_is_at_the_top_of_near_term_and_not_called_overdue():
     loops = loops_on(
         "people/jordan-reyes.md",
