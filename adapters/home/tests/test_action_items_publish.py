@@ -349,7 +349,9 @@ def test_the_status_gains_the_counts_and_a_failed_publish_keeps_them(
 
     cycle(data_root, view)
 
-    counts = ActionItemCounts(near_term=2, mid_term=0, long_term=0, unsure=1, overdue=1)
+    counts = ActionItemCounts(
+        near_term=2, mid_term=0, long_term=0, unsure=1, overdue=1, given=2, estimated=0
+    )
     assert read_status(data_root.status).view.action_items == counts
 
     (data_root.wiki / "index.md").unlink()
@@ -371,6 +373,13 @@ def test_pa_status_shows_the_counts_without_content(
         "due 2999-01-01 [ep:gmail_0002]",
         "- [ ] me → [[summit-roofing]]: pick a shingle color · promised 2020-01-02 [ep:gmail_0003]",
         "- [ ] [[summit-roofing]] → me: a call back · asked 2020-01-02 [ep:gmail_0004]",
+        # Estimates: one long passed, which is overdue by nothing, and two far ahead.
+        "- [ ] me → [[summit-roofing]]: clear the gutters · promised 2020-01-02 · "
+        "due ~2020-01-20 [ep:gmail_0005]",
+        "- [ ] me → [[summit-roofing]]: reseal the flashing · promised 2020-01-02 · "
+        "due ~2999-01-01 [ep:gmail_0006]",
+        "- [ ] [[summit-roofing]] → me: the ten-year inspection · promised 2020-01-02 · "
+        "due ~2999-01-01 [ep:gmail_0007]",
     ]
     summit = frontmatter("organization") + page("Summit Roofing", *loops)
     write_wiki(data_root, {"index.md": "# Index\n", "orgs/summit-roofing.md": summit})
@@ -383,14 +392,19 @@ def test_pa_status_shows_the_counts_without_content(
 
     output = capsys.readouterr()
     [line] = [line for line in output.out.splitlines() if line.startswith("action items:")]
-    assert line == "action items: near term 1 (1 overdue), mid term 0, long term 1, unsure 2"
+    assert line == "action items: near term 2 (1 overdue), mid term 0, long term 3, unsure 2"
+    # How the open loops are dated: by a date someone gave, by an estimate, or not at all.
+    [dates] = [line for line in output.out.splitlines() if line.startswith("due dates:")]
+    assert dates == "due dates: given 2, estimated 3, neither 2"
     status = data_root.status.read_text()
     assert json.loads(status)["view"]["action_items"] == {
-        "near_term": 1,
+        "near_term": 2,
         "mid_term": 0,
-        "long_term": 1,
+        "long_term": 3,
         "unsure": 2,
         "overdue": 1,
+        "given": 2,
+        "estimated": 3,
     }
     for text in (output.out, output.err, status):
         assert "Bellwether" not in text and "summit" not in text and "gmail_000" not in text
