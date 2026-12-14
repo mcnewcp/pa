@@ -133,7 +133,7 @@ So a line starting with a date is a current decision, and a line starting `- ~~`
 Something owed by one party to another:
 
 ```
-- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD] [ep:<id>]
+- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD | · due ~YYYY-MM-DD] [ep:<id>]
 ```
 
 - Each party is `me` or one link. Both parties may be `me`: an own task (see Own tasks).
@@ -144,16 +144,24 @@ Something owed by one party to another:
 - `asked` means the party owed asked for it; `promised` means the party owing promised it. A
   wait nobody promised in words ("X-rays are emailed within a week") is a loop too, promised
   by whoever said it, and its `<what>` ends with `(implied)`, as below.
-- The date after `asked` or `promised` is the day the loop opened. `due` is there only when a
-  date was given, or follows from one ("within a week" is due seven days later).
+- The date after `asked` or `promised` is the day the loop opened.
+- `due` is a given date: one someone gave, or one that follows from what was said ("within a
+  week" is due seven days later). A loop is overdue once its given date has passed.
+- `due ~` is an estimated due date: the librarian's reading of when the thing will need
+  doing, written when no date was given. It is a reading, not a deadline, so no loop is
+  overdue by an estimate. It cites nothing of its own, unless the owner gave the horizon in
+  chat ("that one is long term"), when the chat's citation joins the line's.
+- A loop has a given date, an estimate, or neither, never both. A loop with neither is one
+  the episodes gave nothing to place by. A given date replaces an estimate.
 - `<what>` holds no ` · `.
 
 ```
 - [ ] [[pinecrest-dental]] → me: X-rays by email (implied) · promised 2026-10-01 · due 2026-10-08 [ep:obsidian_5555555555555555]
+- [ ] me → [[summit-roofing]]: book the gutter cleaning · promised 2026-12-05 · due ~2026-12-12 [ep:obsidian_9999999999999999]
 ```
 
 A closed loop stays in place, checked, with the day it closed and the episode that settled
-it; it keeps its opening citation:
+it; it keeps its opening citation, and its due date or estimate:
 
 ```
 - [x] [[pinecrest-dental]] → me: email the X-rays · promised 2026-10-01 · due 2026-10-08 [ep:gmail_3333333333333333] · closed 2026-10-04 [ep:gmail_4444444444444444]
@@ -306,7 +314,9 @@ pattern looks, to count those too.
 | every own task, open or closed | `^- \[[ x]\] me → me: ` | `people/ orgs/ topics/ own-tasks.md` |
 | waits nobody promised in words | `^- \[ \] .*\(implied\) · ` | `people/ orgs/ topics/` |
 | every open loop, or every closed one | `^- \[ \] `, `^- \[x\] ` | `people/ orgs/ topics/` |
-| loops with a due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/` |
+| open loops with a given due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/` |
+| open loops with an estimated due date (never overdue) | `^- \[ \] .*· due ~[0-9-]{10} ` | `people/ orgs/ topics/` |
+| open loops with no due date, given or estimated | `^- \[ \] .*ed [0-9-]{10} \[ep:` | `people/ orgs/ topics/` |
 | decisions still only proposed | `^- [0-9-]{10} · [^:]+: proposed ` | `topics/` |
 | what the librarian is waiting on the owner for | `^- \[ \] P[0-9]+ · ` | `proposals.md` |
 | what the owner has answered, and how | `^- \[x\] P[0-9]+ · ` | `proposals-answered.md` |
