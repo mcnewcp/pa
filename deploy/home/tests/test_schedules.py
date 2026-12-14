@@ -386,6 +386,15 @@ def test_a_views_folder_systemd_couldnt_be_given_exactly_is_refused(home: Path, 
     )
 
 
+@pytest.mark.parametrize("view", ["Wiki #1", "Wiki^", "PA|Wiki", "Notes/[Wiki]"])
+def test_a_views_folder_a_link_couldnt_name_is_refused(home: Path, view: str):
+    """Every published link names its file by the folder's path (#196), and Obsidian reads
+    each of these characters in a link. `pa` refuses the same names."""
+    name_a_view(home, view)
+
+    assert "holds a character a link can't (# ^ | [ ])" in refusal("pa-capture.service", home)
+
+
 @pytest.mark.parametrize("unit", UNITS)
 def test_a_refused_views_folder_is_never_printed(home: Path, unit: str):
     """The folder's name is the owner's, and what a script says of it can reach an issue."""

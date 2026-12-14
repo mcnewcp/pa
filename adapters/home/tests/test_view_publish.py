@@ -416,6 +416,11 @@ def test_a_views_folder_that_is_a_link_is_never_written_through(
         ("Daily", 'Wi"ki', "holds a quote, a backslash or a control character"),
         ("Daily", "Wi\\ki", "holds a quote, a backslash or a control character"),
         ("Daily", "Wi\tki", "holds a quote, a backslash or a control character"),
+        # What a link to a file in the folder couldn't carry (#196): Obsidian reads each in a link.
+        ("Daily", "Wiki #1", "holds a character a link can't (# ^ | [ ])"),
+        ("Daily", "Wiki^", "holds a character a link can't (# ^ | [ ])"),
+        ("Daily", "PA|Wiki", "holds a character a link can't (# ^ | [ ])"),
+        ("Daily", "Notes/[Wiki]", "holds a character a link can't (# ^ | [ ])"),
     ],
 )
 def test_a_views_folder_that_wont_do_is_refused_as_configuration(
@@ -622,12 +627,18 @@ def published_text(data_root: Path, view: Path, written: str) -> str:
         # The files at the wiki's root.
         ("in [[proposals]]", "in [[Wiki/proposals|proposals]]"),
         ("the [[index]]", "the [[Wiki/index|index]]"),
+        # As the index lists a page.
+        (
+            "- [[jordan-reyes]]: A neighbor.",
+            "- [[Wiki/people/jordan-reyes|jordan-reyes]]: A neighbor.",
+        ),
         # A heading or a block of a page, shown as Obsidian shows it.
         (
             "[[jordan-reyes#Current state]]",
             "[[Wiki/people/jordan-reyes#Current state|jordan-reyes > Current state]]",
         ),
         ("[[jordan-reyes#^b1|that]]", "[[Wiki/people/jordan-reyes#^b1|that]]"),
+        ("[[jordan-reyes|the #1 neighbor]]", "[[Wiki/people/jordan-reyes|the #1 neighbor]]"),
         # A heading of the file itself names no other note.
         ("see [[#Notes]]", "see [[#Notes]]"),
         # Two on a line, and one beside a citation.
@@ -711,3 +722,337 @@ def test_a_folder_named_with_a_space_or_in_another_folder_gives_links_that_resol
     assert text == f"- [[{named}/people/jordan-reyes|jordan-reyes]] called [ep:obsidian_0002]\n"
     [target] = targets(text)
     assert opened(vault, target) == vault / named / "people" / "jordan-reyes.md"
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("```dataview\nTABLE file.name\n```", "```\nTABLE file.name\n```"),
+        ("~~~tasks\nnot done\n~~~", "~~~\nnot done\n~~~"),
+        ("````dataviewjs\ndv.pages()\n````", "````\ndv.pages()\n````"),
+        ("``` query  \nfile:Recipes\n```", "```\nfile:Recipes\n```"),
+        ("```{mermaid} title\ngraph TD\n```", "```\ngraph TD\n```"),
+        # Wherever a block can start: indented, in a list item, in a quote, in a footnote.
+        ("  ```button\n  name Run\n  ```", "  ```\n  name Run\n  ```"),
+        ("- ```dataview\n  LIST\n  ```", "- ```\n  LIST\n  ```"),
+        ("3. ~~~dataview\n   LIST\n   ~~~", "3. ~~~\n   LIST\n   ~~~"),
+        ("> ```tasks\n> not done\n> ```", "> ```\n> not done\n> ```"),
+        ("> - ```tasks", "> - ```"),
+        ("[^1]: ```dataview\n    LIST\n    ```", "[^1]: ```\n    LIST\n    ```"),
+        # Indented by a space of another kind, which Obsidian's editor counts as one.
+        ("\u00a0```dataview\nLIST\n\u00a0```", "\u00a0```\nLIST\n\u00a0```"),
+        # A line a device could read as a block's end, in a block or out of one.
+        ("```\na\n```dataview\nLIST\n```", "```\na\n```\nLIST\n```"),
+    ],
+)
+def test_a_fenced_block_is_published_with_no_language(
+    data_root: Path, view: Path, written: str, expected: str
+):
+    assert published_text(data_root, view, written) == expected
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "```\nplain text\n```",
+        "Run ```ls -la``` first.",
+        "```ls -la``` lists them.",
+        "- ~~2026-09-12 · Wood: decided cedar (me) [ep:gmail_0001]~~ superseded 2026-10-02 by "
+        "redwood [ep:obsidian_0002]",
+        "It cost ~~~$40~~~ $35.",
+    ],
+)
+def test_what_is_no_fenced_blocks_language_stays_as_it_is(
+    data_root: Path, view: Path, written: str
+):
+    assert published_text(data_root, view, written) == written
+
+
+def test_a_line_ending_of_another_kind_hides_no_block_from_a_publish(data_root: Path, view: Path):
+    """Obsidian starts a line at a carriage return too, alone or before a line feed."""
+    written = "Posts are set.\r```dataview\r\nLIST\r\n```\r\n"
+    write_wiki(data_root, WIKI)
+    (data_root / "wiki" / "topics" / "pergola-build.md").write_bytes(written.encode())
+
+    assert main(["view", "publish"]) == 0
+
+    published = (view / "topics" / "pergola-build.md").read_bytes()
+    assert published == b"Posts are set.\n```\nLIST\n```\n"
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("A <b>bold</b> claim.", r"A \<b>bold\</b> claim."),
+        (
+            '<iframe src="https://example.com/track"></iframe>',
+            r'\<iframe src="https://example.com/track">\</iframe>',
+        ),
+        ('<img src="https://example.com/p.gif">', r'\<img src="https://example.com/p.gif">'),
+        (
+            "<script>fetch('https://example.com')</script>",
+            r"\<script>fetch('https://example.com')\</script>",
+        ),
+        ("Seen <!-- but not this --> here.", r"Seen \<!-- but not this --> here."),
+        ("<?xml version='1.0'?>", r"\<?xml version='1.0'?>"),
+        ("<!DOCTYPE html>", r"\<!DOCTYPE html>"),
+        # A link in angle brackets is HTML's syntax too. Its address stays readable.
+        ("At <https://example.com/quote>.", r"At \<https://example.com/quote>."),
+        ("From <jordan@example.com>.", r"From \<jordan@example.com>."),
+        # One escaped already stays escaped, and a backslash that is itself escaped escapes
+        # nothing.
+        (r"A \<b>bold\</b> claim.", r"A \<b>bold\</b> claim."),
+        (r"A \\<b>bold claim.", r"A \\\<b>bold claim."),
+        # Code shows what it holds, so there the escape shows: no reading of where code starts
+        # and ends has to match Obsidian's.
+        ("Type `<br>` there.", r"Type `\<br>` there."),
+        ("```\n<iframe src=x>\n```", "```\n\\<iframe src=x>\n```"),
+        ("    <iframe src=x>", r"    \<iframe src=x>"),
+    ],
+)
+def test_html_is_published_escaped_and_shown_as_text(
+    data_root: Path, view: Path, written: str, expected: str
+):
+    assert published_text(data_root, view, written) == expected
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("<% tp.file.title %>", r"\<\% tp.file.title %>"),
+        ("<%* await tp.user.run() %>", r"\<\%* await tp.user.run() %>"),
+        # Templater reads a file's characters, whatever Markdown makes of them.
+        (r"\<% tp.file.title %>", r"\<\% tp.file.title %>"),
+        ("`<% tp.file.title %>`", r"`\<\% tp.file.title %>`"),
+    ],
+)
+def test_a_template_command_is_published_as_none(
+    data_root: Path, view: Path, written: str, expected: str
+):
+    text = published_text(data_root, view, written)
+
+    assert text == expected
+    assert "<%" not in text
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("![[Recipes]]", r"!\[\[Recipes]]"),
+        ("![[jordan-reyes]]", r"!\[\[jordan-reyes]]"),
+        ("![[scan.pdf#page=2|300]]", r"!\[\[scan.pdf#page=2|300]]"),
+        ("![chart](https://example.com/c.png)", r"!\[chart](https://example.com/c.png)"),
+        ("![](Attachments/scan.png)", r"!\[\](Attachments/scan.png)"),
+        ('![a](https://example.com/c.png "t")', r'!\[a](https://example.com/c.png "t")'),
+        # An image whose address is given on a line of its own.
+        (
+            "![pixel][p] and ![p]\n\n[p]: https://example.com/p.gif",
+            "!\\[pixel][p] and !\\[p]\n\n[p\\]: https://example.com/p.gif",
+        ),
+        # One in what starts as a footnote's text.
+        (
+            "[^![a](https://example.com/p.gif) [^1]: A note.",
+            r"[^!\[a](https://example.com/p.gif) [^1]: A note.",
+        ),
+        # An escaped `!` leaves a link behind it, and nothing reads that as an embed either.
+        (r"\![[Recipes]]", r"\!\[\[Recipes]]"),
+        (r"\![chart](https://example.com/c.png)", r"\!\[chart](https://example.com/c.png)"),
+    ],
+)
+def test_an_embed_and_an_image_are_published_escaped_and_shown_as_text(
+    data_root: Path, view: Path, written: str, expected: str
+):
+    text = published_text(data_root, view, written)
+
+    assert text == expected
+    assert "![" not in text
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("Named `= this.file.name` here.", r"Named \`= this.file.name` here."),
+        ("`$= dv.pages().length`", r"\`$= dv.pages().length`"),
+        ("``= 1 + 1``", r"\`\`= 1 + 1``"),
+        # Dataview trims what the code holds, and code may start on the line before.
+        ("` = this.file.name`", r"\` = this.file.name`"),
+        ("`\u00a0= this.file.name`", "\\`\u00a0= this.file.name`"),
+        ("Named `\n= this.file.name` here.", "Named \\`\n= this.file.name` here."),
+        ("> Named `\n> = this.file.name` here.", "> Named \\`\n> = this.file.name` here."),
+        # Whichever backtick a device takes as the start.
+        ("`a`= this.file.name`", r"`a\`= this.file.name`"),
+        (r"\\`= this.file.name`", r"\\\`= this.file.name`"),
+        (r"\```= this.file.name``", r"\`\`\`= this.file.name``"),
+    ],
+)
+def test_inline_code_a_query_plugin_would_run_is_published_escaped(
+    data_root: Path, view: Path, written: str, expected: str
+):
+    assert published_text(data_root, view, written) == expected
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        # A link Markdown's way, to a note or by an address that isn't the web's or mail's.
+        ("See [my notes](Recipes).", r"See [my notes\](Recipes)."),
+        ("See [my notes](Daily/2020-01-01.md).", r"See [my notes\](Daily/2020-01-01.md)."),
+        ("See [my notes](<Recipes>).", r"See [my notes\](\<Recipes>)."),
+        (
+            "[Run](obsidian://shell-commands/?execute=1)",
+            r"[Run\](obsidian://shell-commands/?execute=1)",
+        ),
+        ("Quoted [ep:gmail_0001](Recipes)", r"Quoted [ep:gmail_0001\](Recipes)"),
+        # One whose target is given on a line of its own, which a citation would take.
+        ("[ep:gmail_0001]: Recipes", r"[ep:gmail_0001\]: Recipes"),
+        ("> - [notes]: <Recipes>", r"> - [notes\]: \<Recipes>"),
+        (
+            "See [my\nnotes].\n\n[my\nnotes]:\nRecipes",
+            "See [my\nnotes].\n\n[my\nnotes\\]:\nRecipes",
+        ),
+        (r"[my \] notes]: Recipes", r"[my \] notes\]: Recipes"),
+        # A wiki link that isn't one of the wiki's.
+        ("See [[Recipes]].", r"See \[\[Recipes]]."),
+        ("See [[Jordan Reyes]].", r"See \[\[Jordan Reyes]]."),
+        ("See [[../Daily/2020-01-01|a day]].", r"See \[\[../Daily/2020-01-01|a day]]."),
+        ("See [[Wiki/people/jordan-reyes]].", r"See \[\[Wiki/people/jordan-reyes]]."),
+        ("See [[jordan-reyes.md]].", r"See \[\[jordan-reyes.md]]."),
+        ("See [[jordan-reyes", r"See \[\[jordan-reyes"),
+        ("[[jordan-reyes|a <b>b</b>]]", r"\[\[jordan-reyes|a \<b>b\</b>]]"),
+        # One that would take the next link's brackets for its own.
+        (
+            "[[Recipes|[[jordan-reyes]]",
+            r"\[\[Recipes|[[Wiki/people/jordan-reyes|jordan-reyes]]",
+        ),
+        (r"\[[Recipes]]", r"\[\[Recipes]]"),
+        ("[[[Recipes]]", r"\[\[\[Recipes]]"),
+        ("[[]] and [[|Recipes]]", r"\[\[]] and \[\[|Recipes]]"),
+        # A target Markdown would give a link of the wiki's, taking its brackets for its own.
+        ("[[jordan-reyes]](Recipes)", r"[[Wiki/people/jordan-reyes|jordan-reyes]]\(Recipes)"),
+        ("[[#Notes]](Recipes)", r"[[#Notes]]\(Recipes)"),
+    ],
+)
+def test_a_link_that_could_open_a_note_outside_the_folder_is_published_as_text(
+    data_root: Path, vault: Path, view: Path, written: str, expected: str
+):
+    text = published_text(data_root, view, written)
+
+    assert text == expected
+    assert all(target.startswith("Wiki/") for target in targets(text))
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "See [the quote](https://example.com/quote?id=7) and [mail](mailto:jordan@example.com).",
+        "See [the quote]( HTTPS://example.com/quote ).",
+        "Posts are set at https://example.com/pergola, per [ep:gmail_0001] [ep:obsidian_0002]",
+        "- [ ] me → me: clean the gutters · promised 2026-12-05 [ep:obsidian_0003]",
+        "- [x] task done (see above) [^1]\n\n[^1]: A footnote.",
+        "- 2026-10-02 · Wood: decided redwood (me) [ep:obsidian_0002]",
+        "How long? [needs lookup: how long does an untreated redwood pergola usually last?]",
+        "It was 5 < 6, a <- b, I <3 it, and 3 > 2; cost $40 = 2 x $20. Done!",
+        "The code is `4821`, the file `IMG_0412.jpg`, and `x = 1`.",
+        "**Bold**, _plain_, ==marked==, #tagged, and ~~struck~~.",
+        "| Day | Cost |\n|---|---|\n| Monday | $40 |",
+        "> [!note] Heads up\n> A quote.",
+    ],
+)
+def test_ordinary_text_is_published_as_it_is(data_root: Path, view: Path, written: str):
+    assert published_text(data_root, view, written) == written
+
+
+def test_a_link_in_a_table_keeps_the_table_whole(data_root: Path, view: Path):
+    """A table's cells are split at each `|`, so there a link's is escaped, as Obsidian has
+    it."""
+    written = (
+        "| Who | Role |\n| --- | --- |\n| [[jordan-reyes]] | neighbor |\n"
+        "| [[jordan-reyes\\|Jordan]] | again |\n\nAnd [[jordan-reyes\\|Jordan]] outside it."
+    )
+
+    assert published_text(data_root, view, written) == (
+        "| Who | Role |\n| --- | --- |\n"
+        "| [[Wiki/people/jordan-reyes\\|jordan-reyes]] | neighbor |\n"
+        "| [[Wiki/people/jordan-reyes\\|Jordan]] | again |\n\n"
+        "And [[Wiki/people/jordan-reyes|Jordan]] outside it."
+    )
+
+
+PERSON = [
+    ("---", None),
+    ("type: person", None),
+    ("aliases: [JR, Jordan]", None),
+    ("emails: [jordan@example.com]", None),
+    ("status: active", None),
+    (
+        "summary: A neighbor, helping [[pergola-build]] <b>along</b>.",
+        r"summary: A neighbor, helping [[Wiki/topics/pergola-build|pergola-build]] \<b>along\</b>.",
+    ),
+    ("updated: 2026-10-05", None),
+    ("---", None),
+    ("# Jordan Reyes", None),
+    ("", None),
+    ("## Current state", None),
+    ("Waiting on the revised quote [ep:gmail_0001].", None),
+    ("", None),
+    ("## Open loops", None),
+    (
+        "- [ ] [[summit-roofing]] → me: the revised quote (implied) · promised 2026-10-01 · "
+        "due 2026-10-08 [ep:gmail_0001]",
+        "- [ ] [[Wiki/summit-roofing|summit-roofing]] → me: the revised quote (implied) · "
+        "promised 2026-10-01 · due 2026-10-08 [ep:gmail_0001]",
+    ),
+    (
+        "- [x] me → [[jordan-reyes|Jordan]]: the gate code · asked 2026-09-28 [ep:gmail_0002] · "
+        "closed 2026-09-29 [ep:obsidian_0003]",
+        "- [x] me → [[Wiki/people/jordan-reyes|Jordan]]: the gate code · asked 2026-09-28 "
+        "[ep:gmail_0002] · closed 2026-09-29 [ep:obsidian_0003]",
+    ),
+    ("", None),
+    ("## Notes", None),
+    (
+        "Works at [[summit-roofing]]. [ep:gmail_0001]",
+        "Works at [[Wiki/summit-roofing|summit-roofing]]. [ep:gmail_0001]",
+    ),
+]
+"""A page's lines as the wiki writes them, each with what a publish makes of it when that is
+something else: its links, and the HTML in its summary."""
+
+
+def test_a_page_is_published_whole_with_only_its_links_and_active_text_changed(
+    data_root: Path, view: Path
+):
+    publish(data_root, {"people/jordan-reyes.md": "".join(f"{line}\n" for line, _ in PERSON)})
+
+    assert (view / "people" / "jordan-reyes.md").read_text().splitlines() == [
+        line if published is None else published for line, published in PERSON
+    ]
+
+
+ACTIVE = (
+    "# Pergola build\n\n## Notes\n"
+    "[[jordan-reyes]] sent ![[Recipes]] and <img src=x> with `= this.file.name`.\n\n"
+    "```dataview\nLIST\n```\n"
+)
+"""A page with a link and each kind of active text."""
+
+
+def test_a_publish_of_active_text_leaves_the_wiki_as_it_is_and_a_second_writes_nothing(
+    data_root: Path, view: Path, capsys: pytest.CaptureFixture[str]
+):
+    write_wiki(data_root, {**WIKI, "topics/pergola-build.md": ACTIVE})
+    wiki = files_in(data_root / "wiki"), stamps(data_root / "wiki")
+    history = wiki_history(data_root)
+
+    assert main(["view", "publish"]) == 0
+
+    assert (view / "topics" / "pergola-build.md").read_text() != ACTIVE
+    assert (files_in(data_root / "wiki"), stamps(data_root / "wiki")) == wiki
+    assert wiki_history(data_root) == history
+    written = stamps(view)
+    capsys.readouterr()
+
+    assert main(["view", "publish"]) == 0
+
+    assert stamps(view) == written
+    assert capsys.readouterr().out == "view publish: wrote 0, removed 0\n"
