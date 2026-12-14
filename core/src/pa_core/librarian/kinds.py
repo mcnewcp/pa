@@ -33,3 +33,5 @@ class CandidateKind(StrEnum):
     """An active page no observation has linked for a long time."""
     UNENGAGED = "unengaged"
     """A person's or an organization's page the owner has never engaged with."""
+    NOTE_TASKS = "note-tasks"
+    """A daily note whose latest version has more unticked checkboxes than loops cite it."""

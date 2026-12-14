@@ -4,16 +4,24 @@
 checks the wiki's citations and identifiers against it, and engagement (`engagement.py`) is
 read from it: an episode is someone's own doing when they sent, wrote, organized, or attend
 it (`engagers`).
+
+It also counts the unticked checkboxes of each daily note's latest version (`DailyNote`), for
+the candidate that catches a task the librarian missed (`candidates.py`). The count is all
+that leaves a note here: none of its text does.
 """
 
 from __future__ import annotations
 
+import re
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 
 from pa_core.envelope import Envelope, Kind, Role
 from pa_core.librarian.identity import arrived_by_mail
 from pa_core.owner import Owner
+from pa_core.selection import version_order
 
 ENGAGING_ROLES = frozenset({Role.SENDER, Role.AUTHOR, Role.ORGANIZER, Role.ATTENDEE})
 """The parts in an episode that make it someone's own doing."""
@@ -35,6 +43,44 @@ def engagers(envelope: Envelope) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
+class DailyNote:
+    """A daily note as L0 holds it: its versions, and how many checkboxes the latest of them
+    leaves unticked."""
+
+    day: date
+    """The day it is named for."""
+    versions: tuple[str, ...]
+    """The episode of each of its versions, by capture time: the latest is last (ADR-0002)."""
+    unticked: int
+    """How many unticked checkboxes its latest version holds (`unticked_checkboxes`)."""
+
+    @property
+    def latest(self) -> str:
+        """The episode of its latest version: what the owner last wrote."""
+        return self.versions[-1]
+
+
+_FENCE = re.compile(r"\s*(?:>\s*)*(```|~~~)")
+_UNTICKED = re.compile(r"\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[ \]\s+\S")
+"""A list item, bulleted or numbered, indented or quoted, that opens with an empty box and has
+text after it."""
+
+
+def unticked_checkboxes(text: str) -> int:
+    """How many unticked checkboxes the Markdown `text` holds: the list items that open with
+    `[ ]` and say something. A ticked box (`[x]`, or any other mark in it) isn't one, and
+    neither is a line of a fenced code block."""
+    count, fenced = 0, None
+    for line in text.splitlines():
+        fence = _FENCE.match(line)
+        if fence is not None and fenced in (None, fence[1]):
+            fenced = None if fenced else fence[1]
+        elif fenced is None and _UNTICKED.match(line):
+            count += 1
+    return count
+
+
+@dataclass(frozen=True)
 class L0Metadata:
     """What the host checks the wiki's evidence and identifiers against: L0's episodes and
     the addresses of their participants, every episode included, even those never offered."""
@@ -52,6 +98,9 @@ class L0Metadata:
     whatever part: who the episode is to, from, or with, as its source says."""
     notes: frozenset[str] = frozenset()
     """The episodes that are notes."""
+    daily_notes: tuple[DailyNote, ...] = ()
+    """Every daily note, by day: each with its versions and its latest version's unticked
+    checkboxes."""
 
     @classmethod
     def of(cls, envelopes: Iterable[Envelope]) -> L0Metadata:
@@ -61,6 +110,7 @@ class L0Metadata:
         exchanges: set[str] = set()
         participants: dict[str, frozenset[str]] = {}
         notes: set[str] = set()
+        versions: dict[str, list[Envelope]] = defaultdict(list)
         for envelope in envelopes:
             ids.add(envelope.episode_id)
             listed = frozenset(
@@ -75,6 +125,7 @@ class L0Metadata:
                 exchanges.add(envelope.episode_id)
             if envelope.kind is Kind.NOTE:
                 notes.add(envelope.episode_id)
+                versions[envelope.native_id].append(envelope)
         return cls(
             episode_ids=frozenset(ids),
             addresses=frozenset(addresses),
@@ -82,6 +133,11 @@ class L0Metadata:
             exchanges=frozenset(exchanges),
             participants=participants,
             notes=frozenset(notes),
+            daily_notes=tuple(
+                sorted(
+                    map(_daily_note, versions.values()), key=lambda note: (note.day, note.latest)
+                )
+            ),
         )
 
     def owner_episodes(self, owner: Owner) -> frozenset[str]:
@@ -105,3 +161,15 @@ class L0Metadata:
     def domains(self) -> frozenset[str]:
         """The mail domain of every address, as seen (subdomains included)."""
         return frozenset(a.rpartition("@")[2] for a in self.addresses)
+
+
+def _daily_note(versions: list[Envelope]) -> DailyNote:
+    """The daily note whose `versions` these are, in any order: one vault path's episodes."""
+    ordered = sorted(versions, key=version_order)
+    latest = ordered[-1]
+    return DailyNote(
+        # A note spans its own day from midnight, whatever time zone it was ingested for.
+        day=latest.occurred_at.start.date(),
+        versions=tuple(version.episode_id for version in ordered),
+        unticked=unticked_checkboxes(latest.body),
+    )

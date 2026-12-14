@@ -1172,7 +1172,9 @@ def dreaming_prompt(offered: Sequence[Candidate], paths: SessionPaths) -> str:
         "(`path`, and `line` when it is on one) and `message` of what the host flagged, with "
         "paths relative to the wiki. A loop's candidate lists the `episodes` its line cites, "
         "since its line number moves as the page is edited; a slug without a page gives the "
-        "`slug`.\n\n"
+        "`slug`; a daily note gives the `note`, the id of the episode of its latest version, "
+        "and the `earlier_versions` that one supersedes, with its day's log as its `path` "
+        "and no page.\n\n"
         f"```json\n{as_json([candidate.to_json() for candidate in offered])}\n```\n"
     )
 
