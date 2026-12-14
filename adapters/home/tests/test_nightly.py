@@ -867,3 +867,31 @@ def test_a_night_whose_publish_fails_records_it_and_still_runs_every_other_step(
     for step in ("capture", "librarian", "dreaming"):
         assert f"pa: nightly: {step}: view: {reason}" in output.err
     assert "nightly: backup: took snapshot 5d3f0a9b" in output.out
+
+
+def test_the_nights_cycle_collects_a_check_off_and_its_librarian_run_is_offered_it(
+    data_root: Path, vault: Path, tmp_path: Path, orphan: str, monkeypatch: pytest.MonkeyPatch
+):
+    # The kitchen's page holds a task of the owner's own, which the page lists as an item.
+    monkeypatch.setenv(INTERVAL, "0")
+    task = f"- [ ] me → me: order the tile · promised 2020-01-01 [ep:{orphan}]"
+    kitchen = kitchen_page(orphan).replace("## Open loops\n", f"## Open loops\n{task}\n")
+    repository = GitWikiRepository.open(data_root / "wiki", data_root / "wiki.git")
+    (data_root / "wiki" / "topics" / "kitchen.md").write_text(kitchen)
+    repository.commit(repository.commits()[0].message)
+    view = name_view(vault, monkeypatch)
+    assert main(["capture"]) == 0
+    # On a device, the owner indents a note under the item and leaves its box.
+    page = view / "action-items.md"
+    [item] = [line for line in page.read_text().splitlines() if "Order the tile" in line]
+    page.write_text(page.read_text().replace(item, f"{item}\n\t- pushed to the spring"))
+
+    assert main(["nightly"]) == 0
+
+    offered = [episode["kind"] for episode in sessions(tmp_path)[-1]["episodes"]]
+    assert offered == ["check_off"]
+    recorded = status(data_root)
+    assert recorded.sources[Source.ACTION_ITEMS].watermark is not None
+    # The run took it, and the publish after the run kept the note on the page.
+    assert recorded.check_offs.waiting == 0
+    assert f"{item}\n    - pushed to the spring\n" in page.read_text()

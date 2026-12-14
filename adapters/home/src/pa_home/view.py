@@ -14,13 +14,16 @@ and the pages.
   (`pa_core.action_items`), generated from the wiki's loop lines for the day of the publish in
   the owner's time zone. The page is published as every file is, and the ids it holds are kept
   in the host's state (`DataRoot.published_items`). The wiki never holds it.
+- The page shows the owner's marks on its items: each item's latest check-off in L0, and the
+  carry-over, which is whatever the page in the folder holds that L0 doesn't yet (`_kept`). So
+  a mark made on a device is never written over, whenever it arrives.
 - A file is replaced by a rename over it. Its new bytes are first written whole under a hidden
   directory of the view's folder (`STAGING`), which the Sync client never scans, so no device
   ever gets part of a file or a temporary one.
 
 `publish_view` is the step the capture cycle, the nightly job and `pa view publish` run, under
 the data root's lock: it publishes and records the outcome in the status, with the counts of
-the page's open items.
+the page's open items and of the check-offs that wait for the librarian.
 """
 
 from __future__ import annotations
@@ -32,7 +35,20 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, tzinfo
 from pathlib import Path, PurePosixPath
 
-from pa_core.action_items import PAGE, action_items_page, write_published_items
+from pa_core.action_items import (
+    PAGE,
+    CheckOff,
+    Mark,
+    PublishedItems,
+    action_items_page,
+    marks_of,
+    read_marks,
+    read_published_items,
+    with_marks,
+    write_published_items,
+)
+from pa_core.catalog import open_catalog
+from pa_core.envelope import Kind, Source
 from pa_core.errors import PaError
 from pa_core.librarian.wiki import (
     DAYS,
@@ -44,8 +60,11 @@ from pa_core.librarian.wiki import (
     is_page_name,
     read_loops,
 )
+from pa_core.normalizers.check_off import read_check_off
+from pa_core.selection import latest_versions
 from pa_core.status import ActionItemCounts, Failure, read_status, write_status
 from pa_home.config import DataRoot, ViewConfig
+from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.view_text import published_text
 
 STAGING = ".pa-publish"
@@ -69,29 +88,35 @@ class Publish:
     """Why it failed, leaving the view as it was; None when it published."""
     items: ActionItemCounts | None = None
     """How many open items the action items page it published lists; None when it failed."""
+    waiting: int | None = None
+    """How many items held a check-off the librarian hadn't read; None when it failed."""
 
 
 def publish_view(
     data_root: DataRoot, view: ViewConfig, *, time_zone: tzinfo, now: Callable[[], datetime]
 ) -> Publish:
     """Publish the data root's wiki into `view`, with the action items page for the day it is
-    in `time_zone`, the owner's, and record it in the status: when it published and how many
-    items are open, or why it failed, as a reason without content. The caller holds the data
-    root's lock. A failed publish fails nothing else, so it is returned and never raised, and
-    the next publish tries again."""
+    in `time_zone`, the owner's, and record it in the status: when it published, how many
+    items are open and how many check-offs wait for the librarian, or why it failed, as a
+    reason without content. The caller holds the data root's lock. A failed publish fails
+    nothing else, so it is returned and never raised, and the next publish tries again."""
     started = now()
+    status = read_status(data_root.status)
     try:
-        done = _publish(data_root, view, started.astimezone(time_zone).date())
+        day = started.astimezone(time_zone).date()
+        done = _publish(data_root, view, day, status.wiki.current_through)
     except Exception as error:
         done = Publish(failure=_failure_reason(error))
-    status = read_status(data_root.status)
+    check_offs = status.check_offs
     if done.failure is None:
         counted = {"last_published": started, "action_items": done.items}
         recorded = status.view.model_copy(update=counted)
+        check_offs = check_offs.model_copy(update={"waiting": done.waiting})
     else:
         failure = Failure(at=started, reason=done.failure)
         recorded = status.view.model_copy(update={"last_failure": failure})
-    write_status(data_root.status, status.model_copy(update={"view": recorded}), at=now())
+    updated = status.model_copy(update={"view": recorded, "check_offs": check_offs})
+    write_status(data_root.status, updated, at=now())
     return done
 
 
@@ -138,8 +163,16 @@ def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
     }
 
 
-def _publish(data_root: DataRoot, view: ViewConfig, day: date) -> Publish:
-    """Publish the data root's wiki into `view`, with the action items page for `day`.
+def _publish(
+    data_root: DataRoot, view: ViewConfig, day: date, current_through: datetime | None
+) -> Publish:
+    """Publish the data root's wiki into `view`, with the action items page for `day`. The
+    wiki is current through `current_through`: a check-off captured since then waits for the
+    librarian, and every one does before its first run.
+
+    The page shows the owner's marks: the latest check-off of each item in L0, and whatever
+    the page in the folder holds that L0 doesn't yet (`_kept`). They are put on the page as it
+    is published, so a note stays as the owner wrote it.
 
     The page's published-items record goes into the host's state before anything in the folder
     changes, so the view never holds an id the record lacks. A publish that then fails leaves
@@ -148,10 +181,71 @@ def _publish(data_root: DataRoot, view: ViewConfig, day: date) -> Publish:
     """
     folder, files = _folder(view), _wiki_files(data_root.wiki)
     page = action_items_page(read_loops(data_root.wiki), day=day, thresholds=view.thresholds)
-    files[PurePosixPath(PAGE)] = page.text.encode()
+    name = PurePosixPath(PAGE)
+    files[name] = page.text.encode()
     published = _published(files, view.path)
+    check_offs = _check_offs(data_root)
+    in_l0 = marks_of(check_off for _, check_off in check_offs)
+    # The page in the folder is read before the record changes, so by the record it was
+    # published with, as the check-off collector read it.
+    marks = _kept(in_l0, _held_marks(folder, data_root), page.published)
+    published[name] = with_marks(published[name].decode(), marks).encode()
     write_published_items(data_root.published_items, page.published)
-    return replace(_mirror(folder, published), items=page.counts)
+    waiting = sum(
+        current_through is None or captured_at > current_through for captured_at, _ in check_offs
+    )
+    return replace(_mirror(folder, published), items=page.counts, waiting=waiting)
+
+
+def _check_offs(data_root: DataRoot) -> list[tuple[datetime, CheckOff]]:
+    """The owner's latest mark on each item of the action items page, as L0 holds it, with
+    when it was captured: of an item's check-offs, the latest version (`pa_core.selection`).
+    The catalog names the source's episodes, so a publish doesn't read all of L0."""
+    store = FilesystemL0(data_root.l0)
+    with open_catalog(data_root.catalog, store) as catalog:
+        entries = catalog.from_source(Source.ACTION_ITEMS)
+    envelopes = [held for entry in entries if (held := store.get(entry.episode_id))]
+    found: list[tuple[datetime, CheckOff]] = []
+    for envelope in latest_versions(envelopes):
+        raw = store.get_raw(envelope.raw_ref) if envelope.kind == Kind.CHECK_OFF else None
+        if raw is not None:
+            found.append((envelope.captured_at, read_check_off(raw)))
+    return found
+
+
+def _held_marks(folder: Path, data_root: DataRoot) -> Mapping[str, Mark]:
+    """The owner's marks on the action items page as `folder` holds it, by the record of the
+    items it was published with. None before the first publish. A link is never followed."""
+    page = folder / PAGE
+    if page.is_symlink() or not page.is_file():
+        return {}
+    record = read_published_items(data_root.published_items)
+    return read_marks(page.read_bytes().decode(errors="replace"), record).marks
+
+
+def _kept(
+    in_l0: Mapping[str, Mark], held: Mapping[str, Mark], published: PublishedItems
+) -> dict[str, Mark]:
+    """The marks a publish writes on the page: those `in_l0`, and the carry-over, which is
+    whatever the page `held` on an item still open that L0 doesn't hold yet. A mark made on a
+    device after the cycle's collection is on the page and not in L0, and the next cycle
+    collects it from the page this publish leaves.
+
+    The page in the folder never takes a mark away. A tick can be minutes on its way from a
+    device (#194), so a page that shows none isn't one the owner unticked:
+
+    - **A tick** on the page or in L0 is written ticked. An item is written unticked again
+      only once its latest check-off in L0 says so, which is the collector's reading of a
+      device that unticked it.
+    - **A note** on the page is written as the page has it, since it is L0's or newer. With
+      none on the page, L0's note is written.
+    """
+    kept = dict(in_l0)
+    for item, on_page in held.items():
+        if item in published.open:
+            known = in_l0.get(item, Mark())
+            kept[item] = Mark(known.ticked or on_page.ticked, on_page.note or known.note)
+    return kept
 
 
 def _published(files: Mapping[PurePosixPath, bytes], path: str) -> dict[PurePosixPath, bytes]:
