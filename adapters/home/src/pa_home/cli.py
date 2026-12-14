@@ -37,6 +37,7 @@ from pa_home.config import (
     GMAIL_CLIENT_VAR,
     GMAIL_TOKEN_VAR,
     LIBRARIAN_DREAMING_INTERVAL_VAR,
+    VAULT_VIEW_VAR,
     CaptureConfig,
     ConfigError,
     DataRoot,
@@ -56,7 +57,7 @@ from pa_home.gmail_api import DEFAULT_AUTH_PORT, GoogleGmailClient, authorize
 from pa_home.librarian_project import render_librarian_project
 from pa_home.lock import LockHeld, data_root_lock, skipped
 from pa_home.nightly import nightly_job
-from pa_home.view import Publish
+from pa_home.view import Publish, publish_view
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -170,7 +171,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "status",
         help="Print how current the PA is: each source's watermark, cadence, and failures, and "
         "the last ingest, librarian run, dreaming run, and backup, with how many proposals "
-        "are open. Prints no content.",
+        "are open and when the wiki view was last published. Prints no content.",
+    )
+    view = commands.add_parser("view", help="Manage the wiki view in the owner's vault.")
+    view_commands = view.add_subparsers(dest="view_command", required=True)
+    view_commands.add_parser(
+        "publish",
+        help=f"Publish the wiki into the view's folder of the vault copy ({VAULT_VIEW_VAR}) "
+        "once, as every capture cycle does, and record it in the status. Prints counts only. "
+        "Skips if another job holds the data root's lock.",
     )
     commands.add_parser(
         "cut",
@@ -423,6 +432,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_backfill_estimate(data_root, args.window_start)
         elif args.command == "status":
             _print_status(data_root)
+        elif args.command == "view":
+            return _publish_view(data_root)
         elif args.command == "cut":
             _cut(data_root)
         elif args.command == "catalog":
@@ -564,9 +575,29 @@ def _report_cycle(outcome: CycleOutcome, time_zone: ZoneInfo, name: str) -> None
         _report_publish(outcome.view, f"{name}: view")
 
 
+def _publish_view(data_root: DataRoot) -> int:
+    view = load_capture_config().view
+    if view is None:
+        raise ConfigError(
+            f"no view is named: set {VAULT_VIEW_VAR} to the view's folder, relative to the vault"
+        )
+    try:
+        with data_root_lock(data_root):
+            publish = publish_view(data_root, view, now=lambda: datetime.now(UTC))
+    except LockHeld:
+        print(skipped("view publish"))
+        return 0
+    _report_publish(publish, "view publish")
+    return 1 if publish.failure is not None else 0
+
+
 def _report_publish(publish: Publish, name: str) -> None:
-    """Print what publishing the wiki view did, as `name`: counts, never content."""
-    print(f"{name}: wrote {publish.written}, removed {publish.removed}")
+    """Print what publishing the wiki view did, as `name`: counts and a reason, never
+    content."""
+    if publish.failure is not None:
+        print(f"pa: {name}: publish failed: {publish.failure}", file=sys.stderr)
+    else:
+        print(f"{name}: wrote {publish.written}, removed {publish.removed}")
 
 
 def _nightly(data_root: DataRoot) -> int:
@@ -703,6 +734,10 @@ def _print_status(data_root: DataRoot) -> None:
     print(f"dreaming: last run {'never' if dreamed is None else _dreamed(dreamed, moment)}")
     waiting = status.wiki.open_proposals
     print(f"proposals: {'not counted yet' if waiting is None else f'{waiting} open'}")
+    print(
+        f"view: last published {moment(status.view.last_published)}; "
+        f"last failure {failure(status.view.last_failure)}"
+    )
     print(
         f"backup: last success {moment(status.backup.last_success)}; "
         f"last failure {failure(status.backup.last_failure)}"

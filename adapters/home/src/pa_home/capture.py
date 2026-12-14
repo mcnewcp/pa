@@ -68,7 +68,11 @@ class CycleOutcome:
 
     @property
     def failed(self) -> bool:
-        return bool(self.failures) or self.ingest_failure is not None
+        return (
+            bool(self.failures)
+            or self.ingest_failure is not None
+            or (self.view is not None and self.view.failure is not None)
+        )
 
 
 def capture_cycle(
@@ -192,7 +196,8 @@ def run_capture_cycle(
         status.model_copy(update={"sources": sources, "ingest": ingest_status}),
         at=now(),
     )
-    outcome.view = publish_view(data_root, view, now=now)
+    if view is not None:
+        outcome.view = publish_view(data_root, view, now=now)
     return outcome
 
 

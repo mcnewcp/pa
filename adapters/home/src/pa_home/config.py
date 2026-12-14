@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -235,8 +236,15 @@ class VaultConfig:
 class ViewConfig:
     """The wiki view: the one folder of the vault copy the PA writes (`pa_home.view`)."""
 
-    folder: Path
-    """The view's folder, in the vault copy."""
+    vault: Path
+    """The vault copy."""
+    path: str
+    """The view's folder, relative to the vault, such as `Wiki`."""
+
+    @property
+    def folder(self) -> Path:
+        """The view's folder, in the vault copy."""
+        return self.vault / self.path
 
 
 @dataclass(frozen=True)
@@ -497,11 +505,49 @@ def load_capture_config(environ: Mapping[str, str] = os.environ) -> CaptureConfi
 
 
 def _view(environ: Mapping[str, str], vault: VaultConfig | None) -> ViewConfig | None:
-    """The wiki view `environ` names in the vault copy `vault`, or None when it names none."""
+    """The wiki view `environ` names in the vault copy `vault`, or None when it names none.
+
+    The host removes from the view's folder whatever the wiki doesn't have, so a folder that
+    isn't the view's alone is refused, by the rules the units' grant of it goes by
+    (deploy/home/lib.sh, vault_view). So is one that is the daily-notes folder, holds it, or is
+    in it, since the wiki's day logs would be captured as the owner's daily notes: compared
+    without case, as the filesystem of the owner's Mac compares them. The folder's name is the
+    owner's, and is never printed.
+    """
     view = environ.get(VAULT_VIEW_VAR)
-    if view is None or vault is None:
+    if view is None:
         return None
-    return ViewConfig(folder=vault.path / view)
+    if vault is None:
+        raise ConfigError(
+            f"{VAULT_VIEW_VAR} is set but {VAULT_DIR_VAR} is not: the view is a folder of the "
+            "vault copy."
+        )
+    parts = view.split("/")
+    daily_notes = [part.casefold() for part in vault.daily_notes.split("/")]
+    folded = [part.casefold() for part in parts]
+    shared = min(len(folded), len(daily_notes))
+    problems = (
+        (not view, "is empty"),
+        (view.startswith("/"), "is an absolute path"),
+        (
+            any(char in '"\\' or unicodedata.category(char) == "Cc" for char in view),
+            "holds a quote, a backslash or a control character",
+        ),
+        (".." in parts, "climbs out of the vault"),
+        ("" in parts or "." in parts, "isn't a folder's plain path"),
+        (any(part.startswith(".") for part in parts), "is hidden, or in a hidden folder"),
+        (
+            folded[:shared] == daily_notes[:shared],
+            "is the daily-notes folder, holds it, or is in it",
+        ),
+    )
+    for found, problem in problems:
+        if found:
+            raise ConfigError(
+                f"{VAULT_VIEW_VAR} {problem}: name a folder inside the vault, such as Wiki, or "
+                "unset it for no view."
+            )
+    return ViewConfig(vault=vault.path, path=view)
 
 
 def load_icloud_calendars(

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from pa_core.errors import PaError
 from pa_core.librarian.wiki import (
     DAYS,
     FOLDERS,
@@ -33,7 +34,7 @@ from pa_core.librarian.wiki import (
     folder_files,
     is_page_name,
 )
-from pa_core.status import read_status, write_status
+from pa_core.status import Failure, read_status, write_status
 from pa_home.config import DataRoot, ViewConfig
 
 STAGING = ".pa-publish"
@@ -41,34 +42,72 @@ STAGING = ".pa-publish"
 them into place. It is there only while a publish runs."""
 
 
+class PublishError(PaError):
+    """A publish that can't be made. Its message is its reason, written without content."""
+
+
 @dataclass(frozen=True)
 class Publish:
-    """What one publish did, in counts, never content."""
+    """What one publish did, in counts and a reason, never content."""
 
     written: int = 0
     """How many files it wrote: new ones, and ones whose bytes had changed."""
     removed: int = 0
     """How many files it removed."""
+    failure: str | None = None
+    """Why it failed, leaving the view as it was; None when it published."""
 
 
-def publish_view(
-    data_root: DataRoot, view: ViewConfig | None, *, now: Callable[[], datetime]
-) -> Publish | None:
-    """Publish the data root's wiki into `view` and record it in the status; the caller holds
-    the data root's lock. With no view, nothing is published and nothing is recorded."""
-    if view is None:
-        return None
-    done = _mirror(view.folder, _wiki_files(data_root.wiki))
+def publish_view(data_root: DataRoot, view: ViewConfig, *, now: Callable[[], datetime]) -> Publish:
+    """Publish the data root's wiki into `view` and record it in the status: when it
+    published, or why it failed, as a reason without content. The caller holds the data root's
+    lock. A failed publish fails nothing else, so it is returned and never raised, and the
+    next publish tries again."""
+    started = now()
+    try:
+        done = _mirror(_folder(view), _wiki_files(data_root.wiki))
+    except Exception as error:
+        done = Publish(failure=_failure_reason(error))
     status = read_status(data_root.status)
-    recorded = status.view.model_copy(update={"last_published": now()})
+    if done.failure is None:
+        recorded = status.view.model_copy(update={"last_published": started})
+    else:
+        failure = Failure(at=started, reason=done.failure)
+        recorded = status.view.model_copy(update={"last_failure": failure})
     write_status(data_root.status, status.model_copy(update={"view": recorded}), at=now())
     return done
+
+
+def _failure_reason(error: Exception) -> str:
+    """Why a publish failed, without content: an error of the system's is named by its type
+    and description alone, never its message, which names a file."""
+    if isinstance(error, PublishError):
+        return str(error)
+    if isinstance(error, OSError) and error.strerror:
+        return f"{type(error).__name__}: {error.strerror}"
+    return f"unexpected {type(error).__name__}"
+
+
+def _folder(view: ViewConfig) -> Path:
+    """The view's folder, once it's known to be a directory of the vault copy itself: a link
+    there would take the publish, and what it removes, somewhere else. A folder that is missing
+    is never made: install-schedules.sh makes it, with the units' grant of it, so one that
+    has gone was taken away."""
+    folder = view.folder
+    if folder.is_symlink() or folder.resolve() != view.vault.resolve() / view.path:
+        raise PublishError("the view's folder is a link, or is reached through one")
+    if not folder.is_dir():
+        raise PublishError("the view's folder isn't in the vault copy")
+    return folder
 
 
 def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
     """What a publish of the wiki at `tree` holds: each file of the wiki's layout, by its path
     in the view's folder. Anything else in the tree, and anything that isn't a regular file, is
-    left out."""
+    left out. A wiki without its index is missing (its directory is there, empty, while its
+    filesystem isn't mounted): nothing is read, so the view is never emptied."""
+    if not (tree / INDEX).is_file() or (tree / INDEX).is_symlink():
+        raise PublishError("the wiki is missing")
     names = [PurePosixPath(name) for name in (INDEX, *ROOT_FILES)]
     for folder in FOLDERS:
         for entry in folder_files(tree, folder):

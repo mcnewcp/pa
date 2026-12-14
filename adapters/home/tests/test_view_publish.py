@@ -6,8 +6,11 @@ makes it. The Sync client never runs here. Tests assert on the view's folder, th
 copy, the wiki, and the status.
 """
 
+import os
+import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -16,6 +19,7 @@ from pa_core.status import ViewStatus, read_status
 from pa_home.cli import main
 from pa_home.config import DataRoot
 from pa_home.git_wiki import GitWikiRepository
+from pa_home.lock import data_root_lock
 
 # Distinctive text in the wiki that must never reach the output or the status file.
 SALT = "Quillon Vasquez-Ferro booked the Bellwether loft"
@@ -227,3 +231,307 @@ def test_with_no_view_named_a_cycle_publishes_nothing_and_records_no_failure(
     assert list((vault / "Wiki").iterdir()) == []
     assert read_status(DataRoot(data_root).status).view == ViewStatus()
     assert "view" not in capsys.readouterr().out
+
+
+def view_status(data_root: Path) -> ViewStatus:
+    return read_status(DataRoot(data_root).status).view
+
+
+LATER = {
+    **{name: text for name, text in WIKI.items() if name != "topics/pergola-build.md"},
+    "people/jordan-reyes.md": f"# Jordan Reyes\n\n## Current state\n{SALT}.\n",
+    "orgs/summit-roofing.md": "# Summit Roofing\n",
+}
+"""The wiki after a later run: a page dropped, a page changed, and a page added."""
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a folder whatever its mode")
+def test_a_failed_publish_leaves_the_folder_as_it_was_and_the_next_cycle_publishes(
+    data_root: Path, vault: Path, view: Path, capsys: pytest.CaptureFixture[str]
+):
+    write_wiki(data_root, WIKI)
+    assert main(["capture"]) == 0
+    published = view_status(data_root).last_published
+    write_wiki(data_root, LATER)
+    (vault / "Daily" / "2020-01-02.md").write_text("## Errands\nPicked up the bikes.\n")
+    # The folder can't be written, as when the units' grant of it is missing.
+    view.chmod(0o500)
+    was = files_in(view), stamps(view)
+    capsys.readouterr()
+
+    assert main(["capture"]) == 1
+
+    assert (files_in(view), stamps(view)) == was
+    recorded = view_status(data_root)
+    assert recorded.last_failure is not None and published is not None
+    assert recorded.last_failure.reason == "PermissionError: Permission denied"
+    assert recorded.last_failure.at > published
+    assert recorded.last_published == published
+    # The cycle's other steps ran.
+    output = capsys.readouterr()
+    assert "capture: obsidian: collected 1" in output.out
+    assert "capture: ingested 1, unchanged 0, quarantined 0" in output.out
+    assert "capture: obsidian: watermark" in output.out
+    assert "pa: capture: view: publish failed: PermissionError: Permission denied" in output.err
+    assert SALT not in output.out + output.err + DataRoot(data_root).status.read_text()
+
+    view.chmod(0o700)
+    assert main(["capture"]) == 0
+
+    assert files_in(view) == LATER
+    after = view_status(data_root)
+    assert after.last_published is not None and after.last_published > recorded.last_failure.at
+    assert after.last_failure == recorded.last_failure
+
+
+def wiki_gone(data_root: Path) -> None:
+    (data_root / "wiki").rename(data_root / "wiki.away")
+
+
+def wiki_not_mounted(data_root: Path) -> None:
+    """The wiki is a filesystem of its own: unmounted, its directory is there and empty."""
+    wiki_gone(data_root)
+    (data_root / "wiki").mkdir()
+
+
+def wiki_unreadable(data_root: Path) -> None:
+    (data_root / "wiki" / "people" / "jordan-reyes.md").chmod(0)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+@pytest.mark.parametrize(
+    ("lose", "reason"),
+    [
+        (wiki_gone, "the wiki is missing"),
+        (wiki_not_mounted, "the wiki is missing"),
+        (wiki_unreadable, "PermissionError: Permission denied"),
+    ],
+)
+def test_a_wiki_that_is_missing_or_cant_be_read_publishes_nothing_and_removes_nothing(
+    data_root: Path, view: Path, lose: Callable[[Path], None], reason: str
+):
+    write_wiki(data_root, WIKI)
+    assert main(["capture"]) == 0
+    write_wiki(data_root, LATER)
+    was = files_in(view), stamps(view)
+    lose(data_root)
+
+    assert main(["capture"]) == 1
+
+    assert (files_in(view), stamps(view)) == was
+    failure = view_status(data_root).last_failure
+    assert failure is not None and failure.reason == reason
+
+
+def test_a_views_folder_that_isnt_in_the_vault_copy_is_never_made(
+    data_root: Path, vault: Path, view: Path
+):
+    write_wiki(data_root, WIKI)
+    view.rmdir()
+
+    assert main(["capture"]) == 1
+
+    assert not view.exists()
+    failure = view_status(data_root).last_failure
+    assert failure is not None
+    assert failure.reason == "the view's folder isn't in the vault copy"
+
+
+def test_a_views_folder_that_is_a_link_is_never_written_through(
+    data_root: Path, vault: Path, view: Path
+):
+    write_wiki(data_root, WIKI)
+    view.rmdir()
+    view.symlink_to(vault / "Daily", target_is_directory=True)
+    copy = files_in(vault / "Daily")
+
+    assert main(["capture"]) == 1
+
+    assert files_in(vault / "Daily") == copy
+    failure = view_status(data_root).last_failure
+    assert failure is not None
+    assert failure.reason == "the view's folder is a link, or is reached through one"
+
+
+@pytest.mark.parametrize(
+    ("daily_notes", "named", "problem"),
+    [
+        # The wiki's day logs would be captured as the owner's daily notes.
+        ("Daily", "Daily", "is the daily-notes folder, holds it, or is in it"),
+        ("Journal/Daily", "Journal", "is the daily-notes folder, holds it, or is in it"),
+        ("Daily", "Daily/Wiki", "is the daily-notes folder, holds it, or is in it"),
+        # One folder on the owner's Mac, whose filesystem ignores case.
+        ("Journal", "journal", "is the daily-notes folder, holds it, or is in it"),
+        # What the units' grant of the folder refuses (deploy/home/lib.sh, vault_view).
+        ("Daily", "", "is empty"),
+        ("Daily", "/srv/Wiki", "is an absolute path"),
+        ("Daily", "../Wiki", "climbs out of the vault"),
+        ("Daily", "Notes/../../Wiki", "climbs out of the vault"),
+        ("Daily", "Wiki/", "isn't a folder's plain path"),
+        ("Daily", "Notes//Wiki", "isn't a folder's plain path"),
+        ("Daily", "./Wiki", "isn't a folder's plain path"),
+        ("Daily", ".obsidian", "is hidden, or in a hidden folder"),
+        ("Daily", "Notes/.wiki", "is hidden, or in a hidden folder"),
+        ("Daily", 'Wi"ki', "holds a quote, a backslash or a control character"),
+        ("Daily", "Wi\\ki", "holds a quote, a backslash or a control character"),
+        ("Daily", "Wi\tki", "holds a quote, a backslash or a control character"),
+    ],
+)
+def test_a_views_folder_that_wont_do_is_refused_as_configuration(
+    data_root: Path,
+    vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    daily_notes: str,
+    named: str,
+    problem: str,
+):
+    write_wiki(data_root, WIKI)
+    monkeypatch.setenv("PA_VAULT_DAILY_NOTES", daily_notes)
+    monkeypatch.setenv("PA_VAULT_VIEW", named)
+    copy = files_in(vault)
+
+    assert main(["capture"]) == 1
+
+    # Refused before the cycle starts: nothing is collected, published or recorded.
+    assert files_in(vault) == copy
+    assert not DataRoot(data_root).status.exists()
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert f"PA_VAULT_VIEW {problem}" in output.err
+    # The folder's name is the owner's, and is never printed.
+    assert named.strip("/.") == "" or named not in output.err
+
+
+def test_a_view_named_without_a_vault_copy_is_refused(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("PA_VAULT_DIR", raising=False)
+    monkeypatch.setenv("PA_VAULT_VIEW", "Wiki")
+
+    assert main(["capture"]) == 1
+
+    assert "PA_VAULT_VIEW is set but PA_VAULT_DIR is not" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("daily_notes", "named"), [("Daily", "Wiki"), ("Journal/Daily", "Journal/Wiki")]
+)
+def test_a_view_beside_the_daily_notes_captures_nothing_as_a_daily_note(
+    data_root: Path,
+    vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    daily_notes: str,
+    named: str,
+):
+    (vault / "Daily").rename(vault / "Notes")
+    (vault / daily_notes).parent.mkdir(exist_ok=True)
+    (vault / "Notes").rename(vault / daily_notes)
+    (vault / named).mkdir()
+    monkeypatch.setenv("PA_VAULT_DAILY_NOTES", daily_notes)
+    monkeypatch.setenv("PA_VAULT_VIEW", named)
+    write_wiki(data_root, WIKI)
+
+    assert main(["capture"]) == 0
+    # The view now holds a day log, named for its day as a daily note is.
+    assert (vault / named / "days" / "2026-10-05.md").is_file()
+    assert "capture: obsidian: collected 1" in capsys.readouterr().out
+    assert main(["capture"]) == 0
+
+    assert "capture: obsidian: collected 0" in capsys.readouterr().out
+    assert len(list((data_root / "l0" / "episodes").rglob("*.json"))) == 1
+
+
+WHEN = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} \S+"
+"""A time as `pa status` prints it."""
+
+
+def view_line(capsys: pytest.CaptureFixture[str]) -> str:
+    """`pa status`'s line about the view."""
+    capsys.readouterr()
+    assert main(["status"]) == 0
+    [line] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("view:")]
+    return line
+
+
+def test_pa_status_shows_when_the_view_was_last_published(
+    data_root: Path, view: Path, capsys: pytest.CaptureFixture[str]
+):
+    write_wiki(data_root, WIKI)
+    assert main(["capture"]) == 0
+
+    assert re.fullmatch(rf"view: last published {WHEN}; last failure none", view_line(capsys))
+
+
+def test_pa_status_shows_the_views_last_failure_without_content(
+    data_root: Path, view: Path, capsys: pytest.CaptureFixture[str]
+):
+    write_wiki(data_root, WIKI)
+    assert main(["capture"]) == 0
+    wiki_gone(data_root)
+    assert main(["capture"]) == 1
+
+    line = view_line(capsys)
+
+    assert re.fullmatch(
+        rf"view: last published {WHEN}; last failure {WHEN} \(the wiki is missing\)", line
+    )
+    assert main(["status"]) == 0
+    assert SALT not in capsys.readouterr().out
+
+
+def test_pa_status_with_no_view_published_says_so(
+    data_root: Path, vault: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["capture"]) == 0
+
+    assert view_line(capsys) == "view: last published never; last failure none"
+
+
+def test_pa_view_publish_publishes_once_by_hand(
+    data_root: Path, vault: Path, view: Path, capsys: pytest.CaptureFixture[str]
+):
+    write_wiki(data_root, WIKI)
+
+    assert main(["view", "publish"]) == 0
+
+    assert files_in(view) == WIKI
+    assert capsys.readouterr().out == "view publish: wrote 5, removed 0\n"
+    assert view_status(data_root).last_published is not None
+    # It publishes and does nothing else: no cycle ran.
+    assert not (data_root / "l0").exists()
+
+
+def test_pa_view_publish_skips_while_another_job_holds_the_lock(
+    data_root: Path, view: Path, capsys: pytest.CaptureFixture[str]
+):
+    write_wiki(data_root, WIKI)
+
+    with data_root_lock(DataRoot(data_root)):
+        assert main(["view", "publish"]) == 0
+
+    assert list(view.iterdir()) == []
+    out = capsys.readouterr().out
+    assert out == "view publish: skipped: another job holds the data root's lock\n"
+
+
+def test_pa_view_publish_with_no_view_named_says_so(
+    data_root: Path, vault: Path, capsys: pytest.CaptureFixture[str]
+):
+    write_wiki(data_root, WIKI)
+
+    assert main(["view", "publish"]) == 1
+
+    assert "no view is named: set PA_VAULT_VIEW" in capsys.readouterr().err
+    assert not DataRoot(data_root).status.exists()
+
+
+def test_pa_view_publish_that_fails_says_why_and_records_it(
+    data_root: Path, view: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["view", "publish"]) == 1
+
+    assert "pa: view publish: publish failed: the wiki is missing" in capsys.readouterr().err
+    failure = view_status(data_root).last_failure
+    assert failure is not None and failure.reason == "the wiki is missing"
