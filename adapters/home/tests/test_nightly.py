@@ -752,6 +752,12 @@ def files_in(folder: Path) -> dict[str, str]:
     }
 
 
+def wiki_files_in(view: Path) -> dict[str, str]:
+    """The files of the view's folder that a publish takes from the wiki: all but the action
+    items page, which the host generates there (#197)."""
+    return {name: text for name, text in files_in(view).items() if name != "action-items.md"}
+
+
 def as_published(files: dict[str, str]) -> dict[str, str]:
     """`files` of the wiki these nights build, as the view's folder holds them: their links, to
     the kitchen's page and to a slug with none, carry the folder's path (#196)."""
@@ -815,7 +821,7 @@ def test_the_nightly_job_publishes_the_view_after_its_librarian_step_and_after_d
     # By the time dreaming started, the view held what the night's librarian run wrote.
     assert "days/2020-01-02.md" in at_dreaming
     # And at the end, what dreaming changed.
-    assert files_in(view) == as_published(files_in(data_root / "wiki"))
+    assert wiki_files_in(view) == as_published(files_in(data_root / "wiki"))
     assert files_in(view)["topics/kitchen.md"] == on_hold
     assert status(data_root).view.last_published == FIRST_NIGHT
     assert status(data_root).view.last_failure is None
@@ -832,7 +838,7 @@ def test_a_night_without_a_dreaming_run_publishes_after_its_librarian_step(
 
     assert not outcome.failed and outcome.dreaming is None
     assert "days/2020-01-02.md" in files_in(view)
-    assert files_in(view) == as_published(files_in(data_root / "wiki"))
+    assert wiki_files_in(view) == as_published(files_in(data_root / "wiki"))
 
 
 def test_a_night_whose_publish_fails_records_it_and_still_runs_every_other_step(

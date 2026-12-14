@@ -255,7 +255,8 @@ that day, a decision or loop names it, or the owner asks for one, and it then le
 file.
 
 No page is named `index`, `proposals`, `proposals-answered`, or `retired`: a link by one of
-those names goes to the file at the wiki's root.
+those names goes to the file at the wiki's root. No page is named `action-items` either: the
+owner's copy of the wiki has a page of that name, which the host writes.
 
 ## Searching the wiki
 

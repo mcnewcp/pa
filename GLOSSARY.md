@@ -138,6 +138,10 @@ _Avoid_: Knowledge base, memory, vault, notes
 The host's published copy of the wiki in one folder of the owner's Obsidian vault, which Obsidian Sync carries to their devices. It is derived and the host's alone: each publish writes what changed in the wiki, puts back an edit made in the folder, and removes what the wiki doesn't have. A published file differs from the wiki's in two ways: its links carry the folder's path, so none opens a note of the owner's, and its text is inert, so no plugin of theirs acts on it. The folder is the one place the PA writes outside its own store (ADR-0011).
 _Avoid_: Mirror, clone, export, vault (the vault is the owner's; the view is one folder of it)
 
+**Action items page**:
+The page at the root of the wiki view that lists every open loop in order of when it is due, each as a checkbox line. The host generates it from the wiki's loop lines at every publish: no model writes it, and the wiki never holds it. Its groups are near term (overdue, or due within 7 days), mid term (due within 60), long term (the rest), and Unsure (no due date). Each group lists what the owner owes under Mine, then what others owe under Waiting on, soonest first. A last section lists what closed in the last 7 days. An item is one line of the page, and carries an id that names its loop.
+_Avoid_: Task list, to-do list, backlog, board
+
 **Page**:
 One wiki file about one person, organization, or topic: where things stand, its decisions and open loops, and notes.
 _Avoid_: Article, entry, card

@@ -13,7 +13,8 @@ An error fails the run. The rules so far:
   well-formed decision and loop lines in Decisions and Open loops; a citation on every other
   line; and no template `<placeholder>` left in its summary, aliases, or title. No page is
   named for a file at the wiki's top level (`index`, `proposals`, `proposals-answered`,
-  `retired`), which a link by that name goes to.
+  `retired`), which a link by that name goes to, or for the wiki view's action items page
+  (`action-items`), which the host generates in the view and the wiki never holds.
 - **Citations** name episodes that are in L0.
 - **Proposals.** Each of the two files has one meaning. `proposals.md` holds at most its
   title, `# Proposals`, and well-formed open proposal lines. `proposals-answered.md` holds at
@@ -69,6 +70,7 @@ from pa_core.librarian.links import alias_targets
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.retirement import still_retired
 from pa_core.librarian.wiki import (
+    ACTION_ITEMS,
     ANSWERED_PROPOSALS,
     ANSWERED_PROPOSALS_TITLE,
     DAYS,
@@ -313,6 +315,12 @@ def _pages(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
             file.path,
             f"a page can't be named `{slug}`: {slug}.md is a file at the wiki's top level, and "
             f"[[{slug}]] links it",
+        )
+    elif f"{slug}.md" == ACTION_ITEMS:
+        yield Finding(
+            file.path,
+            f"a page can't be named `{slug}`: {slug}.md is the wiki view's action items page, "
+            f"and [[{slug}]] links it",
         )
     try:
         page = read_page(file.path, "\n".join(file.lines))

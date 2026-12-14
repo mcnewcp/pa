@@ -38,6 +38,9 @@ ROOT_FILES = (*PROPOSALS_FILES, RETIRED)
 """The files at the wiki's top level beside the index, each with a line format of its own."""
 DAYS = "days"
 """The folder of day logs."""
+ACTION_ITEMS = "action-items.md"
+"""The action items page: a file of the wiki view, which the host generates at the root of the
+view's folder (`pa_core.action_items`), and never a file of the wiki. No page takes its name."""
 
 CURRENT_STATE, DECISIONS, OPEN_LOOPS, NOTES = "Current state", "Decisions", "Open loops", "Notes"
 """The sections a page can have (`## <name>`). Current state and Notes are free-form."""
@@ -568,6 +571,21 @@ def pages(tree: Path) -> list[Page]:
             except PageFormatError:
                 continue
     return found
+
+
+@dataclass(frozen=True)
+class WikiLoop:
+    """A loop, and the file of the wiki whose line it is."""
+
+    path: str
+    """The file's path in the wiki, such as `topics/pergola-build.md`."""
+    loop: Loop
+
+
+def read_loops(tree: Path) -> list[WikiLoop]:
+    """Every well-formed loop line in the wiki at `tree`, open and closed: each page's, by
+    folder, then slug, in the page's order."""
+    return [WikiLoop(page.path, loop) for page in pages(tree) for loop in page.loops]
 
 
 # Proposals

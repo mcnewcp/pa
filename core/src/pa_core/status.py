@@ -1,10 +1,11 @@
 """The status model: how current the PA is, in one file the assistant can read.
 
 The status file holds each source's watermark and expected cadence, the last attempt and
-failure of every job, and how many payloads each source has had quarantined. It never holds
-content: a failure is recorded as a reason written without subjects, names, addresses, or
-bodies. Each job updates its own part and writes the whole file atomically, under the data
-root's lock, so a reader always sees one whole status.
+failure of every job, how many payloads each source has had quarantined, and how many items
+the action items page lists. It never holds content: a failure is recorded as a reason
+written without subjects, names, addresses, or bodies. Each job updates its own part and
+writes the whole file atomically, under the data root's lock, so a reader always sees one
+whole status.
 
 The assistant judges staleness itself, against its own "now", by the rule `Status.stale`
 keeps: a source is stale when its watermark is more than twice its cadence behind (a cycle's
@@ -119,6 +120,19 @@ class WikiStatus(_Model):
     waiting on the owner for. None until a run first counts them."""
 
 
+class ActionItemCounts(_Model):
+    """How many open items the action items page lists: counts, never an item."""
+
+    near_term: int = 0
+    """The items overdue or due within the near-term boundary."""
+    mid_term: int = 0
+    long_term: int = 0
+    unsure: int = 0
+    """The items with no due date."""
+    overdue: int = 0
+    """How many of the near-term items are past the day they were due."""
+
+
 class ViewStatus(_Model):
     """The wiki view: the folder of the owner's vault the host publishes the wiki into."""
 
@@ -128,6 +142,9 @@ class ViewStatus(_Model):
     last_failure: Failure | None = None
     """The most recent failed publish, kept after later successes. A failed publish leaves the
     view as it was, and the next capture cycle tries again."""
+    action_items: ActionItemCounts | None = None
+    """The open items on the action items page as last published. None until a publish first
+    counts them."""
 
 
 class NightlyStatus(_Model):

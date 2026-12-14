@@ -177,7 +177,7 @@ def _night(
         # librarian.run recorded it; a reason given already stands.
         outcome.librarian_failure = outcome.librarian_failure or librarian.run_failure_reason(error)
     # Whatever the run did: one that failed changed nothing, and the publish then writes nothing.
-    outcome.view_after_librarian = _publish(data_root, view, now)
+    outcome.view_after_librarian = _publish(data_root, view, time_zone, now)
 
     # Dreaming reviews the wiki the night's run left, so it waits for a night whose run
     # succeeded: one that failed or was held back left a wiki that is behind.
@@ -192,7 +192,7 @@ def _night(
             # the next night tries again.
             outcome.dreaming_failure = librarian.run_failure_reason(error)
         if outcome.dreaming is not None or outcome.dreaming_failure is not None:
-            outcome.view_after_dreaming = _publish(data_root, view, now)
+            outcome.view_after_dreaming = _publish(data_root, view, time_zone, now)
 
     try:
         outcome.snapshot = back_up(data_root, environ=environ, now=now)
@@ -202,14 +202,14 @@ def _night(
 
 
 def _publish(
-    data_root: DataRoot, view: ViewConfig | None, now: Callable[[], datetime]
+    data_root: DataRoot, view: ViewConfig | None, time_zone: ZoneInfo, now: Callable[[], datetime]
 ) -> Publish | None:
     """Publish the wiki into `view`, if there is one. `publish_view` records a publish that
     failed; one it couldn't record is reported here, and the night carries on."""
     if view is None:
         return None
     try:
-        return publish_view(data_root, view, now=now)
+        return publish_view(data_root, view, time_zone=time_zone, now=now)
     except Exception as error:
         return Publish(failure=failure_reason(error))
 

@@ -197,7 +197,7 @@ def run_capture_cycle(
         at=now(),
     )
     if view is not None:
-        outcome.view = publish_view(data_root, view, now=now)
+        outcome.view = publish_view(data_root, view, time_zone=time_zone, now=now)
     return outcome
 
 

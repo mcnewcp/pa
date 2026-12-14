@@ -4,6 +4,9 @@ temporary data root and a temporary vault copy, configured as the owner would co
 The view is a folder of the vault copy (`PA_VAULT_VIEW`), made beforehand as install-schedules.sh
 makes it. The Sync client never runs here. Tests assert on the view's folder, the rest of the
 copy, the wiki, and the status.
+
+The folder also holds the action items page, which the host generates beside the wiki's files
+(`test_action_items_publish.py`): one file more in every count of a first publish.
 """
 
 import os
@@ -100,6 +103,12 @@ def files_in(folder: Path) -> dict[str, str]:
     }
 
 
+def wiki_files_in(view: Path) -> dict[str, str]:
+    """Every file under the view's folder that a publish takes from the wiki: all but the
+    action items page."""
+    return {name: text for name, text in files_in(view).items() if name != "action-items.md"}
+
+
 def stamps(folder: Path) -> dict[str, tuple[int, int]]:
     """Each file under `folder` as the Sync client knows it: its inode and when it changed."""
     return {
@@ -116,8 +125,8 @@ def test_a_capture_cycle_publishes_the_wiki_and_a_second_cycle_writes_nothing(
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == as_published(WIKI)
-    assert "capture: view: wrote 5, removed 0" in capsys.readouterr().out
+    assert wiki_files_in(view) == as_published(WIKI)
+    assert "capture: view: wrote 6, removed 0" in capsys.readouterr().out
     written = stamps(view)
 
     assert main(["capture"]) == 0
@@ -141,6 +150,7 @@ def test_what_a_publish_writes_is_the_devbox_users_alone_as_the_rest_of_the_copy
         WIKI, 0o600
     )
     assert {name: mode for name, mode in modes.items() if name not in WIKI} == {
+        "action-items.md": 0o600,
         "days": 0o700,
         "people": 0o700,
         "topics": 0o700,
@@ -155,7 +165,7 @@ def test_what_an_interrupted_publish_left_is_cleared_by_the_next(data_root: Path
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == as_published(WIKI)
+    assert wiki_files_in(view) == as_published(WIKI)
     assert not (view / ".pa-publish").exists()
 
 
@@ -177,7 +187,7 @@ def test_the_folder_holds_what_the_wiki_has_and_nothing_else(
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == {**as_published(dropped), ".DS_Store": "a device's own\n"}
+    assert wiki_files_in(view) == {**as_published(dropped), ".DS_Store": "a device's own\n"}
     assert sorted(path.name for path in view.iterdir() if path.is_dir()) == ["days", "people"]
     assert "capture: view: wrote 1, removed 3" in capsys.readouterr().out
 
@@ -237,7 +247,7 @@ def test_a_publish_copies_and_never_follows_a_link(data_root: Path, vault: Path,
     assert main(["capture"]) == 0
 
     assert outside(vault, view) == copy
-    assert files_in(view) == as_published(WIKI)
+    assert wiki_files_in(view) == as_published(WIKI)
     published = [path for path in view.rglob("*")]
     assert not any(path.is_symlink() for path in published)
     wiki_inodes = {inode for inode, _ in stamps(data_root / "wiki").values()}
@@ -257,7 +267,7 @@ def test_only_the_files_of_the_wikis_layout_are_published(data_root: Path, vault
 
     assert main(["capture"]) == 0
 
-    assert files_in(view) == as_published(WIKI)
+    assert wiki_files_in(view) == as_published(WIKI)
 
 
 def test_with_no_view_named_a_cycle_publishes_nothing_and_records_no_failure(
@@ -320,7 +330,7 @@ def test_a_failed_publish_leaves_the_folder_as_it_was_and_the_next_cycle_publish
     view.chmod(0o700)
     assert main(["capture"]) == 0
 
-    assert files_in(view) == as_published(LATER)
+    assert wiki_files_in(view) == as_published(LATER)
     after = view_status(data_root)
     assert after.last_published is not None and after.last_published > recorded.last_failure.at
     assert after.last_failure == recorded.last_failure
@@ -543,8 +553,8 @@ def test_pa_view_publish_publishes_once_by_hand(
 
     assert main(["view", "publish"]) == 0
 
-    assert files_in(view) == as_published(WIKI)
-    assert capsys.readouterr().out == "view publish: wrote 5, removed 0\n"
+    assert wiki_files_in(view) == as_published(WIKI)
+    assert capsys.readouterr().out == "view publish: wrote 6, removed 0\n"
     assert view_status(data_root).last_published is not None
     # It publishes and does nothing else: no cycle ran.
     assert not (data_root / "l0").exists()

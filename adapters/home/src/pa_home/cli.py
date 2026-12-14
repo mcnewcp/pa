@@ -578,14 +578,16 @@ def _report_cycle(outcome: CycleOutcome, time_zone: ZoneInfo, name: str) -> None
 
 
 def _publish_view(data_root: DataRoot) -> int:
-    view = load_capture_config().view
+    view, time_zone = load_capture_config().view, load_time_zone()
     if view is None:
         raise ConfigError(
             f"no view is named: set {VAULT_VIEW_VAR} to the view's folder, relative to the vault"
         )
     try:
         with data_root_lock(data_root):
-            publish = publish_view(data_root, view, now=lambda: datetime.now(UTC))
+            publish = publish_view(
+                data_root, view, time_zone=time_zone, now=lambda: datetime.now(UTC)
+            )
     except LockHeld:
         print(skipped("view publish"))
         return 0
@@ -745,6 +747,14 @@ def _print_status(data_root: DataRoot) -> None:
         f"view: last published {moment(status.view.last_published)}; "
         f"last failure {failure(status.view.last_failure)}"
     )
+    items = status.view.action_items
+    if items is None:
+        print("action items: not published yet")
+    else:
+        print(
+            f"action items: near term {items.near_term} ({items.overdue} overdue), "
+            f"mid term {items.mid_term}, long term {items.long_term}, unsure {items.unsure}"
+        )
     print(
         f"backup: last success {moment(status.backup.last_success)}; "
         f"last failure {failure(status.backup.last_failure)}"

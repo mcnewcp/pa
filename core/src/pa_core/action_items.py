@@ -1,0 +1,354 @@
+"""The action items page: every open loop of the wiki on one page, in order of when it is due
+(spec #183).
+
+The host generates the page from the wiki's loop lines at every publish; no model writes it.
+It belongs to the wiki view (ADR-0011), not the wiki: it is never committed, linted as a wiki
+file, or mounted for the assistant, and lint keeps its name from every wiki page.
+
+`action_items_page` is the one entry point. This module alone knows the grouping, the ordering,
+the line format and the ids:
+
+- **Groups.** Near term is anything overdue or due within 7 days, mid term anything due within
+  60, long term the rest, and Unsure holds the loops with no due date. Each group lists what the
+  owner owes under Mine, then what others owe under Waiting on, soonest first.
+- **The day.** A page is for one day, the day of the publish in the owner's time zone, and says
+  which. It shows no time of day: the same loops on the same day give the same page, so a
+  publish with nothing new leaves the file alone and the Sync client has nothing to send.
+- **A line** is a Markdown task line: what the loop is, a link to the other party and to the
+  topic whose page it is on, and its date. It shows no citation.
+- **An item's id** is a digest of its loop's reference (`LoopReference`), written as an Obsidian
+  block id at the end of the line, where reading view hides it. A device that ticks a line may
+  change more of it than its box, so nothing reads the id by its place: `find_item_id` finds it
+  wherever it is.
+- **The published-items record** (`PublishedItems`) maps each id on the page to its reference,
+  for the check-off collector. An id is a digest of its reference, so a record never maps one
+  to another loop, however old the page a device still shows.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from pa_core.atomic import write_atomically
+from pa_core.librarian.wiki import ACTION_ITEMS, OWNER, TOPIC, Loop, WikiLoop
+from pa_core.status import ActionItemCounts
+
+PAGE = ACTION_ITEMS
+"""The page's file, at the root of the view's folder. A link to it goes by its name, which lint
+keeps from every wiki page."""
+
+_NEAR_TERM, _MID_TERM, _LONG_TERM, _UNSURE = "Near term", "Mid term", "Long term", "Unsure"
+"""The groups of open items, in the page's order."""
+_MINE, _WAITING_ON = "Mine", "Waiting on"
+"""The two headings of a group: what the owner owes, then what others owe."""
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+_ID_LENGTH = 12
+_ITEM_ID = re.compile(rf"(?<!\S)\^([0-9a-f]{{{_ID_LENGTH}}})(?![\w-])")
+"""An item's id as its line holds it: a block id, `^` and the id, apart from the text around
+it. An item's own text never holds one, since its carets are written escaped."""
+_RECORD_VERSION = 1
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """Where the page's groups end and how far back its closed section goes, in days from the
+    day of the publish."""
+
+    near_days: int = 7
+    """Near term is anything overdue, or due within this many days."""
+    mid_days: int = 60
+    """Mid term is anything later that is due within this many days. Long term is the rest."""
+    closed_days: int = 7
+    """The closed section lists the loops closed within this many days."""
+
+
+THRESHOLDS = Thresholds()
+"""The page's thresholds unless configured otherwise: 7, 60 and 7 days."""
+
+
+@dataclass(frozen=True)
+class LoopReference:
+    """Which loop an item is: what a check-off names its loop by. It holds no text of the
+    loop's, which may derive from mail, only a digest of it."""
+
+    page: str
+    """The path in the wiki of the file the loop's line is in, such as
+    `topics/pergola-build.md`."""
+    owed_by: str
+    """`me`, or a slug."""
+    owed_to: str
+    episodes: tuple[str, ...]
+    """The episodes that opened the loop, as its line cites them."""
+    text: str
+    """A digest of what the loop is, as its line words it."""
+
+    @classmethod
+    def of(cls, found: WikiLoop) -> LoopReference:
+        """The reference of a loop of the wiki. A loop keeps it while its line keeps its page,
+        its parties, its opening citations and its wording: through a new due date, and through
+        closing."""
+        loop = found.loop
+        text = hashlib.sha256(loop.what.encode()).hexdigest()[:16]
+        return cls(found.path, loop.owed_by, loop.owed_to, loop.citations, text)
+
+    @property
+    def id(self) -> str:
+        """The id of the item for this loop: a digest of the whole reference, so it depends on
+        nothing else the wiki or the page holds."""
+        whole = json.dumps(self.to_json(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(whole.encode()).hexdigest()[:_ID_LENGTH]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "page": self.page,
+            "owed_by": self.owed_by,
+            "owed_to": self.owed_to,
+            "episodes": list(self.episodes),
+            "text": self.text,
+        }
+
+    @classmethod
+    def from_json(cls, value: Mapping[str, Any]) -> LoopReference:
+        return cls(
+            page=str(value["page"]),
+            owed_by=str(value["owed_by"]),
+            owed_to=str(value["owed_to"]),
+            episodes=tuple(str(episode) for episode in value["episodes"]),
+            text=str(value["text"]),
+        )
+
+
+@dataclass(frozen=True)
+class CheckOff:
+    """The owner's latest mark on an item, as L0 holds it: a tick, a note, or both."""
+
+    reference: LoopReference
+    ticked: bool
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class PublishedItems:
+    """The published-items record: each id the page holds, with the reference of its loop."""
+
+    open: Mapping[str, LoopReference] = field(default_factory=dict)
+    """The open items, which take a tick."""
+    closed: Mapping[str, LoopReference] = field(default_factory=dict)
+    """The lines of the closed section, which the host wrote checked: no tick of the owner's."""
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "version": _RECORD_VERSION,
+            "open": {item: reference.to_json() for item, reference in self.open.items()},
+            "closed": {item: reference.to_json() for item, reference in self.closed.items()},
+        }
+
+    @classmethod
+    def from_json(cls, value: Mapping[str, Any]) -> PublishedItems:
+        if value.get("version") != _RECORD_VERSION:
+            raise ValueError("a published-items record of another version")
+        return cls(
+            open={item: LoopReference.from_json(ref) for item, ref in value["open"].items()},
+            closed={item: LoopReference.from_json(ref) for item, ref in value["closed"].items()},
+        )
+
+
+def read_published_items(path: Path) -> PublishedItems:
+    """The published-items record at `path`, or an empty one if nothing was published yet."""
+    if not path.exists():
+        return PublishedItems()
+    return PublishedItems.from_json(json.loads(path.read_bytes()))
+
+
+def write_published_items(path: Path, items: PublishedItems) -> None:
+    """Replace the published-items record at `path` with `items`, in one step. It names pages,
+    parties and episodes, so it is the owner's alone to read."""
+    write_atomically(path, (json.dumps(items.to_json(), indent=2) + "\n").encode(), mode=0o600)
+
+
+def find_item_id(line: str) -> str | None:
+    """The id of the item a line of the page holds, wherever it is on the line; None when the
+    line holds none. The last one counts when a line holds more than one."""
+    found = _ITEM_ID.findall(line)
+    return found[-1] if found else None
+
+
+@dataclass(frozen=True)
+class ActionItems:
+    """One generated page."""
+
+    text: str
+    """The page's text, before the changes a publish makes to every file of the view."""
+    published: PublishedItems
+    """The published-items record of this page."""
+    counts: ActionItemCounts
+    """How many open items the page lists, for the status."""
+
+
+def action_items_page(
+    loops: Iterable[WikiLoop],
+    check_offs: Iterable[CheckOff] = (),
+    *,
+    day: date,
+    thresholds: Thresholds = THRESHOLDS,
+) -> ActionItems:
+    """The action items page for the wiki's `loops`, open and closed, generated on `day`: the
+    day of the publish in the owner's time zone.
+
+    `check_offs` are the owner's latest mark on each item, as L0 holds them. None is shown yet
+    (#199). The same loops, check-offs, day and thresholds give the same page and the same
+    record. A loop line the wiki holds twice is one item, and an open one where the wiki holds
+    it both open and closed.
+    """
+    items: dict[str, _Item] = {}
+    for found in sorted(loops, key=lambda found: not found.loop.is_open):
+        reference = LoopReference.of(found)
+        items.setdefault(reference.id, _Item(reference.id, reference, found))
+    lines = [
+        "# Action items",
+        "",
+        "Tick an item's box when it's done. To add a note, indent a line under the item.",
+        "",
+        f"Generated {_day(day, day)}.",
+    ]
+    # Each group's items, in the page's order.
+    listed: dict[str, list[_Item]] = {}
+    for group in (_NEAR_TERM, _MID_TERM, _LONG_TERM, _UNSURE):
+        listed[group] = []
+        for side in (_MINE, _WAITING_ON):
+            under = sorted(
+                (
+                    item
+                    for item in items.values()
+                    if item.loop.is_open
+                    and (_group(item.loop, day, thresholds), _side(item.loop)) == (group, side)
+                ),
+                key=_order,
+            )
+            if under:
+                lines += [] if listed[group] else ["", f"## {group}"]
+                lines += ["", f"### {side}", "", *(_open_line(item, day) for item in under)]
+                listed[group] += under
+    closed = sorted(
+        (item for item in items.values() if _closed_within(item.loop, day, thresholds)),
+        key=_latest,
+    )
+    if closed:
+        days = "day" if thresholds.closed_days == 1 else f"{thresholds.closed_days} days"
+        lines += ["", f"## Closed in the last {days}", ""]
+        lines += [_closed_line(item, day) for item in closed]
+    return ActionItems(
+        text="".join(f"{line}\n" for line in lines),
+        published=PublishedItems(
+            open={item.id: item.reference for group in listed.values() for item in group},
+            closed={item.id: item.reference for item in closed},
+        ),
+        counts=ActionItemCounts(
+            near_term=len(listed[_NEAR_TERM]),
+            mid_term=len(listed[_MID_TERM]),
+            long_term=len(listed[_LONG_TERM]),
+            unsure=len(listed[_UNSURE]),
+            overdue=sum(_is_overdue(item.loop, day) for item in listed[_NEAR_TERM]),
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class _Item:
+    """A loop as the page lists it."""
+
+    id: str
+    reference: LoopReference
+    found: WikiLoop
+
+    @property
+    def loop(self) -> Loop:
+        return self.found.loop
+
+
+def _group(loop: Loop, day: date, thresholds: Thresholds) -> str:
+    """The group an open loop is listed in on `day`."""
+    if loop.due is None:
+        return _UNSURE
+    ahead = (loop.due - day).days
+    if ahead <= thresholds.near_days:
+        return _NEAR_TERM
+    return _MID_TERM if ahead <= thresholds.mid_days else _LONG_TERM
+
+
+def _side(loop: Loop) -> str:
+    """Whose a loop is to settle: the owner's own, or one they wait on."""
+    return _MINE if loop.owed_by == OWNER else _WAITING_ON
+
+
+def _is_overdue(loop: Loop, day: date) -> bool:
+    return loop.due is not None and loop.due < day
+
+
+def _closed_within(loop: Loop, day: date, thresholds: Thresholds) -> bool:
+    """Whether a loop closed inside the closed section's window, which ends on `day`."""
+    return loop.closed is not None and (day - loop.closed.day).days <= thresholds.closed_days
+
+
+def _order(item: _Item) -> tuple[date, date, str, str]:
+    """What a group's items are sorted by: the day due, soonest first, so an overdue item
+    comes before every other; then the day opened, which alone orders undated items."""
+    loop = item.loop
+    return loop.due or date.min, loop.opened, loop.what.casefold(), item.id
+
+
+def _latest(item: _Item) -> tuple[int, str, str]:
+    """What the closed section's lines are sorted by: the day closed, latest first."""
+    closed = item.loop.closed
+    return -closed.day.toordinal() if closed else 0, item.loop.what.casefold(), item.id
+
+
+def _open_line(item: _Item, day: date) -> str:
+    """An open loop's task line."""
+    loop = item.loop
+    parts = ["**Overdue**"] if _is_overdue(loop, day) else []
+    parts += _what(item.found)
+    if loop.due is not None:
+        parts.append(f"due {_day(loop.due, day)}")
+    return f"- [ ] {' · '.join(parts)} ^{item.id}"
+
+
+def _closed_line(item: _Item, day: date) -> str:
+    """A closed loop's line: checked, with the day it closed in place of the day it was due."""
+    closed = item.loop.closed
+    parts = [*_what(item.found), *([f"closed {_day(closed.day, day)}"] if closed else [])]
+    return f"- [x] {' · '.join(parts)} ^{item.id}"
+
+
+def _what(found: WikiLoop) -> list[str]:
+    """What a loop is and whom it is with, as the parts of its line: for a loop the owner
+    owes, what it is, then a link to the other party; for one owed to the owner, the party's
+    link, then what it is; for one between two others, both. A loop on a topic's page links
+    the topic too."""
+    loop = found.loop
+    # A caret is written escaped, so no text reads as an item's id. Markdown shows it the same.
+    what = (loop.what[:1].upper() + loop.what[1:]).replace("^", "\\^")
+    if loop.owed_by == OWNER:
+        parts = [what] if loop.owed_to == OWNER else [what, f"[[{loop.owed_to}]]"]
+    elif loop.owed_to == OWNER:
+        parts = [f"[[{loop.owed_by}]]: {what}"]
+    else:
+        parts = [f"[[{loop.owed_by}]] → [[{loop.owed_to}]]: {what}"]
+    folder, _, name = found.path.partition("/")
+    if folder == TOPIC.folder:
+        parts.append(f"[[{name.removesuffix('.md')}]]")
+    return parts
+
+
+def _day(shown: date, today: date) -> str:
+    """`shown` as the page writes a day: `Dec 9`, with its year when that isn't `today`'s."""
+    year = "" if shown.year == today.year else f", {shown.year}"
+    return f"{_MONTHS[shown.month - 1]} {shown.day}{year}"
