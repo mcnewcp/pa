@@ -2156,7 +2156,7 @@ if [[ -n $VIEW ]]; then
   fi
   ok "$PA_VAULT_ENV names the view's folder"
 else
-  say "The view is one folder of your vault, and the PA's alone: a publish mirrors the wiki into"
+  say "The view is one folder of your vault, and the PA's alone: a publish copies the wiki into"
   say "it and removes whatever else it holds. So name a folder the vault doesn't have yet, by"
   say "its path in the vault, such as Wiki. It can't be the daily-notes folder, hold it, or be in"
   say "it, and it can't be hidden. Nothing is changed until it's checked."

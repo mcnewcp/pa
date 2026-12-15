@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from pa_home.config import load_librarian_config
+from pa_home.config import ConfigError, load_capture_config, load_librarian_config
 
 DEPLOY = Path(__file__).resolve().parents[1]
 LIB = DEPLOY / "lib.sh"
@@ -836,6 +836,53 @@ def test_installing_needs_the_checkouts_venv(installer: Any, instance: dict[str,
     assert result.returncode == 1
     assert "run uv sync" in result.stderr
     assert installer.of("sudo") == []
+
+
+FOLDER_VERDICTS = [
+    ("Wiki", "Daily", ""),
+    ("Notes/PA Wiki", "Journal/Daily", ""),
+    ("Dailies", "Daily", ""),
+    ("", "Daily", "is empty"),
+    ("/Wiki", "Daily", "is an absolute path"),
+    ('Wi"ki', "Daily", "holds a quote, a backslash or a control character"),
+    ("Wi\\ki", "Daily", "holds a quote, a backslash or a control character"),
+    ("Wi\tki", "Daily", "holds a quote, a backslash or a control character"),
+    ("../Wiki", "Daily", "climbs out of the vault"),
+    ("Notes/../Wiki", "Daily", "climbs out of the vault"),
+    ("Wiki/", "Daily", "isn't a folder's plain path"),
+    ("Notes//Wiki", "Daily", "isn't a folder's plain path"),
+    ("./Wiki", "Daily", "isn't a folder's plain path"),
+    (".obsidian", "Daily", "is hidden, or in a hidden folder"),
+    ("Notes/.Wiki", "Daily", "is hidden, or in a hidden folder"),
+    ("Daily", "Daily", "is the daily-notes folder, holds it, or is in it"),
+    ("Daily/Wiki", "Daily", "is the daily-notes folder, holds it, or is in it"),
+    ("Journal", "Journal/Daily", "is the daily-notes folder, holds it, or is in it"),
+    ("Wiki#1", "Daily", "holds a character a link can't (# ^ | [ ])"),
+    ("Wi^ki", "Daily", "holds a character a link can't (# ^ | [ ])"),
+    ("A|B", "Daily", "holds a character a link can't (# ^ | [ ])"),
+    ("[Wiki]", "Daily", "holds a character a link can't (# ^ | [ ])"),
+]
+"""Folder names for the view, beside a daily-notes folder, and why each won't do ("" for one
+that will). Python compares the daily-notes folder without case and lib.sh with it (the wizard
+asks again without), so no name here differs from it only in case."""
+
+
+@pytest.mark.parametrize(("view", "daily", "verdict"), FOLDER_VERDICTS)
+def test_lib_sh_and_the_capture_config_give_a_view_folder_the_same_verdict(
+    home: Path, tmp_path: Path, view: str, daily: str, verdict: str
+):
+    """The units' grant of the folder (lib.sh) and the publish (pa_home.config) go by the same
+    rules, written twice since two languages need them."""
+    in_bash = lib(f"vault_view_problem {shlex.quote(view)} {shlex.quote(daily)}", home).strip()
+    environ = {"PA_VAULT_DIR": str(tmp_path), "PA_VAULT_DAILY_NOTES": daily, "PA_VAULT_VIEW": view}
+    try:
+        load_capture_config(environ)
+    except ConfigError as error:
+        in_python = str(error).removeprefix("PA_VAULT_VIEW ").partition(": name a folder")[0]
+    else:
+        in_python = ""
+
+    assert in_bash == in_python == verdict
 
 
 # Checking them

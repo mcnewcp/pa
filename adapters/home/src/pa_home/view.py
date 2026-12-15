@@ -1,7 +1,7 @@
 """The view publisher: the host's copy of the wiki in the view's folder of the vault copy.
 
 The wiki view is one folder of the owner's vault, which the Sync client carries to their devices
-(ADR-0011). A publish mirrors the wiki's tree into it: the index, the root files, the day logs
+(ADR-0011). A publish copies the wiki's tree into it: the index, the root files, the day logs
 and the pages.
 
 - It writes what changed and leaves a file it would write unchanged alone, so the Sync client
@@ -222,7 +222,7 @@ def _publish(
     # publish took off: the collector reads a tick on an item the record names as a new one.
     off_already = {item: at for item, at in spent.items() if before.spent.get(item) == at}
     write_published_items(data_root.published_items, replace(page.published, spent=off_already))
-    done = _mirror(folder, published)
+    done = _write_folder(folder, published)
     if spent != off_already:
         write_published_items(data_root.published_items, replace(page.published, spent=spent))
     return replace(done, items=page.counts, waiting=len(waiting))
@@ -335,7 +335,7 @@ def _held(folder: Path) -> _Held:
     return held
 
 
-def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> PublishOutcome:
+def _write_folder(folder: Path, files: Mapping[PurePosixPath, bytes]) -> PublishOutcome:
     """Make `folder` hold `files`, each by its path there, and nothing else, hidden files
     aside. Every changed file is written under `STAGING` before anything in the folder changes,
     so a publish that can't write leaves the folder as it was."""
