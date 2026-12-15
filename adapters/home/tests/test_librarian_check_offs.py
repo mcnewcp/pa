@@ -14,6 +14,7 @@ import subprocess
 import textwrap
 from datetime import datetime, time, timedelta
 from email.utils import format_datetime
+from itertools import takewhile
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -21,6 +22,7 @@ import pytest
 
 from pa_core.action_items import LoopReference, find_item_id
 from pa_core.librarian.wiki import WikiLoop, parse_loop
+from pa_core.normalizers.assistant_chat import encode_exchange
 from pa_core.status import LibrarianRun, read_status
 from pa_home.cli import main
 from pa_home.librarian_project import LIBRARIAN_PROJECT, WIKI_SCHEMA
@@ -667,6 +669,9 @@ def view(data_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     monkeypatch.setenv("PA_VAULT_DIR", str(vault))
     monkeypatch.setenv("PA_VAULT_DAILY_NOTES", "Daily")
     monkeypatch.setenv("PA_VAULT_VIEW", "Wiki")
+    # A capture cycle here collects the vault and the page, and no source over the network.
+    for var in ("PA_GMAIL_TOKEN", "PA_ICLOUD_CALENDARS"):
+        monkeypatch.delenv(var, raising=False)
     return vault / "Wiki"
 
 
@@ -708,6 +713,191 @@ def test_after_the_run_the_page_lists_the_item_under_closed_and_not_in_its_group
     assert [line.partition(": ")[2] for line in listed["Unsure"]] == [
         f"Send the permit ^{reference(ROOFER, permit(mail)).id}"
     ]
+
+
+# From the page to the wiki and back: the collector, the runs and the publish together (#199).
+
+
+def capture() -> None:
+    """A capture cycle, as `pa capture` runs one: it collects the owner's marks from the page,
+    lands them in L0, and publishes the view."""
+    assert main(["capture"]) == 0
+
+
+def tick_on_the_page(view: Path, item: str, *under: str) -> None:
+    """The owner's device ticks the item `item` on the page, and puts `under` under it."""
+    lines = (view / "action-items.md").read_text().splitlines()
+    [at] = [number for number, line in enumerate(lines) if find_item_id(line) == item]
+    assert lines[at].startswith("- [ ] ")
+    lines[at : at + 1] = ["- [x] " + lines[at].removeprefix("- [ ] "), *under]
+    (view / "action-items.md").write_text("".join(f"{line}\n" for line in lines))
+
+
+def captured_check_offs(data_root: Path) -> list[str]:
+    """The ids of the check-off episodes in L0, in the order they were captured."""
+    held = [
+        json.loads(file.read_bytes())
+        for file in (data_root / "l0" / "episodes" / "action_items").rglob("*.json")
+    ]
+    held.sort(key=lambda envelope: datetime.fromisoformat(envelope["captured_at"]))
+    return [envelope["episode_id"] for envelope in held]
+
+
+def item_on_the_page(view: Path, item: str) -> list[str]:
+    """The item's line on the page as the folder holds it, and the lines under it."""
+    lines = (view / "action-items.md").read_text().splitlines()
+    [at] = [number for number, line in enumerate(lines) if find_item_id(line) == item]
+    return [lines[at], *takewhile(lambda line: line.startswith("    "), lines[at + 1 :])]
+
+
+def waiting(data_root: Path) -> int | None:
+    """How many check-offs the status says wait for the librarian."""
+    return read_status(data_root / "status" / "status.json").check_offs.waiting
+
+
+def ticked_on_the_page(data_root: Path, view: Path) -> tuple[str, str, str]:
+    """The roofer's page after its first night, published, and the owner's tick of the deposit
+    on the action items page with a note, which a capture cycle lands. Returns the mail's
+    episode id, the item's id and the check-off's episode id."""
+    mail = first_night(data_root)
+    item = reference(ROOFER, deposit(mail)).id
+    published_page(view)
+    tick_on_the_page(view, item, "    - paid by check")
+    capture()
+    [paid] = captured_check_offs(data_root)
+    return mail, item, paid
+
+
+def test_a_tick_made_on_the_page_is_captured_and_closed_by_the_run_and_then_listed_under_closed(
+    data_root: Path, view: Path
+):
+    mail, item, paid = ticked_on_the_page(data_root, view)
+    # The tick holds the box while its check-off waits for the run.
+    assert published_page(view)["Near term"] == [deposit_item(item, "x")]
+    assert item_on_the_page(view, item) == [deposit_item(item, "x"), "    - paid by check"]
+    assert waiting(data_root) == 1
+    closed = roofer(mail, closing(deposit(mail), paid), permit(mail), state="The deposit is paid")
+    script(data_root, consolidation=[{"write": ROOFER, "text": closed}])
+
+    assert run_librarian() == 0
+
+    # The run was offered the check-off the collector captured, with its loop, and closed it.
+    assert sessions(data_root, "consolidation")[-1]["check_offs"] == [
+        {
+            "episode": paid,
+            "day": TODAY,
+            "ticked": True,
+            "note": "paid by check",
+            "loop": {"page": ROOFER, "line": deposit(mail)},
+        }
+    ]
+    assert wiki_files(data_root)[ROOFER] == closed
+    listed = published_page(view)
+    assert listed["Closed in the last 7 days"] == [
+        "- [x] Pay the deposit · [[Wiki/orgs/summit-roofing|summit-roofing]] "
+        f"· closed {day_on_the_page(0)} ^{item}"
+    ]
+    assert "Near term" not in listed
+    assert waiting(data_root) == 0
+    # The closed line is the host's: the next cycle captures nothing from it.
+    capture()
+    assert captured_check_offs(data_root) == [paid]
+
+
+def told_the_assistant(data_root: Path, owner: str, assistant: str) -> str:
+    """An exchange with the assistant, as the capture hook drops it in the inbox, landed in L0.
+    Returns its episode id."""
+    started = datetime.now(CHICAGO)
+    exchange = encode_exchange(
+        session_id="5b0f3c2e-8d41-4a7e-9c16-2f7d0a9e4b13",
+        message_id="msg_0001",
+        started_at=started.isoformat(),
+        ended_at=(started + timedelta(seconds=20)).isoformat(),
+        turns=[("owner", owner), ("assistant", assistant)],
+    )
+    return ingest_one(data_root, "assistant_chat/not-paid.json", exchange)
+
+
+def test_a_loop_reopened_after_its_tick_shows_open_with_its_note_and_takes_a_new_tick(
+    data_root: Path, view: Path
+):
+    mail, item, paid = ticked_on_the_page(data_root, view)
+    closed = roofer(mail, closing(deposit(mail), paid), permit(mail), state="The deposit is paid")
+    script(data_root, consolidation=[{"write": ROOFER, "text": closed}])
+    assert run_librarian() == 0
+    assert "Near term" not in published_page(view)
+
+    # The owner tells the assistant the tick was wrong, and the next run reopens the loop as
+    # it stood: the same line, so the same item.
+    told_the_assistant(
+        data_root,
+        "I ticked the roofer's deposit by mistake. It isn't paid yet.",
+        "Noted: the deposit to Summit Roofing is still open.",
+    )
+    reopened = roofer(mail, deposit(mail), permit(mail))
+    script(data_root, consolidation=[{"write": ROOFER, "text": reopened}])
+    assert run_librarian() == 0
+
+    # The page shows the item open again, with the owner's note under it.
+    listed = published_page(view)
+    assert listed["Near term"] == [deposit_item(item, " ")]
+    assert "Closed in the last 7 days" not in listed
+    assert item_on_the_page(view, item) == [deposit_item(item, " "), "    - paid by check"]
+    assert waiting(data_root) == 0
+    # The host took the tick off, not the owner: no version says they unticked the item.
+    capture()
+    capture()
+    assert captured_check_offs(data_root) == [paid]
+    assert item_on_the_page(view, item) == [deposit_item(item, " "), "    - paid by check"]
+
+    # The owner ticks it afresh: a new check-off, which holds the box while it waits.
+    tick_on_the_page(view, item)
+    capture()
+
+    [_, again] = captured_check_offs(data_root)
+    assert again != paid
+    assert item_on_the_page(view, item) == [deposit_item(item, "x"), "    - paid by check"]
+    assert waiting(data_root) == 1
+    # And the night's run closes the loop on it.
+    closed = roofer(mail, closing(deposit(mail), again), permit(mail), state="The deposit is paid")
+    script(data_root, consolidation=[{"write": ROOFER, "text": closed}])
+    assert run_librarian() == 0
+    offered = sessions(data_root, "consolidation")[-1]["check_offs"]
+    assert [check_off["episode"] for check_off in offered] == [again]
+    listed = published_page(view)
+    assert [find_item_id(line) for line in listed["Closed in the last 7 days"]] == [item]
+
+
+def test_a_run_that_fails_leaves_the_check_off_waiting_and_its_tick_holding_the_box(
+    data_root: Path, view: Path
+):
+    mail, item, paid = ticked_on_the_page(data_root, view)
+    # The session never closes the loop, so the run fails and commits nothing.
+    left = [{"write": ROOFER, "text": roofer(mail, deposit(mail), permit(mail))}]
+    script(data_root, consolidation=left, consolidation_resume=left)
+
+    assert run_librarian() != 0
+
+    assert published_page(view)["Near term"] == [deposit_item(item, "x")]
+    assert waiting(data_root) == 1
+    capture()
+    assert captured_check_offs(data_root) == [paid]
+    assert item_on_the_page(view, item) == [deposit_item(item, "x"), "    - paid by check"]
+
+
+def deposit_item(item: str, box: str) -> str:
+    """The deposit's line on the page while its loop is open, with `box` in its box."""
+    return (
+        f"- [{box}] **Overdue** · Pay the deposit · [[Wiki/orgs/summit-roofing|summit-roofing]] "
+        f"· due {day_on_the_page(3)} ^{item}"
+    )
+
+
+def day_on_the_page(days: int) -> str:
+    """The day `days` days ago as the page writes it, such as `Dec 9`."""
+    day = datetime.now(CHICAGO).date() - timedelta(days=days)
+    year = "" if day.year == datetime.now(CHICAGO).year else f", {day.year}"
+    return f"{day:%b} {day.day}{year}"
 
 
 def test_a_replay_offers_a_check_off_with_its_loop_as_a_production_run_does(
@@ -911,3 +1101,14 @@ def test_the_glossary_says_a_check_off_is_a_correction_and_closes_a_loop_in_drea
     assert "A check-off is a correction too" in entries["Correction"]
     assert "counted in the status as unplaced" in entries["Correction"]
     assert "daily notes, exchanges, or check-offs" in entries["Dreaming"]
+
+
+def test_the_glossary_says_a_tick_holds_its_box_while_its_check_off_waits_for_the_librarian():
+    glossary = (LIBRARIAN_PROJECT.parent / "GLOSSARY.md").read_text()
+    entries = dict(re.findall(r"^\*\*(.+?)\*\*:\n(.+)$", glossary, re.M))
+
+    page = entries["Action items page"]
+    assert "stays checked while its check-off waits for the librarian" in page
+    assert "whose loop is open all the same is spent" in page
+    assert "shows open again, with the note" in page
+    assert "no change of the owner's, and no version" in entries["Check-off"]
