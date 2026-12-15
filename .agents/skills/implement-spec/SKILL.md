@@ -14,6 +14,8 @@ The tickets are not a list of steps. They are a **task graph** with blocking rel
 
 Delegate all hands-on work, including debugging, to subagents, each started with a fresh context window.
 
+Start every subagent on Opus at high effort, whatever model this session runs on: pass `model: "opus"` and `effort: "high"` on each Agent call you make while running this skill. That covers the exploration, implementer, and merger subagents, and the reviewers that `code-review` starts in step 7.
+
 Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
 
 **Implementer subagents** should be run in the background where possible for maximum concurrency.

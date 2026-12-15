@@ -33,3 +33,7 @@ class CandidateKind(StrEnum):
     """An active page no observation has linked for a long time."""
     UNENGAGED = "unengaged"
     """A person's or an organization's page the owner has never engaged with."""
+    LOOP_ESTIMATE_PASSED = "loop-estimate-passed"
+    """An open loop whose estimated due date has passed. It is never past due by it."""
+    LOOP_UNDATED = "loop-undated"
+    """An open loop with neither a due date nor an estimate."""

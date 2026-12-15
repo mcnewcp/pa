@@ -153,8 +153,12 @@ def wiki_files(data_root: Path) -> dict[str, str]:
 
 
 OWN_TASKS, TOPIC = "own-tasks.md", "topics/wedding.md"
-SUIT = f"- [ ] me → me: get the suit pressed · promised {days_ago(12)} [ep:{NOTE}]"
-"""An own task that belongs to no topic."""
+SUIT = (
+    f"- [ ] me → me: get the suit pressed · promised {days_ago(12)} · due ~{days_ago(-20)} "
+    f"[ep:{NOTE}]"
+)
+"""An own task that belongs to no topic, estimated for a day ahead: dreaming has nothing to
+place (#202)."""
 KENNEL = f"- [ ] me → me: book the kennel · promised {days_ago(12)} · due {days_ago(2)} [ep:{NOTE}]"
 """One that is two days past the date the owner gave it."""
 
