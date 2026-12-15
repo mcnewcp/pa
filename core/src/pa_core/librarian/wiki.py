@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -295,6 +295,17 @@ class Loop:
     @property
     def is_open(self) -> bool:
         return self.closed is None
+
+    @property
+    def placed_by(self) -> date | None:
+        """The day the loop is placed in time by: the day it was given as due, or else its
+        estimate. None for a loop with neither."""
+        return self.due or self.estimate
+
+    def is_overdue_on(self, day: date) -> bool:
+        """Whether the day the loop was given as due has passed by `day`. Nothing is overdue
+        by an estimate."""
+        return self.due is not None and self.due < day
 
 
 def parse_decision(line: str) -> Decision | None:
@@ -602,11 +613,48 @@ class WikiLoop:
     loop: Loop
 
 
+@dataclass(frozen=True)
+class LoopLine:
+    """A well-formed loop line of the wiki, as written, with where it is and the loop it
+    holds."""
+
+    path: str
+    """The file's path in the wiki, such as `topics/pergola-build.md`, or `own-tasks.md`."""
+    number: int
+    """The line's number, counting from the file's top."""
+    line: str
+    loop: Loop
+
+    @property
+    def found(self) -> WikiLoop:
+        return WikiLoop(self.path, self.loop)
+
+
+def loop_lines(
+    tree: Path, on: Sequence[Page] | None = None, *, strict: bool = False
+) -> list[LoopLine]:
+    """Every well-formed loop line in the wiki at `tree`, open and closed: each page's Open
+    loops section, by folder, then slug, in the page's order, then the own-tasks file's lines,
+    in its order. `on` is the wiki's pages, for a caller that has read them already. The
+    own-tasks file is read as `root_lines` reads it, `strict` or not."""
+    held: list[tuple[str, Iterable[tuple[int, str]]]] = []
+    for page in pages(tree) if on is None else on:
+        section = page.section(OPEN_LOOPS)
+        held.append((page.path, section.lines if section else ()))
+    own_tasks = root_lines(tree, OWN_TASKS, strict=strict) or ()
+    held.append((OWN_TASKS, enumerate(own_tasks, start=1)))
+    return [
+        LoopLine(path, number, line, loop)
+        for path, lines in held
+        for number, line in lines
+        if (loop := parse_loop(line)) is not None
+    ]
+
+
 def read_loops(tree: Path) -> list[WikiLoop]:
-    """Every well-formed loop line in the wiki at `tree`, open and closed: each page's, by
-    folder, then slug, in the page's order, then those of the own-tasks file, in its order."""
-    on_pages = [WikiLoop(page.path, loop) for page in pages(tree) for loop in page.loops]
-    return [*on_pages, *(WikiLoop(OWN_TASKS, loop) for loop in read_own_tasks(tree))]
+    """Every well-formed loop line in the wiki at `tree`, open and closed, as `loop_lines`
+    finds them."""
+    return [line.found for line in loop_lines(tree)]
 
 
 # Proposals
@@ -910,13 +958,6 @@ OWN_TASK_KEPT_DAYS = 30
 def is_own_task(loop: Loop) -> bool:
     """Whether `loop` is an own task: owed by the owner to themselves, `me → me`."""
     return loop.owed_by == OWNER and loop.owed_to == OWNER
-
-
-def read_own_tasks(tree: Path) -> list[Loop]:
-    """Every well-formed loop line of `own-tasks.md` in the wiki at `tree`, open and closed,
-    in the file's order; none when the wiki has no such file. Lint reports every other line,
-    and a loop there that isn't an own task."""
-    return [loop for loop in map(parse_loop, root_lines(tree, OWN_TASKS) or ()) if loop is not None]
 
 
 def drop_closed_own_tasks(tree: Path, *, today: date) -> None:

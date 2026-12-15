@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from pa_core.action_items import CheckOff, LoopReference
+from pa_core.action_items import CheckOff, LoopReference, Mark
 from pa_core.catalog import open_catalog
 from pa_core.envelope import Source
 from pa_core.ingest import ingest
@@ -123,7 +123,9 @@ def test_a_cut_carries_the_check_offs_captured_by_its_as_of_time(tmp_path, eval_
     )
 
     def check_off(note: str, captured_at: datetime) -> bytes:
-        return encode_check_off(CheckOff(loop, ticked=True, note=note), captured_at=captured_at)
+        return encode_check_off(
+            CheckOff(loop, Mark(ticked=True, note=note)), captured_at=captured_at
+        )
 
     cut = make_cut(
         DataRoot(tmp_path / "pa-data"),
@@ -154,7 +156,7 @@ def test_a_cut_carries_the_check_offs_captured_by_its_as_of_time(tmp_path, eval_
     [l0] = seen
     assert l0 == files_under(cut.l0)
     [raw] = [data for path, data in l0.items() if path.endswith(".checkoff")]
-    assert read_check_off(raw) == CheckOff(loop, ticked=True, note="booked two rooms")
+    assert read_check_off(raw) == CheckOff(loop, Mark(ticked=True, note="booked two rooms"))
     [question] = results.questions
     assert (question.cited, question.unknown_citations) == ([check_off_id], [])
     [request] = judge.requests

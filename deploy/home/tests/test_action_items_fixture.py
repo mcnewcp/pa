@@ -55,14 +55,13 @@ from pa_core.catalog import open_catalog
 from pa_core.envelope import Source
 from pa_core.ingest import inbox_normalizer, ingest
 from pa_core.librarian.batch import production_batch
-from pa_core.librarian.check_offs import loop_lines
 from pa_core.librarian.dreaming import DreamingOutcome
 from pa_core.librarian.lint import Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.run import LOOP_AGE_DAYS, PAGE_THRESHOLD, RunOutcome, last_cursor
 from pa_core.librarian.session import LibrarianRunError, Phase, SessionResult
 from pa_core.librarian.version import librarian_version
-from pa_core.librarian.wiki import OWN_TASKS, WikiLoop, parse_loop, read_loops
+from pa_core.librarian.wiki import OWN_TASKS, WikiLoop, loop_lines, parse_loop, read_loops
 from pa_core.owner import Owner
 from pa_home import librarian
 from pa_home.capture import capture_cycle
@@ -696,7 +695,7 @@ def score(night: Night) -> NightScore:
         commits=tuple(commits),
         error=f"the {night.failed} run failed: {night.error}" if night.error else None,
         judged=judged,
-        loops=tuple(f"{line.found.path}: {line.line}" for line in loop_lines(night.wiki)),
+        loops=tuple(f"{line.path}: {line.line}" for line in loop_lines(night.wiki)),
     )
 
 

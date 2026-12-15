@@ -59,7 +59,7 @@ from pa_home.gmail_api import DEFAULT_AUTH_PORT, GoogleGmailClient, authorize
 from pa_home.librarian_project import render_librarian_project
 from pa_home.lock import LockHeld, data_root_lock, skipped
 from pa_home.nightly import nightly_job
-from pa_home.view import Publish, publish_view
+from pa_home.view import PublishOutcome, publish_view
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -611,7 +611,7 @@ def _publish_view(data_root: DataRoot) -> int:
     return 1 if publish.failure is not None else 0
 
 
-def _report_publish(publish: Publish, name: str) -> None:
+def _report_publish(publish: PublishOutcome, name: str) -> None:
     """Print what publishing the wiki view did, as `name`: counts and a reason, never
     content."""
     if publish.failure is not None:

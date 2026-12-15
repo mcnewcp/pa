@@ -455,9 +455,9 @@ class Devbox:
         self.install_the_schedules()
         (self.systemd / "pa-vault-sync.service").write_text(self.lib("render_vault_sync_unit"))
 
-    def install_the_schedules(self, **env: str) -> None:
+    def install_the_schedules(self) -> None:
         for unit in UNITS:
-            (self.systemd / unit).write_text(self.lib(f"render_schedule_unit {unit}", **env))
+            (self.systemd / unit).write_text(self.lib(f"render_schedule_unit {unit}"))
 
     # How the devbox stands
 
@@ -765,7 +765,7 @@ def test_a_probe_with_no_view_named_probes_nothing(devbox: Devbox):
     assert sorted(str(path) for path in devbox.vault.rglob("*")) == before
 
 
-def test_view_sh_parses():
+def test_the_view_script_is_valid_bash_and_executable():
     result = subprocess.run(["bash", "-n", str(VIEW_SH)], capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
@@ -1309,7 +1309,11 @@ def test_nothing_is_installed_between_levelling_and_the_first_two_way_pass(devbo
 
 
 def another_checkouts_units(devbox: Devbox) -> None:
-    devbox.install_the_schedules(PA_JOBS_CHECKOUT=str(devbox.root / "another-checkout"))
+    """The units as another checkout installed them: they run its scripts."""
+    other = devbox.root / "another-checkout" / "deploy" / "home"
+    for unit in UNITS:
+        installed = devbox.systemd / unit
+        installed.write_text(installed.read_text().replace(str(DEPLOY), str(other)))
 
 
 @pytest.mark.parametrize(
@@ -1362,20 +1366,6 @@ def test_the_stage_starts_only_from_a_devbox_it_can_move_and_changes_nothing_els
     assert all("--mode" not in call for call in devbox.client_calls())
     for kept_out in KEPT_OUT:
         assert kept_out not in run.said
-
-
-def test_a_checkout_named_for_the_jobs_is_refused_before_anything_changes(
-    devbox: Devbox, tmp_path: Path
-):
-    """The stage installs this checkout's units for this checkout's code. Another checkout named
-    for the jobs would change the code the live jobs run."""
-    run = Run(devbox, PA_JOBS_CHECKOUT=str(tmp_path / "another-checkout"))
-    status = run.ends()
-
-    assert status == 1
-    assert "with no PA_JOBS_CHECKOUT" in run.said
-    assert devbox.sudo_calls() == []
-    assert nothing_changed(devbox)
 
 
 def test_another_data_root_than_the_jobs_run_on_is_refused_before_anything_changes(

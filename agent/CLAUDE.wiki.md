@@ -22,10 +22,9 @@ For each question:
    promised, do the same with its pattern for "what the owner has promised". These are loops
    with other people: what the librarian asks of the owner is a proposal, below.
 3. When the owner asks what is on their plate or what they have to do ("what's on my
-   plate?"), grep `people/`, `orgs/`, `topics/` and `own-tasks.md` with the open-loop pattern
-   `wiki-schema.md` gives for "every open loop, or every closed one" before you search L0,
-   and weigh every loop the owner owes: each whose first party is `me`. Own tasks count among
-   them. An own task is something the owner means to do that involves nobody else, written
+   plate?"), grep with the open-loop pattern `wiki-schema.md` gives for "every open loop, or
+   every closed one", in every place it names, before you search L0, and weigh every loop the
+   owner owes: each whose first party is `me`. Own tasks count among them. An own task is something the owner means to do that involves nobody else, written
    `me → me`: the wiki keeps it on its topic's page, or else in `own-tasks.md` at its root.
 4. Widen your searches of L0 with what the pages you read give you: every alias, email
    address and mail domain on them, beside the names in the question.

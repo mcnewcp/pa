@@ -23,7 +23,7 @@ REFERENCE = LoopReference(
     owed_by="me",
     owed_to="summit-roofing",
     episodes=("gmail_1a2b3c4d5e6f7a8b",),
-    text="5d0c1f6f3a2b4c7e",
+    what_digest="5d0c1f6f3a2b4c7e",
 )
 """The loop the owner checks off, as the action items page names it."""
 READ_AT = "2026-12-08T09:15:00-06:00"
@@ -196,7 +196,7 @@ SALT = ("Quackenbush", "deposit", "marmalade", "vault", "gong", "2026", "summit"
 MALFORMED = {
     "the-items-text": (check_off(note=NOTE, what=ITEM_TEXT), "1 unknown field"),
     "the-items-text-for-its-digest": (
-        check_off(note=NOTE, reference=replace(REFERENCE, text=ITEM_TEXT)),
+        check_off(note=NOTE, reference=replace(REFERENCE, what_digest=ITEM_TEXT)),
         "'reference.text' is not a digest",
     ),
     "no-tick": (

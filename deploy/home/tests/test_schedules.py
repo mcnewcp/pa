@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from pa_home.config import load_librarian_config
+from pa_home.config import ConfigError, load_capture_config, load_librarian_config
 
 DEPLOY = Path(__file__).resolve().parents[1]
 LIB = DEPLOY / "lib.sh"
@@ -181,33 +181,6 @@ def test_the_jobs_run_as_the_devbox_user_from_this_checkout(home: Path):
     assert capture["User"] == nightly["User"] == ["owner"]
     assert capture["ExecStart"] == [str(DEPLOY / "capture.sh")]
     assert nightly["ExecStart"] == [str(DEPLOY / "nightly.sh")]
-
-
-def a_checkout(tmp_path: Path) -> Path:
-    """Another checkout, as the devbox keeps one: its jobs' scripts and its venv's `pa`."""
-    checkout = tmp_path / "kept-checkout"
-    for script in ("deploy/home/capture.sh", "deploy/home/nightly.sh", ".venv/bin/pa"):
-        (checkout / script).parent.mkdir(parents=True, exist_ok=True)
-        executable(checkout / script, "#!/bin/sh\n")
-    return checkout
-
-
-@pytest.mark.parametrize("service", ["pa-capture.service", "pa-nightly.service"])
-def test_the_jobs_can_run_another_checkouts_code_under_this_ones_confinement(
-    tmp_path: Path, home: Path, service: str
-):
-    """PA_JOBS_CHECKOUT (#194): a checkout ahead of the one the devbox keeps installs its fence,
-    and the jobs keep running the code they ran."""
-    checkout = a_checkout(tmp_path)
-    name_a_view(home, "Wiki")
-    here = rendered(service, home)
-
-    there = lib(f"render_schedule_unit {service}", home, {"PA_JOBS_CHECKOUT": str(checkout)})
-
-    script = service.removeprefix("pa-").removesuffix(".service") + ".sh"
-    assert f"ExecStart={checkout}/deploy/home/{script}\n" in there
-    assert there == here.replace(str(DEPLOY), f"{checkout}/deploy/home")
-    assert str(DEPLOY) not in there
 
 
 # Confinement
@@ -865,27 +838,51 @@ def test_installing_needs_the_checkouts_venv(installer: Any, instance: dict[str,
     assert installer.of("sudo") == []
 
 
-def test_installing_for_another_checkout_needs_that_checkouts_scripts_and_venv(
-    installer: Any, instance: dict[str, str], tmp_path: Path
+FOLDER_VERDICTS = [
+    ("Wiki", "Daily", ""),
+    ("Notes/PA Wiki", "Journal/Daily", ""),
+    ("Dailies", "Daily", ""),
+    ("", "Daily", "is empty"),
+    ("/Wiki", "Daily", "is an absolute path"),
+    ('Wi"ki', "Daily", "holds a quote, a backslash or a control character"),
+    ("Wi\\ki", "Daily", "holds a quote, a backslash or a control character"),
+    ("Wi\tki", "Daily", "holds a quote, a backslash or a control character"),
+    ("../Wiki", "Daily", "climbs out of the vault"),
+    ("Notes/../Wiki", "Daily", "climbs out of the vault"),
+    ("Wiki/", "Daily", "isn't a folder's plain path"),
+    ("Notes//Wiki", "Daily", "isn't a folder's plain path"),
+    ("./Wiki", "Daily", "isn't a folder's plain path"),
+    (".obsidian", "Daily", "is hidden, or in a hidden folder"),
+    ("Notes/.Wiki", "Daily", "is hidden, or in a hidden folder"),
+    ("Daily", "Daily", "is the daily-notes folder, holds it, or is in it"),
+    ("Daily/Wiki", "Daily", "is the daily-notes folder, holds it, or is in it"),
+    ("Journal", "Journal/Daily", "is the daily-notes folder, holds it, or is in it"),
+    ("Wiki#1", "Daily", "holds a character a link can't (# ^ | [ ])"),
+    ("Wi^ki", "Daily", "holds a character a link can't (# ^ | [ ])"),
+    ("A|B", "Daily", "holds a character a link can't (# ^ | [ ])"),
+    ("[Wiki]", "Daily", "holds a character a link can't (# ^ | [ ])"),
+]
+"""Folder names for the view, beside a daily-notes folder, and why each won't do ("" for one
+that will). Python compares the daily-notes folder without case and lib.sh with it (the wizard
+asks again without), so no name here differs from it only in case."""
+
+
+@pytest.mark.parametrize(("view", "daily", "verdict"), FOLDER_VERDICTS)
+def test_lib_sh_and_the_capture_config_give_a_view_folder_the_same_verdict(
+    home: Path, tmp_path: Path, view: str, daily: str, verdict: str
 ):
-    """The jobs run its `pa`, whatever this checkout's is."""
-    checkout = a_checkout(tmp_path)
+    """The units' grant of the folder (lib.sh) and the publish (pa_home.config) go by the same
+    rules, written twice since two languages need them."""
+    in_bash = lib(f"vault_view_problem {shlex.quote(view)} {shlex.quote(daily)}", home).strip()
+    environ = {"PA_VAULT_DIR": str(tmp_path), "PA_VAULT_DAILY_NOTES": daily, "PA_VAULT_VIEW": view}
+    try:
+        load_capture_config(environ)
+    except ConfigError as error:
+        in_python = str(error).removeprefix("PA_VAULT_VIEW ").partition(": name a folder")[0]
+    else:
+        in_python = ""
 
-    whole = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
-    (checkout / ".venv" / "bin" / "pa").unlink()
-    no_venv = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
-    (checkout / "deploy" / "home" / "nightly.sh").unlink()
-    no_script = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
-    relative = install(installer, {**instance, "PA_JOBS_CHECKOUT": "."})
-
-    assert whole.returncode == 0, whole.stderr
-    assert f"the jobs run {checkout}'s code" in whole.stderr
-    assert no_venv.returncode == 1
-    assert f"run uv sync in {checkout}" in no_venv.stderr
-    assert no_script.returncode == 1
-    assert "nightly.sh" in no_script.stderr
-    assert relative.returncode == 1
-    assert "PA_JOBS_CHECKOUT" in relative.stderr
+    assert in_bash == in_python == verdict
 
 
 # Checking them

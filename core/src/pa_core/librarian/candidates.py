@@ -90,21 +90,18 @@ from pa_core.librarian.lint import Finding, Thresholds, lint
 from pa_core.librarian.metadata import DailyNote, L0Metadata
 from pa_core.librarian.wiki import (
     DAYS,
-    OPEN_LOOPS,
     ORGANIZATION,
     OWN_TASKS,
     PAGE_FOLDERS,
     PERSON,
-    Loop,
+    LoopLine,
     Page,
     citations,
     linked_days,
     links,
+    loop_lines,
     open_proposals,
     pages,
-    parse_loop,
-    read_loops,
-    root_lines,
 )
 from pa_core.owner import Owner
 
@@ -332,6 +329,7 @@ def candidates(
     """
     report = lint(tree, l0=l0, owner=owner, thresholds=thresholds)
     found = pages(tree)
+    loops = loop_lines(tree, found)
     linked = _linked_days(tree, thresholds.today)
     flagged = [
         *_stale(found, linked, thresholds),
@@ -339,8 +337,8 @@ def candidates(
         *(_of_warning(warning) for warning in report.warnings),
         *_quiet(found, linked, thresholds),
         *_unengaged(found, report.engaged_days),
-        *_unplaced_loops(_loop_lines(tree, found), thresholds.today),
-        *_note_tasks(l0.daily_notes, [held.loop for held in read_loops(tree)]),
+        *_unplaced_loops(loops, thresholds.today),
+        *_note_tasks(l0.daily_notes, loops),
     ]
     held = _held_back(history, {proposal.id for proposal in open_proposals(tree)})
     # The sort is stable: within a row of `ORDER`, candidates stay as they were found.
@@ -578,28 +576,14 @@ def _unengaged(pages: Sequence[Page], engaged: Collection[str]) -> Iterator[Cand
             )
 
 
-def _loop_lines(tree: Path, pages: Sequence[Page]) -> Iterator[tuple[str, int, Loop]]:
-    """Each open loop of the wiki at `tree`, with the file whose line it is and that line's
-    number, counting from the file's top: each of `pages`' loops, then the own-tasks file's."""
-    holders: list[tuple[str, Sequence[tuple[int, str]]]] = []
-    for page in pages:
-        section = page.section(OPEN_LOOPS)
-        holders.append((page.path, section.lines if section else ()))
-    holders.append((OWN_TASKS, tuple(enumerate(root_lines(tree, OWN_TASKS) or (), start=1))))
-    for path, lines in holders:
-        for number, line in lines:
-            loop = parse_loop(line)
-            if loop is not None and loop.is_open:
-                yield path, number, loop
-
-
-def _unplaced_loops(loops: Iterable[tuple[str, int, Loop]], today: date) -> Iterator[Candidate]:
-    """An open loop among `loops` (`_loop_lines`) that nothing places in time on `today`: one
+def _unplaced_loops(loops: Iterable[LoopLine], today: date) -> Iterator[Candidate]:
+    """An open loop among `loops`, the wiki's, that nothing places in time on `today`: one
     with neither a due date nor an estimate, and one whose estimate has passed. A loop with a
     date someone gave is neither: once that day passes it is past due, which is lint's
     warning."""
-    for path, number, loop in loops:
-        if loop.due is not None:
+    for held in loops:
+        path, number, loop = held.path, held.number, held.loop
+        if not loop.is_open or loop.due is not None:
             continue
         if loop.estimate is None:
             kind = CandidateKind.LOOP_UNDATED
@@ -621,7 +605,7 @@ def _unplaced_loops(loops: Iterable[tuple[str, int, Loop]], today: date) -> Iter
         )
 
 
-def _note_tasks(notes: Sequence[DailyNote], loops: Sequence[Loop]) -> Iterator[Candidate]:
+def _note_tasks(notes: Sequence[DailyNote], loops: Sequence[LoopLine]) -> Iterator[Candidate]:
     """A daily note whose latest version has more unticked checkboxes than `loops`, the
     wiki's, cite the note: a task written there may have no loop.
 
@@ -631,7 +615,7 @@ def _note_tasks(notes: Sequence[DailyNote], loops: Sequence[Loop]) -> Iterator[C
     while its box stays unticked. The episode that closed a loop doesn't make it the note's.
     """
     for note in notes:
-        citing = sum(1 for loop in loops if not set(loop.citations).isdisjoint(note.versions))
+        citing = sum(1 for held in loops if not set(held.loop.citations).isdisjoint(note.versions))
         if note.unticked > citing:
             yield Candidate(
                 id=_UNNUMBERED,

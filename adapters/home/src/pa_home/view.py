@@ -1,7 +1,7 @@
 """The view publisher: the host's copy of the wiki in the view's folder of the vault copy.
 
 The wiki view is one folder of the owner's vault, which the Sync client carries to their devices
-(ADR-0011). A publish mirrors the wiki's tree into it: the index, the root files, the day logs
+(ADR-0011). A publish copies the wiki's tree into it: the index, the root files, the day logs
 and the pages.
 
 - It writes what changed and leaves a file it would write unchanged alone, so the Sync client
@@ -80,7 +80,7 @@ class PublishError(PaError):
 
 
 @dataclass(frozen=True)
-class Publish:
+class PublishOutcome:
     """What one publish did, in counts and a reason, never content."""
 
     written: int = 0
@@ -97,7 +97,7 @@ class Publish:
 
 def publish_view(
     data_root: DataRoot, view: ViewConfig, *, time_zone: tzinfo, now: Callable[[], datetime]
-) -> Publish:
+) -> PublishOutcome:
     """Publish the data root's wiki into `view`, with the action items page for the day it is
     in `time_zone`, the owner's, and record it in the status: when it published, how many
     items are open and how many check-offs wait for the librarian, or why it failed, as a
@@ -109,7 +109,7 @@ def publish_view(
         day = started.astimezone(time_zone).date()
         done = _publish(data_root, view, day, status.wiki.current_through)
     except Exception as error:
-        done = Publish(failure=_failure_reason(error))
+        done = PublishOutcome(failure=_failure_reason(error))
     check_offs = status.check_offs
     if done.failure is None:
         counted = {"last_published": started, "action_items": done.items}
@@ -168,7 +168,7 @@ def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
 
 def _publish(
     data_root: DataRoot, view: ViewConfig, day: date, current_through: datetime | None
-) -> Publish:
+) -> PublishOutcome:
     """Publish the data root's wiki into `view`, with the action items page for `day`. The
     wiki is current through `current_through`: a check-off captured since then waits for the
     librarian, and every one does before its first run.
@@ -184,20 +184,28 @@ def _publish(
 
     The page's published-items record goes into the host's state before anything in the folder
     changes, so the view never holds an id the record lacks. A publish that then fails leaves
-    the record ahead of the page, which costs nothing: an id is a digest of its loop's
-    reference, so every id the older page holds still names its loop. The spent ticks are the
+    the record ahead of the page, which costs nothing: an item keeps its id from page to page,
+    and an id never passes to another loop, so every id the older page holds still names its
+    loop. A check-off names its loop as it stood when the owner marked it, and is on the item
+    that loop has grown into since (`PublishedItems.id_of`). The spent ticks are the
     one part of the record that follows the page: it names one only once the folder holds the
     page that shows its item open, since the check-off collector reads a tick on an item the
     record names as a new one.
     """
     folder, files = _folder(view), _wiki_files(data_root.wiki)
-    page = action_items_page(read_loops(data_root.wiki), day=day, thresholds=view.thresholds)
+    # The record the page in the folder was published with, whose ids the items keep.
+    before = read_published_items(data_root.published_items)
+    loops = read_loops(data_root.wiki)
+    page = action_items_page(loops, day=day, thresholds=view.thresholds, before=before)
     name = PurePosixPath(PAGE)
     files[name] = page.text.encode()
     published = _published(files, view.path)
-    check_offs = _check_offs(data_root)
-    in_l0 = marks_of(check_off for _, check_off in check_offs)
-    captured = {check_off.reference.id: captured_at for captured_at, check_off in check_offs}
+    # Each item's latest check-off, wherever its loop has grown since the owner marked it.
+    latest: dict[str, tuple[datetime, CheckOff]] = {}
+    for captured_at, check_off in sorted(_check_offs(data_root), key=lambda held: held[0]):
+        latest[page.published.id_of(check_off.reference)] = (captured_at, check_off)
+    in_l0 = marks_of({item: check_off for item, (_, check_off) in latest.items()})
+    captured = {item: captured_at for item, (captured_at, _) in latest.items()}
     waiting = {
         item for item, at in captured.items() if current_through is None or at > current_through
     }
@@ -206,16 +214,15 @@ def _publish(
         for item in page.published.open
         if item in in_l0 and in_l0[item].ticked and item not in waiting
     }
-    # The page in the folder is read before the record changes, so by the record it was
-    # published with, as the check-off collector read it.
-    before = read_published_items(data_root.published_items)
+    # The page in the folder is read by the record it was published with, as the check-off
+    # collector read it.
     marks = _kept(in_l0, _held_marks(folder, before), page.published, spent, before.spent)
     published[name] = with_marks(published[name].decode(), marks).encode()
     # Until the folder holds this page, the record names only the spent ticks an earlier
     # publish took off: the collector reads a tick on an item the record names as a new one.
     off_already = {item: at for item, at in spent.items() if before.spent.get(item) == at}
     write_published_items(data_root.published_items, replace(page.published, spent=off_already))
-    done = _mirror(folder, published)
+    done = _write_folder(folder, published)
     if spent != off_already:
         write_published_items(data_root.published_items, replace(page.published, spent=spent))
     return replace(done, items=page.counts, waiting=len(waiting))
@@ -328,7 +335,7 @@ def _held(folder: Path) -> _Held:
     return held
 
 
-def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> Publish:
+def _write_folder(folder: Path, files: Mapping[PurePosixPath, bytes]) -> PublishOutcome:
     """Make `folder` hold `files`, each by its path there, and nothing else, hidden files
     aside. Every changed file is written under `STAGING` before anything in the folder changes,
     so a publish that can't write leaves the folder as it was."""
@@ -360,7 +367,7 @@ def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> Publish:
             (staging / name).replace(folder / name)
     finally:
         _clear(staging)
-    return Publish(written=len(changed), removed=len(stale))
+    return PublishOutcome(written=len(changed), removed=len(stale))
 
 
 def _make(directory: Path, folder: Path) -> None:

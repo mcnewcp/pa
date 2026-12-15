@@ -604,6 +604,90 @@ def test_a_loop_that_differs_in_any_part_of_its_reference_is_another_item(page: 
     assert the_id(other) != the_id(one)
 
 
+def cites_too(line: str, *episodes: str) -> str:
+    """The loop `line` holds, with `episodes` joined to its citations."""
+    return line + "".join(f" [ep:{episode}]" for episode in episodes)
+
+
+def test_an_item_keeps_its_id_through_the_citations_its_loop_gains_from_publish_to_publish():
+    line = owed("send the gate code", due_in=4)
+    first = action_items_page(loops_on("people/jordan-reyes.md", line), day=DAY)
+    # The record as the code before this rule wrote it, read back from its JSON.
+    stored = PublishedItems.from_json(json.loads(json.dumps(first.published.to_json())))
+
+    grown = action_items_page(
+        loops_on("people/jordan-reyes.md", cites_too(line, "chat_0001")), day=DAY, before=stored
+    )
+    again = action_items_page(
+        loops_on("people/jordan-reyes.md", cites_too(line, "chat_0001", "gmail_0002")),
+        day=DAY,
+        before=grown.published,
+    )
+
+    assert the_id(grown) == the_id(again) == the_id(first)
+    # A check-off names the loop as the owner's device showed it, and is on the same item.
+    assert again.published.id_of(stored.open[the_id(first)]) == the_id(first)
+
+
+def test_a_published_items_record_as_written_so_far_is_read_with_its_ids_unchanged():
+    written = {
+        "version": 1,
+        "open": {
+            "618c2f35bfa1": {
+                "page": "people/jordan-reyes.md",
+                "owed_by": "me",
+                "owed_to": "jordan-reyes",
+                "episodes": ["gmail_0001"],
+                "text": "5d0c1f6f3a2b4c7e",
+            }
+        },
+        "closed": {},
+        "spent": {},
+    }
+
+    record = PublishedItems.from_json(written)
+
+    [(item, reference)] = record.open.items()
+    assert reference.what_digest == "5d0c1f6f3a2b4c7e"
+    assert reference.id == item == "618c2f35bfa1"
+    assert record.to_json() == written
+
+
+def test_a_loop_grown_into_two_lines_or_beside_its_own_line_is_never_given_the_items_id():
+    line = owed("send the gate code", due_in=4)
+    first = action_items_page(loops_on("people/jordan-reyes.md", line), day=DAY)
+    item = the_id(first)
+
+    split = action_items_page(
+        loops_on(
+            "people/jordan-reyes.md",
+            cites_too(line, "chat_0001"),
+            cites_too(line, "gmail_0002"),
+        ),
+        day=DAY,
+        before=first.published,
+    )
+    beside = action_items_page(
+        loops_on("people/jordan-reyes.md", line, cites_too(line, "chat_0001")),
+        day=DAY,
+        before=first.published,
+    )
+    other = action_items_page(
+        loops_on("people/jordan-reyes.md", cites_too(line.replace("code", "key"), "chat_0001")),
+        day=DAY,
+        before=first.published,
+    )
+
+    # Two loops it could be: each is an item of its own, and a check-off on it is on neither.
+    assert item not in split.published.open and len(split.published.open) == 2
+    assert split.published.id_of(first.published.open[item]) not in split.published.open
+    # Its own line is still there: that line is the item, and the other is another.
+    assert beside.published.open[item] == first.published.open[item]
+    assert len(beside.published.open) == 2
+    # A loop worded otherwise never takes it.
+    assert item not in other.published.open
+
+
 def test_a_loop_line_written_twice_is_one_item():
     line = owed("send the gate code", due_in=4)
 
@@ -673,7 +757,7 @@ def test_an_item_the_owner_ticked_is_checked_in_place_with_their_note_under_it()
     )
     unmarked = action_items_page(loops, day=DAY)
     gate_code, _ = unmarked.published.open.values()
-    mark = CheckOff(gate_code, ticked=True, note="sent by text\nJordan has it")
+    mark = CheckOff(gate_code, Mark(ticked=True, note="sent by text\nJordan has it"))
 
     page = action_items_page(loops, [mark], day=DAY)
 
@@ -693,7 +777,7 @@ def test_a_note_is_written_a_line_at_a_time_without_the_markers_a_device_starts_
     [gate_code] = action_items_page(loops, day=DAY).published.open.values()
     note = "- [ ] sent by text\n\n\t* Jordan has it  \n- \n[x] - done"
 
-    page = action_items_page(loops, [CheckOff(gate_code, ticked=False, note=note)], day=DAY)
+    page = action_items_page(loops, [CheckOff(gate_code, Mark(ticked=False, note=note))], day=DAY)
 
     assert reading_view(page.text).endswith(
         "- [ ] Send the gate code · [[jordan-reyes]] · due Dec 9\n"
@@ -722,9 +806,12 @@ def marked_page() -> tuple[ActionItems, str, str, str]:
     [loaner] = unmarked.published.closed
     marks = [
         CheckOff(
-            unmarked.published.open[gate_code], ticked=True, note="sent by text\nJordan has it"
+            unmarked.published.open[gate_code],
+            Mark(ticked=True, note="sent by text\nJordan has it"),
         ),
-        CheckOff(unmarked.published.closed[loaner], ticked=True, note="dropped at the dealer"),
+        CheckOff(
+            unmarked.published.closed[loaner], Mark(ticked=True, note="dropped at the dealer")
+        ),
     ]
     return action_items_page(loops, marks, day=DAY), gate_code, ladder, loaner
 

@@ -156,6 +156,7 @@ from pa_core.librarian.wiki import (
     Loop,
     Page,
     Proposal,
+    WikiLoop,
     citations,
     file_proposals,
     pages,
@@ -471,7 +472,7 @@ def _dream(
     held to `l0`, for `owner` (`_closure_problems`)."""
     before = tree_state(tree)
     was = pages(tree)
-    loops_were = _loops(tree)
+    loops_were = read_loops(tree)
     as_found = read_proposals(tree)
     retirements = _Retirements(tree, before, now.date())
     merges = _Merges(tree, before)
@@ -532,7 +533,7 @@ def _dream(
         except InvalidOutcomesError as error:
             return Refused((*error.problems, *problems))
         problems += _room_problems(outcomes, as_found, left, caps)
-        problems += _placement_problems(outcomes, offered, loops_were, _loops(tree))
+        problems += _placement_problems(outcomes, offered, loops_were, read_loops(tree))
         applied = [o for o in outcomes if isinstance(o, Applied)]
         claimed = {page for o in applied for page in o.pages}
         # A retired page left out of `pages` is a problem to resume for, above; it is claimed.
@@ -995,17 +996,11 @@ def _room_problems(
     ]
 
 
-def _loops(tree: Path) -> list[Loop]:
-    """Every loop of the wiki at `tree`, open and closed, on its pages and in the own-tasks
-    file."""
-    return [held.loop for held in read_loops(tree)]
-
-
 def _placement_problems(
     outcomes: Sequence[Outcome],
     offered: Sequence[Candidate],
-    were: Sequence[Loop],
-    left: Sequence[Loop],
+    were: Sequence[WikiLoop],
+    left: Sequence[WikiLoop],
 ) -> list[str]:
     """What's wrong with the undated loops a session reports as applied, among the candidates
     it was `offered`, given the wiki's loops as last committed (`were`) and as it left them
@@ -1048,14 +1043,14 @@ def _placement_problems(
     return problems
 
 
-def _placed(loops: Sequence[Loop], episodes: Collection[str]) -> int:
+def _placed(loops: Sequence[WikiLoop], episodes: Collection[str]) -> int:
     """How many of `loops` that cite all of `episodes` as opening them are placed in time:
     closed, or with a due date or an estimate."""
     return sum(
         1
-        for loop in loops
-        if set(episodes) <= set(loop.citations)
-        and not (loop.is_open and loop.due is None and loop.estimate is None)
+        for held in loops
+        if set(episodes) <= set(held.loop.citations)
+        and (not held.loop.is_open or held.loop.placed_by is not None)
     )
 
 
