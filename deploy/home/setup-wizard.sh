@@ -1877,13 +1877,14 @@ fenced_unit() {
 
 # unit_fence UNIT prints what fences UNIT in the vault copy, as systemd has it loaded with its
 # drop-ins: its ProtectSystem and ProtectHome, and each path it may write that is the copy, is in
-# it, or holds it. systemctl shows a path with a space in it only as [unprintable], which is
-# kept as that: it can't be told apart.
+# it, or holds it. Paths are compared where they lead, links followed, so a copy reached through
+# a link is fenced where it is. systemctl shows a path with a space in it only as
+# [unprintable], which is kept as that: it can't be told apart.
 unit_fence() {
   systemctl show "$1" -p ProtectSystem -p ProtectHome -p ReadWritePaths 2>/dev/null |
     python3 -I -c '
-import sys
-vault = sys.argv[1].rstrip("/") + "/"
+import os, sys
+vault = os.path.realpath(sys.argv[1]).rstrip("/") + "/"
 fence = []
 for line in sys.stdin.read().splitlines():
     key, _, value = line.partition("=")
@@ -1891,7 +1892,7 @@ for line in sys.stdin.read().splitlines():
         fence.append(line)
     elif key == "ReadWritePaths":
         for entry in value.split(" "):
-            path = entry.lstrip("-+").rstrip("/") + "/"
+            path = os.path.realpath(entry.lstrip("-+")).rstrip("/") + "/"
             if entry == "[unprintable]" or path.startswith(vault) or vault.startswith(path):
                 fence.append(f"{key}={entry}")
 print("\n".join(sorted(fence)))
