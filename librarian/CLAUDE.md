@@ -208,6 +208,10 @@ and the identity table, and may give lint warnings and the batch's check-offs.
      to, how the owner wrote it ("soon", "this winter", "sometime next year"), or the usual
      course of such a thing (a renewal ahead of its expiry, a thank-you within days). An
      estimate is a reading, never a deadline. It adds no citation to the line.
+   - An estimate is a day still ahead when you write it: today or later, never a day that
+     has already gone. When the reading puts the day in the past (a thank-you due within
+     days of a gift that came two weeks ago), the thing is still owed, so write the soonest
+     day that is still reasonable, not the day that passed.
    - Leave the loop undated when the episodes give nothing to go on. A day picked from
      nowhere tells the owner less than no day at all: an undated loop is one they know to
      place themselves.
@@ -472,9 +476,9 @@ changed.
   - When the thing is still owed and the episodes since it opened show its time has moved
     (the event it comes before was put off, the owing party named a later week), estimate
     again: write the new day where the old one stood, from what consolidation's step 4
-    says supports one. A real date an episode has given since replaces the estimate, as
-    that step says, and the owner's word in chat is applied as Corrections' "When a loop is
-    due" says.
+    says supports one, and still ahead, as that step says. A real date an episode has given
+    since replaces the estimate, as that step says, and the owner's word in chat is applied
+    as Corrections' "When a loop is due" says.
   - When nothing closes it and nothing moves it, dismiss it and leave the estimate as it
     is: the day the thing was expected is still what the episodes show. Never move an
     estimate forward only because its day went by.
@@ -482,9 +486,10 @@ changed.
   places it in time. Read the episode that opened it and the episodes since, searching the
   day logs as for `loop-past-due`, and judge when the thing will need doing.
   - When the episodes support an estimate, by what consolidation's step 4 says supports
-    one, write it into the loop's line as `· due ~`, after the day it opened, and report
-    the candidate applied, naming the loop's page, or `own-tasks.md` for an own task
-    there. An estimate adds no citation to the line.
+    one, write it into the loop's line as `· due ~`: after the day it opened, and still
+    ahead, today or later, as that step says. Report the candidate applied, naming the
+    loop's page, or `own-tasks.md` for an own task there. An estimate adds no citation to
+    the line.
   - When an episode gives a real date for it, write that instead, as `· due`, and add that
     episode's citation. What the owner has said in chat about when it is due is applied as
     Corrections' "When a loop is due" says: a date as `· due`, a horizon as an estimate
