@@ -186,6 +186,32 @@ def test_a_capture_cycle_leaves_the_page_at_the_views_root_and_nothing_of_it_in_
     assert history[1] == ""
 
 
+def test_a_publish_leaves_nothing_of_the_page_in_what_the_assistant_is_shared(
+    data_root: DataRoot, view: ViewConfig
+):
+    """The assistant's VM is shared L0, the wiki, the status and its own inbox directory
+    (`PA_SHARES` in deploy/home/lib.sh, which `test_store_check.py` holds to those four), so
+    the page reaches it only as the loop lines it was made from."""
+    write_wiki(data_root, WIKI)
+
+    cycle(data_root, view)
+
+    assert "# Action items" in the_page(view)
+    record = data_root.published_items
+    assert record.is_file()
+    shared = [data_root.l0, data_root.wiki, data_root.status.parent, data_root.inbox]
+    for directory in shared:
+        # Neither the view's folder nor the host's record of the page is in it, or holds it.
+        for kept_out in (view.folder, record):
+            assert not kept_out.is_relative_to(directory), (kept_out, directory)
+            assert not directory.is_relative_to(kept_out), (kept_out, directory)
+        for path in directory.rglob("*"):
+            assert path.name not in ("action-items.md", record.name), path
+            assert not path.is_symlink(), path
+            if path.is_file():
+                assert "# Action items" not in path.read_text(errors="replace"), path
+
+
 def test_a_second_publish_that_day_writes_nothing_and_another_days_writes_the_page(
     data_root: DataRoot, view: ViewConfig
 ):
