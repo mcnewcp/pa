@@ -37,24 +37,8 @@ from pa_core.l0 import L0Store
 from pa_core.librarian.batch import Batch
 from pa_core.librarian.lint import Finding
 from pa_core.librarian.session import Phase, as_json
-from pa_core.librarian.wiki import OPEN_LOOPS, OWN_TASKS, WikiLoop, pages, parse_loop, root_lines
+from pa_core.librarian.wiki import LoopLine, loop_lines
 from pa_core.normalizers.check_off import read_check_off
-
-
-@dataclass(frozen=True)
-class LoopLine:
-    """A loop of the wiki with its line as written."""
-
-    found: WikiLoop
-    line: str
-
-    @property
-    def reference(self) -> LoopReference:
-        return LoopReference.of(self.found)
-
-    def to_json(self) -> dict[str, object]:
-        """The loop as a session is given it: where it is, and its line."""
-        return {"page": self.found.path, "line": self.line}
 
 
 @dataclass(frozen=True)
@@ -82,39 +66,30 @@ class OfferedCheckOff:
         """The loop the session must close for it: the one it names, when the owner ticked the
         item and the host found the loop open."""
         named = self.loop
-        return named if self.check_off.ticked and named and named.found.loop.is_open else None
+        return named if self.check_off.mark.ticked and named and named.loop.is_open else None
 
     def to_json(self) -> dict[str, object]:
         """The check-off as a session is given it."""
         listed: dict[str, object] = {
             "episode": self.episode_id,
             "day": self.day.isoformat(),
-            "ticked": self.check_off.ticked,
+            "ticked": self.check_off.mark.ticked,
         }
-        if self.check_off.note:
-            listed["note"] = self.check_off.note
-        listed["loop"] = self.loop.to_json() if self.loop else None
+        if self.check_off.mark.note:
+            listed["note"] = self.check_off.mark.note
+        listed["loop"] = _given(self.loop) if self.loop else None
         if self.loop is None:
-            listed["sharing_citations"] = [line.to_json() for line in self.sharing]
+            listed["sharing_citations"] = [_given(line) for line in self.sharing]
         return listed
 
 
-def loop_lines(tree: Path) -> list[LoopLine]:
-    """Every well-formed loop line in the wiki at `tree`, open and closed, as written: in
-    `pa_core.librarian.wiki.read_loops`' order."""
-    found: list[LoopLine] = []
-    for page in pages(tree):
-        section = page.section(OPEN_LOOPS)
-        found += _loops(page.path, [line for _, line in section.lines] if section else [])
-    return [*found, *_loops(OWN_TASKS, root_lines(tree, OWN_TASKS) or [])]
+def _given(line: LoopLine) -> dict[str, object]:
+    """A loop as a session is given it: where it is, and its line."""
+    return {"page": line.path, "line": line.line}
 
 
-def _loops(path: str, lines: Sequence[str]) -> list[LoopLine]:
-    return [
-        LoopLine(WikiLoop(path, loop), line)
-        for line in lines
-        if (loop := parse_loop(line)) is not None
-    ]
+def _reference(line: LoopLine) -> LoopReference:
+    return LoopReference.of(line.found)
 
 
 def offered_check_offs(batch: Batch, store: L0Store, tree: Path) -> tuple[OfferedCheckOff, ...]:
@@ -127,14 +102,14 @@ def offered_check_offs(batch: Batch, store: L0Store, tree: Path) -> tuple[Offere
         if episode.kind is not Kind.CHECK_OFF:
             continue
         check_off = _read(episode.episode_id, store)
-        named = check_off.reference.found_in(line.reference for line in lines)
+        named = check_off.reference.found_in(_reference(line) for line in lines)
         # An open line first: a wiki holding the loop both closed and open still owes the tick.
         exact = sorted(
-            (line for line in lines if named is not None and line.reference == named),
-            key=lambda line: not line.found.loop.is_open,
+            (line for line in lines if named is not None and _reference(line) == named),
+            key=lambda line: not line.loop.is_open,
         )
         opened_by = set(check_off.reference.episodes)
-        sharing = [line for line in lines if opened_by.intersection(line.found.loop.citations)]
+        sharing = [line for line in lines if opened_by.intersection(line.loop.citations)]
         offered.append(
             OfferedCheckOff(
                 episode.episode_id,
@@ -208,21 +183,19 @@ def closure_findings(offered: Sequence[OfferedCheckOff], tree: Path) -> list[Fin
         closed_on_it = [
             line
             for line in left
-            if (closure := line.found.loop.closed) and check_off.episode_id in closure.citations
+            if (closure := line.loop.closed) and check_off.episode_id in closure.citations
         ]
         named = check_off.closes
         if named is not None:
             still_open = any(
-                line.reference == named.reference and line.found.loop.is_open for line in left
+                _reference(line) == _reference(named) and line.loop.is_open for line in left
             )
-            opened_by = set(named.found.loop.citations)
-            placed = [
-                line for line in closed_on_it if opened_by.intersection(line.found.loop.citations)
-            ]
+            opened_by = set(named.loop.citations)
+            placed = [line for line in closed_on_it if opened_by.intersection(line.loop.citations)]
             if still_open or not placed:
                 findings.append(
                     Finding(
-                        named.found.path,
+                        named.path,
                         f"the owner ticked this loop's item, in the check-off {check_off.cited}, "
                         "and the loop isn't closed citing it: close it where it stands, as "
                         f"`{_closed(named.line, check_off)}`, and bring the page's Current "
@@ -232,13 +205,13 @@ def closure_findings(offered: Sequence[OfferedCheckOff], tree: Path) -> list[Fin
                 continue
         findings += [
             Finding(
-                line.found.path,
+                line.path,
                 f"a loop closed on the check-off {check_off.cited} is closed on the day the "
                 f"owner made the mark, {check_off.day.isoformat()}: its line ends "
                 f"`· closed {check_off.day.isoformat()} {check_off.cited}`",
             )
             for line in closed_on_it
-            if (closure := line.found.loop.closed) and closure.day != check_off.day
+            if (closure := line.loop.closed) and closure.day != check_off.day
         ]
     return findings
 
@@ -264,14 +237,14 @@ def unplaced(offered: Sequence[OfferedCheckOff], tree: Path) -> int:
             continue
         if not check_off.sharing:
             count += 1
-        elif check_off.check_off.ticked and any(
-            line.found.loop.is_open for line in check_off.sharing
+        elif check_off.check_off.mark.ticked and any(
+            line.loop.is_open for line in check_off.sharing
         ):
             opened_by = set(check_off.check_off.reference.episodes)
             count += not any(
-                (closure := line.found.loop.closed)
+                (closure := line.loop.closed)
                 and check_off.episode_id in closure.citations
-                and opened_by.intersection(line.found.loop.citations)
+                and opened_by.intersection(line.loop.citations)
                 for line in left
             )
     return count

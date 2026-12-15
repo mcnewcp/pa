@@ -21,7 +21,7 @@ note indented under an item. The collector only reads it.
   unticked, so no version says the owner unticked it. A tick in the box is a new mark: the
   owner ticked the item again, or a device brought the old line back, which the page can't
   tell apart. Either is captured once, as a new version.
-- **What it ignores** is counted and nothing more (`CheckOffCollector.ignored`): a tick on a
+- **What it ignores** is counted and nothing more (`SourceInbox.ignored`): a tick on a
   line whose id the record doesn't hold, a line typed on the page, text under no item. The
   capture cycle keeps the count in the status.
 
@@ -31,8 +31,6 @@ the mark last captured and when it was captured, and never a note.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -67,19 +65,17 @@ class CheckOffCollector:
         self.view = view
         self.published_items = published_items
         self.time_zone = time_zone
-        self.ignored: int | None = None
-        """How many lines of the page the last collection ignored; None before the first."""
 
     def collect(self, inbox: SourceInbox, state: Path, *, now: Callable[[], datetime]) -> None:
         page = self.view / PAGE
         # A link could point outside the view; the page is a file the host published. Before
         # the first publish there is none, and nothing to collect.
         if page.is_symlink() or not page.is_file():
-            self.ignored = 0
+            inbox.ignored = 0
             return
         published = read_published_items(self.published_items)
         found = read_marks(page.read_bytes().decode(errors="replace"), published)
-        self.ignored = found.ignored
+        inbox.ignored = found.ignored
         saved = read_state(state / _STATE, CheckOffState)
         captured, captured_at = dict(saved.captured), dict(saved.captured_at)
         unnamed = 0
@@ -88,19 +84,19 @@ class CheckOffCollector:
             # stands as it was captured, ticked, and a tick in the box is a new one.
             spent = item in captured and _is_spent(published.spent.get(item), captured_at.get(item))
             as_captured = Mark(not mark.ticked, mark.note) if spent else mark
-            if captured.get(item, _UNMARKED) == _digest(as_captured):
+            if captured.get(item, _UNMARKED) == as_captured.digest:
                 continue
             # To the clock's precision: a librarian run takes what was captured up to its
             # cursor, and a time rounded down could fall behind one.
             read_at = now().astimezone(self.time_zone)
-            check_off = CheckOff(published.open[item], mark.ticked, mark.note)
+            check_off = CheckOff(published.open[item], mark)
             try:
                 raw = encode_check_off(check_off, captured_at=read_at)
             except MalformedPayloadError:
                 unnamed += 1
                 continue
             inbox.write(item, raw)
-            captured[item], captured_at[item] = _digest(mark), read_at
+            captured[item], captured_at[item] = mark.digest, read_at
         write_state(
             state / _STATE,
             saved.model_copy(update={"captured": captured, "captured_at": captured_at}),
@@ -133,10 +129,5 @@ def _is_spent(spent: datetime | None, captured_at: datetime | None) -> bool:
     return spent is not None and captured_at in (None, spent)
 
 
-def _digest(mark: Mark) -> str:
-    whole = json.dumps([mark.ticked, mark.note], ensure_ascii=False)
-    return hashlib.sha256(whole.encode()).hexdigest()
-
-
-_UNMARKED = _digest(Mark())
+_UNMARKED = Mark().digest
 """An item nothing was captured for stands as one with no mark: not ticked, no note."""

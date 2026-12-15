@@ -40,6 +40,9 @@ class SourceInbox:
         self.directory = inbox / source
         self.written = 0
         """How many payloads this inbox has been given."""
+        self.ignored: int | None = None
+        """How many lines of what it read the collector ignored, for a collector that counts
+        them (the check-off collector's page); None for one that doesn't."""
 
     def write(self, stem: str, raw: bytes) -> None:
         """Drop `raw` into the inbox as `<stem>.<digest><extension>`.

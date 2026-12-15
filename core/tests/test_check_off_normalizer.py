@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pa_core.action_items import CheckOff, LoopReference
+from pa_core.action_items import CheckOff, LoopReference, Mark
 from pa_core.envelope import Kind, Participant, Role, Source
 from pa_core.errors import MalformedPayloadError
 from pa_core.librarian.wiki import WikiLoop, parse_loop
@@ -43,7 +43,7 @@ REFERENCE = LoopReference(
     owed_by="me",
     owed_to="summit-roofing",
     episodes=("gmail_1a2b3c4d5e6f7a8b", "obsidian_0510599eb323eee0"),
-    text="5d0c1f6f3a2b4c7e",
+    what_digest="5d0c1f6f3a2b4c7e",
 )
 
 
@@ -265,7 +265,7 @@ READ_AT = datetime(2026, 12, 8, 9, 15, tzinfo=ZoneInfo("America/Chicago"))
 
 def test_a_check_off_of_a_loop_of_the_wiki_is_written_as_a_payload_that_reads_back():
     reference = LoopReference.of(loop_of_the_wiki())
-    written = CheckOff(reference, ticked=True, note="paid by check\nthey'll send a receipt")
+    written = CheckOff(reference, Mark(ticked=True, note="paid by check\nthey'll send a receipt"))
 
     raw = encode_check_off(written, captured_at=READ_AT)
 
@@ -279,7 +279,7 @@ def test_a_check_off_of_a_loop_of_the_wiki_is_written_as_a_payload_that_reads_ba
 def test_the_written_payload_holds_the_note_and_none_of_the_items_text():
     reference = LoopReference.of(loop_of_the_wiki())
 
-    raw = encode_check_off(CheckOff(reference, ticked=True, note="paid"), captured_at=READ_AT)
+    raw = encode_check_off(CheckOff(reference, Mark(ticked=True, note="paid")), captured_at=READ_AT)
 
     header, _, body = raw.partition(b"\n\n")
     assert header == b"Captured-At: 2026-12-08T09:15:00-06:00"
@@ -289,7 +289,7 @@ def test_the_written_payload_holds_the_note_and_none_of_the_items_text():
             "owed_by": "me",
             "owed_to": "summit-roofing",
             "episodes": ["gmail_1a2b3c4d5e6f7a8b"],
-            "text": reference.text,
+            "text": reference.what_digest,
         },
         "ticked": True,
         "note": "paid",
@@ -300,9 +300,9 @@ def test_the_written_payload_holds_the_note_and_none_of_the_items_text():
 @pytest.mark.parametrize(
     ("check_off", "captured_at", "reason"),
     [
-        (CheckOff(REFERENCE, ticked=True), datetime(2026, 12, 8, 9, 15), "UTC offset"),
+        (CheckOff(REFERENCE, Mark(ticked=True)), datetime(2026, 12, 8, 9, 15), "UTC offset"),
         (
-            CheckOff(replace(REFERENCE, text=ITEM_TEXT), ticked=True),
+            CheckOff(replace(REFERENCE, what_digest=ITEM_TEXT), Mark(ticked=True)),
             READ_AT,
             "'reference.text' is not a digest",
         ),

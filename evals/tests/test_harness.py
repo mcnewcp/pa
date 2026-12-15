@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pa_core.action_items import CheckOff, LoopReference
+from pa_core.action_items import CheckOff, LoopReference, Mark
 from pa_core.normalizers.check_off import encode_check_off
 from pa_core.status import Status, read_status
 from pa_evals.agent import (
@@ -318,7 +318,7 @@ def test_a_corpus_holding_check_offs_is_ingested_with_them_as_evidence_to_cite(e
     corpus = tmp_path / "corpus"
     shutil.copytree(CORPUS, corpus)
     booked = encode_check_off(
-        CheckOff(HOTEL_LOOP, ticked=True, note="booked two rooms"),
+        CheckOff(HOTEL_LOOP, Mark(ticked=True, note="booked two rooms")),
         captured_at=eval_set.as_of - timedelta(hours=3),
     )
     (corpus / "action_items").mkdir()

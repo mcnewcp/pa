@@ -416,7 +416,7 @@ GONE = LoopReference(
     owed_by="me",
     owed_to="jordan-reyes",
     episodes=("gmail_0a1b2c3d4e5f6a7b",),
-    text="5d0c1f6f3a2b4c7e",
+    what_digest="5d0c1f6f3a2b4c7e",
 )
 """A loop the wiki holds nothing of: no loop there cites the episode that opened it."""
 

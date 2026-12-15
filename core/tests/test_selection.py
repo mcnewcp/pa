@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pa_core.action_items import CheckOff, LoopReference
+from pa_core.action_items import CheckOff, LoopReference, Mark
 from pa_core.envelope import Envelope
 from pa_core.normalizers.check_off import encode_check_off, normalize_check_off
 from pa_core.normalizers.daily_note import normalize_daily_note
@@ -87,7 +87,8 @@ GATE_CODE = LoopReference(
 
 def check_off(captured: str, reference: LoopReference = DEPOSIT, note: str = "") -> Envelope:
     raw = encode_check_off(
-        CheckOff(reference, ticked=True, note=note), captured_at=datetime.fromisoformat(captured)
+        CheckOff(reference, Mark(ticked=True, note=note)),
+        captured_at=datetime.fromisoformat(captured),
     )
     return normalize_check_off(raw, captured_at=CAPTURED_AT, owner=OWNER)
 

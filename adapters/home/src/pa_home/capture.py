@@ -38,11 +38,10 @@ from pa_home.collectors import (
     read_state,
     write_state,
 )
-from pa_home.collectors.check_off import CheckOffCollector
 from pa_home.config import DataRoot, ViewConfig
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.lock import LockHeld, data_root_lock
-from pa_home.view import Publish, publish_view
+from pa_home.view import PublishOutcome, publish_view
 
 _PENDING = "watermarks.json"
 
@@ -71,7 +70,7 @@ class CycleOutcome:
     ignored_lines: int | None = None
     """How many lines of the action items page the check-off collector ignored; None when it
     didn't read the page."""
-    view: Publish | None = None
+    view: PublishOutcome | None = None
     """What publishing the wiki view did; None when no view is named."""
 
     @property
@@ -165,8 +164,8 @@ def run_capture_cycle(
         else:
             pending[source] = started
         outcome.collected[source] = inbox.written
-        if isinstance(collector, CheckOffCollector):
-            outcome.ignored_lines = collector.ignored
+        if inbox.ignored is not None:
+            outcome.ignored_lines = inbox.ignored
         sources[source] = current.model_copy(
             update={"last_attempt": started, "cadence": cadences[source]}
         )

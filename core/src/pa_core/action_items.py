@@ -47,6 +47,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -58,10 +59,32 @@ PAGE = ACTION_ITEMS
 """The page's file, at the root of the view's folder. A link to it goes by its name, which lint
 keeps from every wiki page."""
 
-_NEAR_TERM, _MID_TERM, _LONG_TERM, _UNSURE = "Near term", "Mid term", "Long term", "Unsure"
-"""The groups of open items, in the page's order."""
-_MINE, _WAITING_ON = "Mine", "Waiting on"
-"""The two headings of a group: what the owner owes, then what others owe."""
+
+class _Group(Enum):
+    """The groups of open items, in the page's order, each by the name its heading shows."""
+
+    NEAR_TERM = "Near term"
+    MID_TERM = "Mid term"
+    LONG_TERM = "Long term"
+    UNSURE = "Unsure"
+
+    @property
+    def heading(self) -> str:
+        return f"## {self.value}"
+
+
+class _Side(Enum):
+    """The two parts of a group, in the page's order: what the owner owes, then what others
+    owe, each by the name its heading shows."""
+
+    MINE = "Mine"
+    WAITING_ON = "Waiting on"
+
+    @property
+    def heading(self) -> str:
+        return f"### {self.value}"
+
+
 _TITLE = "# Action items"
 _HOW_TO_MARK = "Tick an item's box when it's done. To add a note, indent a line under the item."
 """The page's opening: its title, and how the owner marks an item."""
@@ -104,8 +127,9 @@ class LoopReference:
     owed_to: str
     episodes: tuple[str, ...]
     """The episodes that opened the loop, as its line cites them."""
-    text: str
-    """A digest of what the loop is, as its line words it."""
+    what_digest: str
+    """A digest of what the loop is, as its line words it. Stored as `text`, the name it had
+    when the payloads and records written so far were."""
 
     @classmethod
     def of(cls, found: WikiLoop) -> LoopReference:
@@ -113,8 +137,8 @@ class LoopReference:
         its parties, its opening citations and its wording: through a new due date, and through
         closing. A citation it gains grows it (`grew_into`)."""
         loop = found.loop
-        text = hashlib.sha256(loop.what.encode()).hexdigest()[:16]
-        return cls(found.path, loop.owed_by, loop.owed_to, loop.citations, text)
+        digest = hashlib.sha256(loop.what.encode()).hexdigest()[:16]
+        return cls(found.path, loop.owed_by, loop.owed_to, loop.citations, digest)
 
     @property
     def id(self) -> str:
@@ -128,8 +152,8 @@ class LoopReference:
         the same page, parties and wording, citing every episode this one does and maybe more.
         A note that moves a date, guidance in a chat, a promise that adds a date: each joins
         the line's citations and leaves the loop the one it was."""
-        same = (self.page, self.owed_by, self.owed_to, self.text)
-        return same == (other.page, other.owed_by, other.owed_to, other.text) and set(
+        same = (self.page, self.owed_by, self.owed_to, self.what_digest)
+        return same == (other.page, other.owed_by, other.owed_to, other.what_digest) and set(
             self.episodes
         ) <= set(other.episodes)
 
@@ -148,7 +172,7 @@ class LoopReference:
             "owed_by": self.owed_by,
             "owed_to": self.owed_to,
             "episodes": list(self.episodes),
-            "text": self.text,
+            "text": self.what_digest,
         }
 
     @classmethod
@@ -158,17 +182,17 @@ class LoopReference:
             owed_by=str(value["owed_by"]),
             owed_to=str(value["owed_to"]),
             episodes=tuple(str(episode) for episode in value["episodes"]),
-            text=str(value["text"]),
+            what_digest=str(value["text"]),
         )
 
 
 @dataclass(frozen=True)
 class CheckOff:
-    """The owner's latest mark on an item, as L0 holds it: a tick, a note, or both."""
+    """The owner's latest mark on an item, as L0 holds it: a tick, a note, or both, on the
+    item of the loop `reference` names."""
 
     reference: LoopReference
-    ticked: bool
-    note: str = ""
+    mark: Mark
 
 
 @dataclass(frozen=True)
@@ -279,10 +303,10 @@ def action_items_page(
         f"Generated {_day(day, day)}.",
     ]
     # Each group's items, in the page's order.
-    listed: dict[str, list[_Item]] = {}
-    for group in (_NEAR_TERM, _MID_TERM, _LONG_TERM, _UNSURE):
+    listed: dict[_Group, list[_Item]] = {}
+    for group in _Group:
         listed[group] = []
-        for side in (_MINE, _WAITING_ON):
+        for side in _Side:
             under = sorted(
                 (
                     item
@@ -293,8 +317,8 @@ def action_items_page(
                 key=lambda item: _order(item, day),
             )
             if under:
-                lines += [] if listed[group] else ["", f"## {group}"]
-                lines += ["", f"### {side}", "", *(_open_line(item, day) for item in under)]
+                lines += [] if listed[group] else ["", group.heading]
+                lines += ["", side.heading, "", *(_open_line(item, day) for item in under)]
                 listed[group] += under
     closed = sorted(
         (item for item in items.values() if _closed_within(item.loop, day, thresholds)),
@@ -304,7 +328,7 @@ def action_items_page(
         days = "day" if thresholds.closed_days == 1 else f"{thresholds.closed_days} days"
         lines += ["", f"## Closed in the last {days}", ""]
         lines += [_closed_line(item, day) for item in closed]
-    dated = [*listed[_NEAR_TERM], *listed[_MID_TERM], *listed[_LONG_TERM]]
+    dated = [*listed[_Group.NEAR_TERM], *listed[_Group.MID_TERM], *listed[_Group.LONG_TERM]]
     published = PublishedItems(
         open={item.id: item.reference for group in listed.values() for item in group},
         closed={item.id: item.reference for item in closed},
@@ -314,11 +338,11 @@ def action_items_page(
         text=with_marks("".join(f"{line}\n" for line in lines), marks),
         published=published,
         counts=ActionItemCounts(
-            near_term=len(listed[_NEAR_TERM]),
-            mid_term=len(listed[_MID_TERM]),
-            long_term=len(listed[_LONG_TERM]),
-            unsure=len(listed[_UNSURE]),
-            overdue=sum(_is_overdue(item.loop, day) for item in listed[_NEAR_TERM]),
+            near_term=len(listed[_Group.NEAR_TERM]),
+            mid_term=len(listed[_Group.MID_TERM]),
+            long_term=len(listed[_Group.LONG_TERM]),
+            unsure=len(listed[_Group.UNSURE]),
+            overdue=sum(item.loop.is_overdue_on(day) for item in listed[_Group.NEAR_TERM]),
             given=sum(item.loop.due is not None for item in dated),
             estimated=sum(item.loop.due is None for item in dated),
         ),
@@ -372,31 +396,20 @@ class _Item:
         return self.found.loop
 
 
-def _placed_by(loop: Loop) -> date | None:
-    """The day a loop is placed by on the page: the day it was given as due, or else its
-    estimate. None for a loop with neither."""
-    return loop.due or loop.estimate
-
-
-def _group(loop: Loop, day: date, thresholds: Thresholds) -> str:
-    """The group an open loop is listed in on `day`."""
-    placed_by = _placed_by(loop)
+def _group(loop: Loop, day: date, thresholds: Thresholds) -> _Group:
+    """The group an open loop is listed in on `day`, by the day it is placed by."""
+    placed_by = loop.placed_by
     if placed_by is None:
-        return _UNSURE
+        return _Group.UNSURE
     ahead = (placed_by - day).days
     if ahead <= thresholds.near_days:
-        return _NEAR_TERM
-    return _MID_TERM if ahead <= thresholds.mid_days else _LONG_TERM
+        return _Group.NEAR_TERM
+    return _Group.MID_TERM if ahead <= thresholds.mid_days else _Group.LONG_TERM
 
 
-def _side(loop: Loop) -> str:
+def _side(loop: Loop) -> _Side:
     """Whose a loop is to settle: the owner's own, or one they wait on."""
-    return _MINE if loop.owed_by == OWNER else _WAITING_ON
-
-
-def _is_overdue(loop: Loop, day: date) -> bool:
-    """Whether the day a loop was given as due has passed. Nothing is overdue by an estimate."""
-    return loop.due is not None and loop.due < day
+    return _Side.MINE if loop.owed_by == OWNER else _Side.WAITING_ON
 
 
 def _closed_within(loop: Loop, day: date, thresholds: Thresholds) -> bool:
@@ -409,8 +422,8 @@ def _order(item: _Item, day: date) -> tuple[bool, date, date, str, str]:
     by, soonest first, so an item whose estimate has passed comes before every other that
     isn't overdue; then the day opened, which alone orders undated items."""
     loop = item.loop
-    placed_by = _placed_by(loop) or date.min
-    return not _is_overdue(loop, day), placed_by, loop.opened, loop.what.casefold(), item.id
+    placed_by = loop.placed_by or date.min
+    return not loop.is_overdue_on(day), placed_by, loop.opened, loop.what.casefold(), item.id
 
 
 def _latest(item: _Item) -> tuple[int, str, str]:
@@ -422,7 +435,7 @@ def _latest(item: _Item) -> tuple[int, str, str]:
 def _open_line(item: _Item, day: date) -> str:
     """An open loop's task line."""
     loop = item.loop
-    parts = ["**Overdue**"] if _is_overdue(loop, day) else []
+    parts = ["**Overdue**"] if loop.is_overdue_on(day) else []
     parts += _what(item.found)
     if loop.due is not None:
         parts.append(f"due {_day(loop.due, day)}")
@@ -480,11 +493,19 @@ of a list item, and the box of a task."""
 
 @dataclass(frozen=True)
 class Mark:
-    """The owner's mark on one item, as the page shows it: its box, and the note under it."""
+    """The owner's mark on one item: its box, and the note under it."""
 
     ticked: bool = False
     note: str = ""
-    """The note's lines, each as `_note_line` leaves it."""
+    """The note's lines. On the page, and as `read_marks` reads them, each as `_note_line`
+    leaves it."""
+
+    @property
+    def digest(self) -> str:
+        """A digest of the mark, which tells one version of an item's mark from another and
+        holds nothing of the note."""
+        whole = json.dumps([self.ticked, self.note], ensure_ascii=False)
+        return hashlib.sha256(whole.encode()).hexdigest()
 
 
 def marks_of(check_offs: Mapping[str, CheckOff]) -> dict[str, Mark]:
@@ -493,8 +514,8 @@ def marks_of(check_offs: Mapping[str, CheckOff]) -> dict[str, Mark]:
     so a mark reads back from the page as it was written there."""
     marks: dict[str, Mark] = {}
     for item, check_off in check_offs.items():
-        note = [line for raw in check_off.note.split("\n") if (line := _note_line(raw))]
-        marks[item] = Mark(check_off.ticked, "\n".join(note))
+        note = [line for raw in check_off.mark.note.split("\n") if (line := _note_line(raw))]
+        marks[item] = Mark(check_off.mark.ticked, "\n".join(note))
     return marks
 
 
@@ -565,7 +586,7 @@ def read_marks(text: str, published: PublishedItems) -> PageMarks:
         if item is None:
             if line[0] in " \t" and under is not None:
                 note = _note_line(line)
-                if under != _HOSTS and note and note not in notes[under]:
+                if under != _HOSTS_OWN_LINE and note and note not in notes[under]:
                     notes[under].append(note)
             elif _OWN_LINE.fullmatch(line.rstrip()) is not None:
                 under = None
@@ -577,7 +598,7 @@ def read_marks(text: str, published: PublishedItems) -> PageMarks:
             notes.setdefault(item, [])
             under = item
         elif item in published.closed:
-            under = _HOSTS
+            under = _HOSTS_OWN_LINE
         else:
             ignored += 1
             under = None
@@ -585,12 +606,12 @@ def read_marks(text: str, published: PublishedItems) -> PageMarks:
     return PageMarks(marks, ignored)
 
 
-_HOSTS = ""
+_HOSTS_OWN_LINE = ""
 """What stands for a line of the host's own in `read_marks`, where an item's id would."""
 _OWN_LINE = re.compile(
     rf"{re.escape(_TITLE)}|{re.escape(_HOW_TO_MARK)}"
     r"|Generated [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?\."
-    rf"|## (?:{_NEAR_TERM}|{_MID_TERM}|{_LONG_TERM}|{_UNSURE})|### (?:{_MINE}|{_WAITING_ON})"
-    r"|## Closed in the last (?:day|\d+ days)"
+    + "".join(f"|{re.escape(part.heading)}" for part in (*_Group, *_Side))
+    + r"|## Closed in the last (?:day|\d+ days)"
 )
 """A line of the page that is neither an item nor under one: its opening, and its headings."""

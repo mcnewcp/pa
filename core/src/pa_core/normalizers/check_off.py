@@ -27,14 +27,13 @@ header whose `Captured-At` says when the collector read the mark, as ADR-0002's 
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from pa_core.action_items import CheckOff, LoopReference
+from pa_core.action_items import CheckOff, LoopReference, Mark
 from pa_core.envelope import Envelope, Kind, Participant, Role, Source, TimeSpan, episode_id
 from pa_core.errors import MalformedPayloadError
 from pa_core.l0 import raw_ref
@@ -58,8 +57,7 @@ def normalize_check_off(raw: bytes, *, captured_at: datetime, owner: Owner) -> E
     the `captured_at` given, and it occurred then too: when the collector read the mark."""
     captured_at, check_off = _parse(raw)
     item = check_off.reference.id
-    mark = json.dumps([check_off.ticked, check_off.note], ensure_ascii=False)
-    version = f"{captured_at.isoformat()}\n{hashlib.sha256(mark.encode()).hexdigest()}"
+    version = f"{captured_at.isoformat()}\n{check_off.mark.digest}"
     eid = episode_id(Source.ACTION_ITEMS, item, version)
     return Envelope.seal(
         episode_id=eid,
@@ -85,8 +83,8 @@ def encode_check_off(check_off: CheckOff, *, captured_at: datetime) -> bytes:
     """
     document = {
         "reference": check_off.reference.to_json(),
-        "ticked": check_off.ticked,
-        "note": check_off.note,
+        "ticked": check_off.mark.ticked,
+        "note": check_off.mark.note,
     }
     header = encode_capture_header({"Captured-At": captured_at.isoformat()})
     raw = header + (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode()
@@ -109,8 +107,9 @@ def _body(check_off: CheckOff) -> str:
     """What the check-off says, in this module's own words around the reference and the note.
     The note comes last, so nothing in it reads as part of the reference."""
     reference = check_off.reference
-    ticked = "yes, the owner marked it done" if check_off.ticked else _NOT_TICKED
-    note = ["The owner's note:", check_off.note] if check_off.note else ["The owner left no note."]
+    mark = check_off.mark
+    ticked = "yes, the owner marked it done" if mark.ticked else _NOT_TICKED
+    note = ["The owner's note:", mark.note] if mark.note else ["The owner left no note."]
     lines = [
         "The owner's check-off of an item on the action items page.",
         "",
@@ -119,7 +118,7 @@ def _body(check_off: CheckOff) -> str:
         f"Owed by: {reference.owed_by}",
         f"Owed to: {reference.owed_to}",
         f"Opened by: {', '.join(reference.episodes)}",
-        f"Digest of the loop's text: {reference.text}",
+        f"Digest of the loop's text: {reference.what_digest}",
         "",
         *note,
     ]
@@ -162,7 +161,7 @@ def _check_off(document: dict[str, Any], problems: list[str]) -> CheckOff | None
     reference = _reference(document["reference"], problems) if "reference" in document else None
     if problems or reference is None or not isinstance(ticked, bool) or not isinstance(note, str):
         return None
-    return CheckOff(reference, ticked, note.replace("\r\n", "\n").strip())
+    return CheckOff(reference, Mark(ticked, note.replace("\r\n", "\n").strip()))
 
 
 def _reference(value: object, problems: list[str]) -> LoopReference | None:

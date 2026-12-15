@@ -765,7 +765,7 @@ def test_a_probe_with_no_view_named_probes_nothing(devbox: Devbox):
     assert sorted(str(path) for path in devbox.vault.rglob("*")) == before
 
 
-def test_view_sh_parses():
+def test_the_view_script_is_valid_bash_and_executable():
     result = subprocess.run(["bash", "-n", str(VIEW_SH)], capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr

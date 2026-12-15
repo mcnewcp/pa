@@ -21,6 +21,7 @@ import pytest
 from pa_core.action_items import (
     CheckOff,
     LoopReference,
+    Mark,
     PublishedItems,
     read_published_items,
     write_published_items,
@@ -87,7 +88,7 @@ DEPOSIT = LoopReference(
     owed_by="me",
     owed_to="summit-roofing",
     episodes=("gmail_0001",),
-    text=hashlib.sha256(f"pay {SALT}".encode()).hexdigest()[:16],
+    what_digest=hashlib.sha256(f"pay {SALT}".encode()).hexdigest()[:16],
 )
 """The deposit's loop, as a check-off names it."""
 
@@ -230,7 +231,7 @@ def test_a_tick_on_a_published_item_is_collected_once_as_the_owners_check_off(
     ticked = next_cycle(data_root, clock)
 
     assert ticked.collected[Source.ACTION_ITEMS] == 1 and not ticked.failed
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="")]
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True, note=""))]
     [envelope] = envelopes(data_root)
     assert envelope.kind == Kind.CHECK_OFF
     assert envelope.captured_at == NOON + CADENCE
@@ -247,7 +248,7 @@ GATE_CODE = LoopReference(
     owed_by="me",
     owed_to="jordan-reyes",
     episodes=("gmail_0002",),
-    text=hashlib.sha256(b"send the gate code").hexdigest()[:16],
+    what_digest=hashlib.sha256(b"send the gate code").hexdigest()[:16],
 )
 
 
@@ -276,9 +277,9 @@ def test_a_tick_with_a_note_and_a_note_under_an_unticked_item_are_each_collected
     outcome = next_cycle(data_root, clock)
 
     assert outcome.collected[Source.ACTION_ITEMS] == 2 and not outcome.failed
-    assert sorted(check_offs(data_root), key=lambda mark: mark.ticked) == [
-        CheckOff(GATE_CODE, ticked=False, note="pushed to January"),
-        CheckOff(DEPOSIT, ticked=True, note="paid by check\nthey'll send a receipt"),
+    assert sorted(check_offs(data_root), key=lambda check_off: check_off.mark.ticked) == [
+        CheckOff(GATE_CODE, Mark(ticked=False, note="pushed to January")),
+        CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check\nthey'll send a receipt")),
     ]
     # A payload names its loop and holds the owner's note, never the item's text.
     kept = stored(data_root)
@@ -306,8 +307,8 @@ def test_a_later_edit_to_the_note_is_collected_as_a_new_version_of_the_items_che
 
     assert outcome.collected[Source.ACTION_ITEMS] == 1
     assert check_offs(data_root) == [
-        CheckOff(DEPOSIT, ticked=True, note="paid by check"),
-        CheckOff(DEPOSIT, ticked=True, note="paid by check, they'll send a receipt"),
+        CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check")),
+        CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check, they'll send a receipt")),
     ]
     first, second = envelopes(data_root)
     assert first.thread_ref == second.thread_ref == DEPOSIT.id
@@ -409,8 +410,8 @@ def test_a_ticked_line_a_device_changed_is_found_by_its_id_and_is_not_ignored(
     assert outcome.collected[Source.ACTION_ITEMS] == 2
     assert ignored(data_root) == 0
     assert sorted(check_offs(data_root), key=lambda mark: mark.reference.page) == [
-        CheckOff(DEPOSIT, ticked=True),
-        CheckOff(GATE_CODE, ticked=True),
+        CheckOff(DEPOSIT, Mark(ticked=True)),
+        CheckOff(GATE_CODE, Mark(ticked=True)),
     ]
     # The publish wrote both lines as the host writes them, ticked.
     as_ticked = published.replace(deposit, f"- [x]{deposit[5:]}")
@@ -465,9 +466,9 @@ def test_a_mark_made_after_the_collection_is_kept_by_the_publish_and_collected_b
     collected = next_cycle(data_root, clock)
 
     assert collected.collected[Source.ACTION_ITEMS] == 2
-    assert sorted(check_offs(data_root), key=lambda mark: mark.ticked) == [
-        CheckOff(GATE_CODE, ticked=False, note="pushed to January"),
-        CheckOff(DEPOSIT, ticked=True, note="paid by check"),
+    assert sorted(check_offs(data_root), key=lambda check_off: check_off.mark.ticked) == [
+        CheckOff(GATE_CODE, Mark(ticked=False, note="pushed to January")),
+        CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check")),
     ]
     assert marked in reading_view(view)
 
@@ -490,7 +491,7 @@ def test_a_publish_never_takes_a_mark_off_the_page_on_the_strength_of_the_page_a
     assert outcome.collected[Source.ACTION_ITEMS] == 0
     assert the_page(view).read_text() == marked
     assert next_cycle(data_root, clock).collected[Source.ACTION_ITEMS] == 0
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")]
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check"))]
 
 
 def test_an_item_unticked_on_a_device_is_a_new_version_and_the_page_shows_it_open_again(
@@ -506,7 +507,9 @@ def test_an_item_unticked_on_a_device_is_a_new_version_and_the_page_shows_it_ope
     unticked = next_cycle(data_root, clock)
 
     assert unticked.collected[Source.ACTION_ITEMS] == 1
-    assert check_offs(data_root)[1:] == [CheckOff(DEPOSIT, ticked=False, note="paid by check")]
+    assert check_offs(data_root)[1:] == [
+        CheckOff(DEPOSIT, Mark(ticked=False, note="paid by check"))
+    ]
     assert "- [ ] **Overdue** · Pay" in reading_view(view)
     assert "    - paid by check\n" in reading_view(view)
     assert next_cycle(data_root, clock).collected[Source.ACTION_ITEMS] == 0
@@ -516,7 +519,7 @@ def test_an_item_unticked_on_a_device_is_a_new_version_and_the_page_shows_it_ope
     cleared = next_cycle(data_root, clock)
 
     assert cleared.collected[Source.ACTION_ITEMS] == 1
-    assert check_offs(data_root)[2:] == [CheckOff(DEPOSIT, ticked=False, note="")]
+    assert check_offs(data_root)[2:] == [CheckOff(DEPOSIT, Mark(ticked=False, note=""))]
     assert "paid by check" not in reading_view(view)
     assert next_cycle(data_root, clock).collected[Source.ACTION_ITEMS] == 0
     assert latest_versions(envelopes(data_root)) == envelopes(data_root)[2:]
@@ -557,7 +560,7 @@ def test_a_tick_the_librarian_read_holds_the_box_no_longer_and_the_item_shows_op
     assert later.collected[Source.ACTION_ITEMS] == 0
     assert later.view is not None and (later.view.written, later.view.removed) == (0, 0)
     assert (the_page(view).read_bytes(), the_page(view).stat().st_mtime_ns) == page
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")]
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check"))]
     assert DEPOSIT.id in read_published_items(data_root.published_items).open
 
 
@@ -584,7 +587,7 @@ def test_an_item_ticked_again_after_its_tick_was_spent_is_a_new_version_and_hold
     assert again.collected[Source.ACTION_ITEMS] == 1
     first, second = envelopes(data_root)
     assert first.episode_id != second.episode_id and latest_versions([first, second]) == [second]
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")] * 2
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check"))] * 2
     # The new check-off waits for the librarian, so its tick holds the box through every
     # later publish.
     assert TICKED in reading_view(view) and NOTE in reading_view(view)
@@ -609,7 +612,7 @@ def test_a_tick_made_after_the_collection_on_an_item_whose_tick_was_spent_is_kep
     collected = next_cycle(data_root, clock)
 
     assert collected.collected[Source.ACTION_ITEMS] == 1
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")] * 2
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check"))] * 2
     assert TICKED in reading_view(view) and waiting(data_root) == 1
     assert next_cycle(data_root, clock).collected[Source.ACTION_ITEMS] == 0
 
@@ -649,7 +652,7 @@ def test_a_device_that_brings_a_spent_tick_back_is_one_new_version_and_never_one
         assert settled.collected[Source.ACTION_ITEMS] == 0
         assert settled.view is not None and settled.view.written == 0
     assert the_page(view).read_bytes() == page
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")] * 2
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check"))] * 2
     assert waiting(data_root) == 1
 
 
@@ -679,7 +682,7 @@ def test_a_note_changed_under_an_item_whose_tick_was_spent_is_a_version_that_isn
 
     assert outcome.collected[Source.ACTION_ITEMS] == 1
     assert check_offs(data_root)[1:] == [
-        CheckOff(DEPOSIT, ticked=False, note="not paid, the check bounced")
+        CheckOff(DEPOSIT, Mark(ticked=False, note="not paid, the check bounced"))
     ]
     assert OPEN in reading_view(view) and "    - not paid, the check bounced\n" in reading_view(
         view
@@ -862,7 +865,7 @@ def test_a_check_off_writes_nothing_in_the_vault_copy_outside_the_views_folder(
     next_cycle(data_root, clock)
     next_cycle(data_root, clock)
 
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")]
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True, note="paid by check"))]
     assert outside(view) == before
     assert sorted(path.name for path in view.folder.iterdir()) == [
         "action-items.md",
@@ -923,10 +926,10 @@ def test_a_mark_whose_loop_the_record_cant_name_fails_the_collection_and_the_oth
         "no check-off can"
     }
     assert outcome.collected[Source.ACTION_ITEMS] == 1
-    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True)]
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, Mark(ticked=True))]
     # The publish kept both ticks and named the loop again, so the next cycle collects it.
     assert next_cycle(data_root, clock).failures == {}
     assert sorted(check_offs(data_root), key=lambda mark: mark.reference.page) == [
-        CheckOff(DEPOSIT, ticked=True),
-        CheckOff(GATE_CODE, ticked=True),
+        CheckOff(DEPOSIT, Mark(ticked=True)),
+        CheckOff(GATE_CODE, Mark(ticked=True)),
     ]

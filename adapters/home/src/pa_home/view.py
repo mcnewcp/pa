@@ -80,7 +80,7 @@ class PublishError(PaError):
 
 
 @dataclass(frozen=True)
-class Publish:
+class PublishOutcome:
     """What one publish did, in counts and a reason, never content."""
 
     written: int = 0
@@ -97,7 +97,7 @@ class Publish:
 
 def publish_view(
     data_root: DataRoot, view: ViewConfig, *, time_zone: tzinfo, now: Callable[[], datetime]
-) -> Publish:
+) -> PublishOutcome:
     """Publish the data root's wiki into `view`, with the action items page for the day it is
     in `time_zone`, the owner's, and record it in the status: when it published, how many
     items are open and how many check-offs wait for the librarian, or why it failed, as a
@@ -109,7 +109,7 @@ def publish_view(
         day = started.astimezone(time_zone).date()
         done = _publish(data_root, view, day, status.wiki.current_through)
     except Exception as error:
-        done = Publish(failure=_failure_reason(error))
+        done = PublishOutcome(failure=_failure_reason(error))
     check_offs = status.check_offs
     if done.failure is None:
         counted = {"last_published": started, "action_items": done.items}
@@ -168,7 +168,7 @@ def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
 
 def _publish(
     data_root: DataRoot, view: ViewConfig, day: date, current_through: datetime | None
-) -> Publish:
+) -> PublishOutcome:
     """Publish the data root's wiki into `view`, with the action items page for `day`. The
     wiki is current through `current_through`: a check-off captured since then waits for the
     librarian, and every one does before its first run.
@@ -335,7 +335,7 @@ def _held(folder: Path) -> _Held:
     return held
 
 
-def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> Publish:
+def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> PublishOutcome:
     """Make `folder` hold `files`, each by its path there, and nothing else, hidden files
     aside. Every changed file is written under `STAGING` before anything in the folder changes,
     so a publish that can't write leaves the folder as it was."""
@@ -367,7 +367,7 @@ def _mirror(folder: Path, files: Mapping[PurePosixPath, bytes]) -> Publish:
             (staging / name).replace(folder / name)
     finally:
         _clear(staging)
-    return Publish(written=len(changed), removed=len(stale))
+    return PublishOutcome(written=len(changed), removed=len(stale))
 
 
 def _make(directory: Path, folder: Path) -> None:

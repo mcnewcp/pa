@@ -100,6 +100,7 @@ from pa_core.librarian.wiki import (
     RETIREMENT_FORMAT,
     ROOT_FILES,
     FieldValue,
+    LoopLine,
     Page,
     PageFormatError,
     PageType,
@@ -111,6 +112,7 @@ from pa_core.librarian.wiki import (
     is_title,
     linked_days,
     links,
+    loop_lines,
     pages,
     parse_decision,
     parse_loop,
@@ -230,7 +232,7 @@ def lint(
     engaged = engaged_days(tree, l0, owner)
     warnings = [
         *_orphans(files, found),
-        *_aging_loops(_loop_lines(files, found), thresholds),
+        *_aging_loops(loop_lines(tree, found, strict=True), thresholds),
         *_duplicate_candidates(found),
         *_slugs_without_pages(
             tree, found, thresholds, engaged, still_retired(read_retired(tree), engaged)
@@ -753,51 +755,35 @@ def _orphans(files: Sequence[WikiFile], pages: Sequence[Page]) -> Iterator[Findi
             )
 
 
-def _loop_lines(
-    files: Sequence[WikiFile], pages: Sequence[Page]
-) -> Iterator[tuple[str, Sequence[tuple[int, str]]]]:
-    """Each file of the wiki that holds loop lines, with those lines, numbered from its top:
-    each page's Open loops section, then the own-tasks file."""
-    for page in pages:
-        section = page.section(OPEN_LOOPS)
-        yield page.path, section.lines if section else ()
-    for file in files:
-        if file.path == OWN_TASKS:
-            yield file.path, tuple(enumerate(file.lines, start=1))
-
-
-def _aging_loops(
-    holders: Iterable[tuple[str, Sequence[tuple[int, str]]]], thresholds: Thresholds
-) -> Iterator[Finding]:
+def _aging_loops(loops: Iterable[LoopLine], thresholds: Thresholds) -> Iterator[Finding]:
     """An open loop past the date it was given as due, or open longer than the loop age, among
-    the loop lines of each of `holders`: a file's path, and its lines (`_loop_lines`). A loop
-    is never past due by its estimate, which ages like a loop with no date."""
-    for path, lines in holders:
-        for number, line in lines:
-            loop = parse_loop(line)
-            if loop is None or not loop.is_open:
-                continue
-            age = (thresholds.today - loop.opened).days
-            if loop.due is not None and loop.due < thresholds.today:
-                late = (thresholds.today - loop.due).days
-                yield Finding(
-                    path,
-                    f"a loop past due: due {loop.due}, {late} days ago",
-                    number,
-                    kind=CandidateKind.LOOP_PAST_DUE,
-                    pages=(path,),
-                    episodes=loop.citations,
-                )
-            elif age > thresholds.loop_age_days:
-                yield Finding(
-                    path,
-                    f"a loop open {age} days, more than {thresholds.loop_age_days}: is it "
-                    "settled, or still owed?",
-                    number,
-                    kind=CandidateKind.LOOP_AGING,
-                    pages=(path,),
-                    episodes=loop.citations,
-                )
+    `loops`, the wiki's. A loop is never past due by its estimate, which ages like a loop with
+    no date."""
+    for held in loops:
+        path, number, loop = held.path, held.number, held.loop
+        if not loop.is_open:
+            continue
+        age = (thresholds.today - loop.opened).days
+        if loop.due is not None and loop.is_overdue_on(thresholds.today):
+            late = (thresholds.today - loop.due).days
+            yield Finding(
+                path,
+                f"a loop past due: due {loop.due}, {late} days ago",
+                number,
+                kind=CandidateKind.LOOP_PAST_DUE,
+                pages=(path,),
+                episodes=loop.citations,
+            )
+        elif age > thresholds.loop_age_days:
+            yield Finding(
+                path,
+                f"a loop open {age} days, more than {thresholds.loop_age_days}: is it "
+                "settled, or still owed?",
+                number,
+                kind=CandidateKind.LOOP_AGING,
+                pages=(path,),
+                episodes=loop.citations,
+            )
 
 
 def _duplicate_candidates(pages: Sequence[Page]) -> Iterator[Finding]:

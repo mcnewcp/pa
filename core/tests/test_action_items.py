@@ -629,6 +629,30 @@ def test_an_item_keeps_its_id_through_the_citations_its_loop_gains_from_publish_
     assert again.published.id_of(stored.open[the_id(first)]) == the_id(first)
 
 
+def test_a_published_items_record_as_written_so_far_is_read_with_its_ids_unchanged():
+    written = {
+        "version": 1,
+        "open": {
+            "618c2f35bfa1": {
+                "page": "people/jordan-reyes.md",
+                "owed_by": "me",
+                "owed_to": "jordan-reyes",
+                "episodes": ["gmail_0001"],
+                "text": "5d0c1f6f3a2b4c7e",
+            }
+        },
+        "closed": {},
+        "spent": {},
+    }
+
+    record = PublishedItems.from_json(written)
+
+    [(item, reference)] = record.open.items()
+    assert reference.what_digest == "5d0c1f6f3a2b4c7e"
+    assert reference.id == item == "618c2f35bfa1"
+    assert record.to_json() == written
+
+
 def test_a_loop_grown_into_two_lines_or_beside_its_own_line_is_never_given_the_items_id():
     line = owed("send the gate code", due_in=4)
     first = action_items_page(loops_on("people/jordan-reyes.md", line), day=DAY)
@@ -733,7 +757,7 @@ def test_an_item_the_owner_ticked_is_checked_in_place_with_their_note_under_it()
     )
     unmarked = action_items_page(loops, day=DAY)
     gate_code, _ = unmarked.published.open.values()
-    mark = CheckOff(gate_code, ticked=True, note="sent by text\nJordan has it")
+    mark = CheckOff(gate_code, Mark(ticked=True, note="sent by text\nJordan has it"))
 
     page = action_items_page(loops, [mark], day=DAY)
 
@@ -753,7 +777,7 @@ def test_a_note_is_written_a_line_at_a_time_without_the_markers_a_device_starts_
     [gate_code] = action_items_page(loops, day=DAY).published.open.values()
     note = "- [ ] sent by text\n\n\t* Jordan has it  \n- \n[x] - done"
 
-    page = action_items_page(loops, [CheckOff(gate_code, ticked=False, note=note)], day=DAY)
+    page = action_items_page(loops, [CheckOff(gate_code, Mark(ticked=False, note=note))], day=DAY)
 
     assert reading_view(page.text).endswith(
         "- [ ] Send the gate code · [[jordan-reyes]] · due Dec 9\n"
@@ -782,9 +806,12 @@ def marked_page() -> tuple[ActionItems, str, str, str]:
     [loaner] = unmarked.published.closed
     marks = [
         CheckOff(
-            unmarked.published.open[gate_code], ticked=True, note="sent by text\nJordan has it"
+            unmarked.published.open[gate_code],
+            Mark(ticked=True, note="sent by text\nJordan has it"),
         ),
-        CheckOff(unmarked.published.closed[loaner], ticked=True, note="dropped at the dealer"),
+        CheckOff(
+            unmarked.published.closed[loaner], Mark(ticked=True, note="dropped at the dealer")
+        ),
     ]
     return action_items_page(loops, marks, day=DAY), gate_code, ladder, loaner
 

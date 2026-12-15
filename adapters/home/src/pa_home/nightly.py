@@ -44,7 +44,7 @@ from pa_home.capture import CycleOutcome, failure_reason, run_capture_cycle
 from pa_home.collectors import Collector
 from pa_home.config import ConfigError, DataRoot, ViewConfig, load_librarian_config
 from pa_home.lock import LockHeld, data_root_lock
-from pa_home.view import Publish, publish_view
+from pa_home.view import PublishOutcome, publish_view
 
 LOGIN_VAR = "PA_ASSISTANT_LOGIN_EXPIRES"
 """When the assistant's login ends (ISO 8601), or `none` when it's logged out: nightly.sh reads
@@ -71,10 +71,10 @@ class NightlyOutcome:
     """What the night's dreaming run did. None on a night that had none: dreaming is off, or
     isn't due yet, or the librarian run didn't succeed."""
     dreaming_failure: str | None = None
-    view_after_librarian: Publish | None = None
+    view_after_librarian: PublishOutcome | None = None
     """What publishing the wiki view after the librarian step did; None when no view is named.
     The cycle's own publish is in `capture`."""
-    view_after_dreaming: Publish | None = None
+    view_after_dreaming: PublishOutcome | None = None
     """What publishing it after the dreaming step did; None on a night without a dreaming run,
     and when no view is named."""
     snapshot: str | None = None
@@ -203,7 +203,7 @@ def _night(
 
 def _publish(
     data_root: DataRoot, view: ViewConfig | None, time_zone: ZoneInfo, now: Callable[[], datetime]
-) -> Publish | None:
+) -> PublishOutcome | None:
     """Publish the wiki into `view`, if there is one. `publish_view` records a publish that
     failed; one it couldn't record is reported here, and the night carries on."""
     if view is None:
@@ -211,7 +211,7 @@ def _publish(
     try:
         return publish_view(data_root, view, time_zone=time_zone, now=now)
     except Exception as error:
-        return Publish(failure=failure_reason(error))
+        return PublishOutcome(failure=failure_reason(error))
 
 
 def _record_login(data_root: DataRoot, given: str | None, now: Callable[[], datetime]) -> None:
