@@ -20,6 +20,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -764,8 +765,25 @@ class Run:
 
     def interrupt(self) -> int:
         """Ctrl-C at the prompt it's waiting at."""
-        self.process.send_signal(signal.SIGINT)
+        self.signal(signal.SIGINT)
         return self.ends()
+
+    def signal(self, sent: signal.Signals) -> None:
+        """Sends `sent` once the wizard is blocked reading the owner's answer from its pipe. A
+        signal that lands after the prompt is printed but before the read starts is acted on
+        only when the read returns, which no answer would make it do; nobody at a terminal is
+        that quick."""
+        wchan = Path(f"/proc/{self.process.pid}/wchan")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                if wchan.read_text().endswith("pipe_read"):
+                    break
+            except OSError:
+                time.sleep(0.5)
+                break
+            time.sleep(0.01)
+        self.process.send_signal(sent)
 
     def ends(self, timeout: float = 60) -> int:
         """Reads to the end, pressing Enter at each plain pause: the exit status."""
@@ -1612,7 +1630,7 @@ def test_a_terminal_that_hangs_up_leaves_the_way_back_on_the_devbox(devbox: Devb
     play(run, steps, to="name the folder")
     run.until(steps["nothing sent at first"].prompt)
 
-    run.process.send_signal(signal.SIGHUP)
+    run.signal(signal.SIGHUP)
     status = run.ends()
 
     assert status == 129
