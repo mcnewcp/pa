@@ -149,9 +149,16 @@ PERSON, TOPIC, KITCHEN = "people/david-kim.md", "topics/wedding.md", "topics/kit
 PROPOSALS = "proposals.md"
 
 
+AHEAD = days_ago(-20)
+"""A day ahead of every run here."""
+
+
 def loop(what: str = "the room list", opened: int = 40) -> str:
-    """An open loop on the wedding's page, opened `opened` days ago: old enough to be aging."""
-    return f"- [ ] [[david-kim]] → me: {what} · asked {days_ago(opened)} [ep:{HOTEL}]"
+    """An open loop on the wedding's page, opened `opened` days ago: old enough to be aging.
+    It is estimated for a day ahead, so it is placed in time (#202)."""
+    return (
+        f"- [ ] [[david-kim]] → me: {what} · asked {days_ago(opened)} · due ~{AHEAD} [ep:{HOTEL}]"
+    )
 
 
 def pages(*loops: str) -> dict[str, str]:
@@ -462,8 +469,9 @@ NINA, PARCEL_POST, SAM = "people/nina-park.md", "orgs/parcel-post.md", "people/s
 def strangers() -> dict[str, str]:
     """The wedding's pages, and three more the owner never had a hand in: a person with no
     loop, an organization that owes something, and a person the wedding's loop names. With
-    the kitchen, three orphans (Sam Lee is linked by the loop) and three unengaged pages."""
-    opened = days_ago(1)
+    the kitchen, three orphans (Sam Lee is linked by the loop) and three unengaged pages.
+    Both loops are estimated for a day ahead, so neither is one for dreaming to place."""
+    opened = f"{days_ago(1)} · due ~{AHEAD}"
     return {
         **pages(f"- [ ] [[sam-lee]] → me: the deposit · asked {opened} [ep:{HOTEL}]"),
         NINA: bare("person", "Nina Park", "emails"),

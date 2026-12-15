@@ -19,8 +19,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from pa_core.action_items import LoopReference
 from pa_core.envelope import Source, episode_id
 from pa_core.librarian.dreaming import DreamingOutcome
+from pa_core.librarian.wiki import WikiLoop, parse_loop
 from pa_home import librarian
 from pa_home.cli import main
 from pa_home.config import DataRoot, load_librarian_config, load_owner, load_time_zone
@@ -154,10 +156,17 @@ MONDAYS, TUESDAYS = note_id(MONDAY, TWO_TASKS), note_id(TUESDAY, ONE_TASK)
 """The two notes' episodes."""
 
 
+DUE = days_ago(-30)
+"""The day the loops here are due, given and still ahead: a loop with no date, or one past
+its date, is a candidate of its own."""
+
+
 def own_task(what: str, day: str, *cited: str) -> str:
     """An own task the owner wrote down on `day`, as a loop line citing the `cited`
     episodes."""
-    return f"- [ ] me → me: {what} · promised {day} " + " ".join(f"[ep:{e}]" for e in cited)
+    return f"- [ ] me → me: {what} · promised {day} · due {DUE} " + " ".join(
+        f"[ep:{e}]" for e in cited
+    )
 
 
 SUIT = own_task("get the suit pressed", MONDAY, MONDAYS)
@@ -322,6 +331,42 @@ def test_only_an_unticked_checkbox_is_counted(
     assert flagged(capsys) == expected
 
 
+def check_off(data_root: Path, page: str, line: str) -> str:
+    """The owner ticks the item of the action items page for the loop `line` holds on `page`,
+    and a capture cycle lands the mark in L0. Returns the check-off's episode id."""
+    loop = parse_loop(line)
+    assert loop is not None
+    payload = {
+        "reference": LoopReference.of(WikiLoop(page, loop)).to_json(),
+        "ticked": True,
+        "note": "",
+    }
+    header = f"Captured-At: {datetime.now(CHICAGO).isoformat()}\n\n"
+    landed = data_root / "l0" / "episodes" / "action_items"
+    ingest(data_root, {"action_items/suit.checkoff": f"{header}{json.dumps(payload)}\n".encode()})
+    [made] = landed.rglob("*.json")
+    return json.loads(made.read_bytes())["episode_id"]
+
+
+def test_a_note_whose_task_was_closed_on_a_check_off_isnt_flagged_while_its_box_stays_unticked(
+    data_root: Path, capsys: pytest.CaptureFixture[str]
+):
+    text = "- [ ] get the suit pressed\n"
+    suit = own_task("get the suit pressed", MONDAY, note_id(MONDAY, text))
+    run_over(data_root, {"monday": daily_note(MONDAY, text)}, {OWN_TASKS: own_tasks(suit)})
+
+    # The owner ticks the item on the action items page, never the box in the note, and the
+    # night's librarian run closes the loop, citing the check-off.
+    done = check_off(data_root, OWN_TASKS, suit)
+    closed = suit.replace("- [ ]", "- [x]") + f" · closed {days_ago(0)} [ep:{done}]"
+    script(data_root, consolidation=[{"write": OWN_TASKS, "text": own_tasks(closed)}])
+    assert run_librarian() == 0
+    assert wiki_files(data_root)[OWN_TASKS] == own_tasks(closed)
+
+    # The note's one box still has its one loop, closed: there is no task to catch.
+    assert flagged(capsys) == NOTHING
+
+
 # Its place in the order, and dreaming's memory of it
 
 NINA = "people/nina-park.md"
@@ -358,7 +403,9 @@ def offered(data_root: Path) -> list[list[str]]:
                 [
                     candidate["id"],
                     candidate["kind"],
-                    ", ".join(candidate["pages"]) or f"[ep:{candidate['note']}]",
+                    ", ".join(candidate["pages"])
+                    + "".join(f" [ep:{episode}]" for episode in candidate.get("episodes", ()))
+                    or f"[ep:{candidate['note']}]",
                 ]
             )
             for candidate in session["candidates"]
@@ -382,20 +429,27 @@ def dismissing(count: int) -> list[dict]:
 def test_the_candidate_comes_after_the_kinds_that_can_close_a_loop(
     data_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setenv("PA_LIBRARIAN_CANDIDATE_CAP", "2")
+    monkeypatch.setenv("PA_LIBRARIAN_CANDIDATE_CAP", "3")
+    # The one task the librarian opened has no date: a loop nothing places in time.
+    undated = SUIT.replace(f" · due {DUE}", "")
     run_over(
         data_root,
         {"monday": daily_note(MONDAY, TWO_TASKS)},
-        {OWN_TASKS: own_tasks(SUIT), NINA: STRANGER},
+        {OWN_TASKS: own_tasks(undated), NINA: STRANGER},
     )
-    script(data_root, dreaming=dismissing(2))
+    script(data_root, dreaming=dismissing(3))
     assert dream() == 0
     script(data_root, dreaming=dismissing(1))
     assert dream() == 0
 
-    # The cap cuts the order of kinds: the note waits a run, behind the page's candidates.
+    # The cap cuts the order of kinds: the note waits a run, behind the page's candidates and
+    # the loop to place, which is the last of the kinds about a loop the wiki holds.
     assert offered(data_root) == [
-        [f"c01 · orphan · {NINA}", f"c02 · unengaged · {NINA}"],
+        [
+            f"c01 · orphan · {NINA}",
+            f"c02 · unengaged · {NINA}",
+            f"c03 · loop-undated · {OWN_TASKS} [ep:{MONDAYS}]",
+        ],
         [f"c01 · note-tasks · [ep:{MONDAYS}]"],
     ]
 
@@ -513,7 +567,9 @@ def test_an_applied_candidates_new_loops_are_committed_on_a_page_and_in_the_own_
         own_task("get the suit pressed", MONDAY, THREE),
         own_task("book the kennel", MONDAY, THREE),
     )
-    reading = f"- [ ] me → [[david-kim]]: send the reading · promised {MONDAY} [ep:{THREE}]"
+    reading = (
+        f"- [ ] me → [[david-kim]]: send the reading · promised {MONDAY} · due {DUE} [ep:{THREE}]"
+    )
     script(
         data_root,
         dreaming=[

@@ -461,6 +461,42 @@ changed.
     information the owner needs, not a defect. Two kinds of loop are proposed instead (see
     When to propose): a routine loop long past due, and a loop on an unengaged page that
     this run proposes closing, whose candidate names that same proposal.
+- **`loop-estimate-passed`**: an open loop whose estimate, `· due ~`, is a day that has
+  passed. An estimate is a reading, so the loop isn't past due: look at it again.
+  - Look for what closed it, as for `loop-past-due`. When an episode shows the thing was
+    done, delivered, answered, or called off, close the loop as `loop-past-due` says, by
+    the same rule and the same check of the host's. The closed line keeps its estimate.
+  - When the thing is still owed and the episodes since it opened show its time has moved
+    (the event it comes before was put off, the owing party named a later week), estimate
+    again: write the new day where the old one stood, from what consolidation's step 4
+    says supports one. A real date an episode has given since replaces the estimate, as
+    that step says, and the owner's word in chat is applied as Corrections' "When a loop is
+    due" says.
+  - When nothing closes it and nothing moves it, dismiss it and leave the estimate as it
+    is: the day the thing was expected is still what the episodes show. Never move an
+    estimate forward only because its day went by.
+- **`loop-undated`**: an open loop with neither a due date nor an estimate, so nothing
+  places it in time. Read the episode that opened it and the episodes since, searching the
+  day logs as for `loop-past-due`, and judge when the thing will need doing.
+  - When the episodes support an estimate, by what consolidation's step 4 says supports
+    one, write it into the loop's line as `· due ~`, after the day it opened, and report
+    the candidate applied, naming the loop's page, or `own-tasks.md` for an own task
+    there. An estimate adds no citation to the line.
+  - When an episode gives a real date for it, write that instead, as `· due`, and add that
+    episode's citation. What the owner has said in chat about when it is due is applied as
+    Corrections' "When a loop is due" says: a date as `· due`, a horizon as an estimate
+    inside it, citing the chat either way.
+  - When an episode shows the thing was done, delivered, answered, or called off, close the
+    loop as `loop-past-due` says, and report the candidate applied.
+  - When the episodes give nothing to go on, dismiss it and leave the loop undated. The
+    owner's action items page lists such a loop as unsure, which is true of it, and a day
+    picked from nowhere isn't.
+  - When a proposal asks whether the loop is still owed, one already open or one you add in
+    this run, dismiss it and leave the loop as it is: its page waits for the owner's answer.
+  - Never propose it, and never dismiss it with `no_room`: when a loop is due is no
+    question for `proposals.md`, and the owner says it in chat when they know. The host
+    accepts two outcomes for it: applied, with the loop dated or closed, and a plain
+    dismissal.
 - **`orphan`**: a page that no page or day log links to. When L0 shows where it belongs (the
   topic it is part of, the organization a person works at), add a cited line that links it
   to that page, and name the page you changed. When it belongs nowhere, has no open loop,
