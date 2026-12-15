@@ -1,0 +1,1828 @@
+"""The wiki view's move into the owner's vault (#206, for #183): `setup-wizard.sh --view`, the
+way back (`--view-back`), and `view.sh`, which publishes by hand and probes the fence. These run
+them here on stand-ins, over a stand-in vault copy and data root in a temporary home: a stand-in
+`node` plays the Sync client, which is never run, stand-ins play `sudo` and `systemctl`, and the
+test plays the owner and their devices, answering each prompt and changing the copy as Sync
+would. The publisher is the real one, over a small fictional wiki. Nothing here is confined: the
+probe's own refusals are tested where the kernel gives them, and the stage on the devbox is the
+fence's test under systemd, as the two-way spike was (docs/research/vault-two-way-spike.md)."""
+
+from __future__ import annotations
+
+import errno
+import fcntl
+import getpass
+import json
+import os
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+DEPLOY = Path(__file__).resolve().parents[1]
+WIZARD = DEPLOY / "setup-wizard.sh"
+VIEW_SH = DEPLOY / "view.sh"
+
+# The view's folder the owner names here, the page the host generates at its root, and the hidden
+# file the probe writes and removes.
+VIEW = "Almanac"
+PAGE = "action-items.md"
+PROBE = ".pa-fence-probe"
+
+# What the probe exits with: 0, or 64 plus what went wrong.
+WROTE_NOTHING_INSIDE = 64 + 1
+WROTE_OUTSIDE = 64 + 2
+FAILED_OUTSIDE_OTHERWISE = 64 + 4
+
+# A small fictional wiki, by its files' paths in its tree.
+WIKI = {
+    "index.md": "# Index\n\n## People\n- [[jordan-reyes]]: A neighbor.\n",
+    "proposals.md": "# Proposals\n",
+    "days/2026-10-05.md": "- Posts set for the pergola with [[jordan-reyes]] [ep:obsidian_0001]\n",
+    "people/jordan-reyes.md": "# Jordan Reyes\n\n## Current state\nBuilding a pergola.\n",
+}
+
+STAND_IN_CLIENT = """\
+import json, os, sys
+argv = sys.argv[1:]
+if argv[:1] == ["--version"]:
+    print("v" + os.environ.get("STAND_IN_NODE_VERSION", ""))
+    sys.exit()
+argv = argv[1:]  # the client's cli.js
+with open(os.environ["CLIENT_CALLS"], "a") as calls:
+    calls.write(json.dumps(argv) + "\\n")
+if argv[:1] == ["--version"]:
+    print(os.environ.get("STAND_IN_CLIENT_VERSION", ""))
+    sys.exit()
+stored = os.environ["STAND_IN_CLIENT_CONFIG"]
+if argv[0] not in ("sync-config", "sync"):
+    sys.exit(f"the stand-in client doesn't run {argv[0]}")
+if not os.path.exists(stored):
+    print(f"No sync configuration found for {argv[argv.index('--path') + 1]}", file=sys.stderr)
+    sys.exit(3)
+with open(stored) as source:
+    config = json.load(source)
+if argv[0] == "sync":
+    # One pass, as the client's source has it (0.0.14): it prints the configuration, then a
+    # line for each file it touches, by name, and "Fully synced" before it exits. In
+    # mirror-remote it restores what the server holds and the copy lacks, removes what only
+    # the copy holds (a folder too, an empty one included), and reverts what differs, leaving
+    # alone what starts with a dot at the vault's root. The server is the folder `server`
+    # beside the stand-in devbox, when the test made one; with none, the copy's files are
+    # level with it.
+    import filecmp, shutil, time
+    root, vault = os.environ["STAND_IN_ROOT"], argv[argv.index("--path") + 1]
+    mode = config.get("syncMode") or "bidirectional"
+    if "--continuous" in argv or mode != "mirror-remote":
+        sys.exit(f"the stand-in client only syncs once, mirroring: not {mode}")
+    with open(os.path.join(root, "sync-state")) as state:
+        if state.read().strip() == "active":
+            print("Another sync instance is already running for this vault.", file=sys.stderr)
+            sys.exit(1)
+    print("Starting sync:")
+    print(f"  Vault: {config['vaultName']} ({config['vaultId']})")
+    print(f"  Location: {config['vaultPath']}")
+    how = os.environ.get("STAND_IN_MIRROR", "")
+    if how == "fails":
+        print("Sync failed: Error: Failed to download file, no data.", file=sys.stderr)
+        sys.exit(1)
+    if how == "hangs":
+        time.sleep(30)
+    def files(top):
+        found = set()
+        for directory, folders, names in os.walk(top):
+            if directory == top:
+                folders[:] = [folder for folder in folders if not folder.startswith(".")]
+                names = [name for name in names if not name.startswith(".")]
+            found |= {os.path.relpath(os.path.join(directory, name), top) for name in names}
+        return found
+    def empty_folders(top):
+        return {
+            os.path.relpath(directory, top)
+            for directory, folders, names in os.walk(top)
+            if directory != top and not folders and not names
+            and not os.path.relpath(directory, top).startswith(".")
+        }
+    server = os.path.join(root, "server")
+    theirs = files(server) if os.path.isdir(server) else None
+    ours = files(vault)
+    if theirs is not None:
+        for path in sorted(theirs - ours):
+            print("Restoring", path)
+            print("Downloading", path)
+            os.makedirs(os.path.dirname(os.path.join(vault, path)), exist_ok=True)
+            shutil.copy2(os.path.join(server, path), os.path.join(vault, path))
+            print("Downloaded", path)
+        for path in sorted(ours - theirs):
+            print("Removing local-only file", path)
+            os.unlink(os.path.join(vault, path))
+        for path in sorted(theirs & ours):
+            if not filecmp.cmp(os.path.join(server, path), os.path.join(vault, path), False):
+                print("Reverting", path)
+                print("Downloading", path)
+                shutil.copy2(os.path.join(server, path), os.path.join(vault, path))
+                print("Downloaded", path)
+    # A folder only the copy holds goes too, deepest first, once it holds nothing.
+    while True:
+        gone = [
+            folder for folder in sorted(empty_folders(vault), key=len, reverse=True)
+            if theirs is None or not any(path.startswith(folder + "/") for path in theirs)
+        ]
+        if not gone:
+            break
+        for folder in gone:
+            print("Removing local-only folder", folder)
+            os.rmdir(os.path.join(vault, folder))
+    page = os.path.join(vault, "Stand-in folder", "stand-in-page.md")
+    if how == "never-level":
+        # A file that differs again at every pass.
+        print("Reverting Stand-in folder/stand-in-page.md")
+        os.utime(page, ns=(time.time_ns(), time.time_ns()))
+    if how == "always-changing":
+        # A device's edit arrives during every pass: nothing drifted, and the copy changed.
+        print("Downloading Stand-in folder/stand-in-page.md")
+        os.utime(page, ns=(time.time_ns(), time.time_ns()))
+    print("Fully synced")
+    sys.exit()
+if "bidirectional" in argv and os.environ.get("STAND_IN_SWITCH") == "ignored":
+    # A client that takes the switch to two-way without a word, and keeps the vault as it was.
+    argv = argv[: argv.index("--path") + 2]
+if "--mode" in argv:
+    mode = argv[argv.index("--mode") + 1]
+    # As the client stores it: a two-way vault has no mode.
+    config.pop("syncMode", None)
+    if mode != "bidirectional":
+        config["syncMode"] = mode
+if "--conflict-strategy" in argv:
+    config["conflictStrategy"] = argv[argv.index("--conflict-strategy") + 1]
+with open(stored, "w") as out:
+    json.dump(config, out)
+if "--json" in argv:
+    print(json.dumps({**config, "syncMode": config.get("syncMode") or "bidirectional"}, indent=2))
+else:
+    print("Configuration updated:")
+    print(f"  Vault: {config['vaultName']} ({config['vaultId']})")
+"""
+
+# `sudo` on the stand-in devbox: it records the call and plays systemd for the two units the
+# stage starts and stops. The Sync unit runs only if its runner accepts the vault's setup, as the
+# real one does. The fenced unit's process is run with no fence, and for the probe the stand-in
+# says what a fence that holds ($STAND_IN_FENCE) makes of it: a write outside refused. With
+# `closed-by-its-mode` the copy's own mode stops the write outside, which is no fence.
+STAND_IN_SUDO = """\
+import json, os, shlex, shutil, subprocess, sys
+argv = sys.argv[1:]
+root, home = os.environ["STAND_IN_ROOT"], os.environ["HOME"]
+with open(os.environ["CALLS"], "a") as calls:
+    calls.write(json.dumps(argv) + "\\n")
+fails = os.environ.get("STAND_IN_SUDO_FAILS")
+if fails and fails in " ".join(argv):
+    sys.exit(1)
+inside = lambda path: os.path.abspath(path).startswith(root + "/")
+if argv[0] == "install" and inside(argv[-1]):
+    shutil.copyfile(argv[-2], argv[-1])
+elif argv[0] == "cmp":
+    sys.exit(subprocess.run(argv).returncode if inside(argv[-1]) else 1)
+elif argv[0] == "rm":
+    for path in argv[1:]:
+        if inside(path) and os.path.exists(path):
+            os.unlink(path)
+elif argv[0] == "systemctl" and argv[1] in ("start", "stop", "restart"):
+    unit = argv[2]
+    if unit == "pa-vault-sync.service":
+        state = "inactive"
+        if argv[1] != "stop":
+            runner = os.path.join(home, ".local/share/pa/vault-sync/bin/pa-vault-sync")
+            vault = os.path.join(home, ".local/share/pa-vault")
+            accepted = subprocess.run([runner, "check", vault], capture_output=True)
+            state = "active" if accepted.returncode == 0 else "failed"
+        with open(os.path.join(root, "sync-state"), "w") as out:
+            out.write(state)
+        sys.exit(0 if state != "failed" else 1)
+    if unit == "pa-view-fenced.service":
+        with open(os.path.join(os.environ["PA_VIEW_UNIT_DIR"], unit)) as text:
+            [command] = [line for line in text.read().splitlines() if line.startswith("ExecStart=")]
+        command = shlex.split(command.removeprefix("ExecStart="))
+        with open(os.path.join(root, "fenced-runs"), "a") as runs:
+            runs.write(command[-1] + "\\n")
+        shutil.copyfile(
+            os.path.join(os.environ["PA_VIEW_UNIT_DIR"], unit),
+            os.path.join(root, "fenced-unit-" + command[-1]),
+        )
+        fence = os.environ.get("STAND_IN_FENCE", "holds")
+        vault = os.path.join(home, ".local/share/pa-vault")
+        if fence == "closed-by-its-mode":
+            os.chmod(vault, 0o500)
+        status = subprocess.run(command, capture_output=True).returncode
+        os.chmod(vault, 0o700)
+        if command[-1] == "probe-fence" and fence == "holds":
+            status = {66: 0, 67: 65}.get(status, status)
+        with open(os.path.join(root, "fenced-status"), "w") as out:
+            out.write(str(status))
+        sys.exit(0 if status == 0 else 1)
+"""
+
+STAND_IN_SYSTEMCTL = """\
+import os, sys
+argv = sys.argv[1:]
+root, home = os.environ["STAND_IN_ROOT"], os.environ["HOME"]
+def read(name, default):
+    path = os.path.join(root, name)
+    return open(path).read().strip() if os.path.exists(path) else default
+if argv[0] == "is-active":
+    sys.exit(0 if read("sync-state", "inactive") == "active" else 3)
+if argv[0] == "show":
+    unit, prop = argv[1], argv[argv.index("-p") + 1]
+    runner = os.path.join(home, ".local/share/pa/vault-sync/bin/pa-vault-sync")
+    vault = os.path.join(home, ".local/share/pa-vault")
+    print({
+        "ActiveState": read("sync-state", "inactive"),
+        "ActiveEnterTimestamp": "Mon 2026-10-26 03:00:00 CDT",
+        "NRestarts": "0",
+        "ExecStart": f"{{ path={runner} ; argv[]={runner} run {vault} ; }}",
+        "ExecMainStatus": read("fenced-status", "0"),
+    }[prop])
+"""
+
+# What no line the stage prints, and no file it keeps once it's done, may hold: the names and
+# lines of the stand-in vault's files (the daily-notes folder aside, a path the check prints),
+# the view's folder's name, a line of the wiki, and the remote vault's name and id, which the
+# client's configuration holds.
+KEPT_OUT = ("Stand-in", "stand-in", "2026-10-01", VIEW, "pergola", "jordan", "0123abcd")
+UNITS = ("pa-capture.service", "pa-capture.timer", "pa-nightly.service", "pa-nightly.timer")
+SERVICES = ("pa-capture.service", "pa-nightly.service")
+# The plain pauses, which the owner passes with Enter.
+PAUSES = ("Press Enter to continue", "Ready to start?")
+
+
+def executable(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+class Devbox:
+    """A devbox as it is before the move, in a temporary home: the vault copy syncing pull-only
+    with no view named, the client installed at its pins (a stand-in), the Sync unit running,
+    the schedules' units installed to run this checkout's code, and a data root with its owner
+    and a seeded wiki."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.home = root / "home"
+        self.home.mkdir(exist_ok=True)
+        self.vault = self.home / ".local" / "share" / "pa-vault"
+        self.view = self.vault / VIEW
+        self.data_root = self.home / ".local" / "share" / "pa-home"
+        self.systemd = root / "systemd"
+        self.run_systemd = root / "run-systemd"
+        self.client_config = root / "client-config.json"
+        self.vault_env = self.home / ".config" / "pa" / "vault.env"
+        self.state_dir = self.home / ".local" / "state" / "pa" / "vault-view-move"
+        self.env = {
+            "HOME": str(self.home),
+            "USER": getpass.getuser(),
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "CALLS": str(root / "calls"),
+            "CLIENT_CALLS": str(root / "client-calls"),
+            "STAND_IN_ROOT": str(root),
+            "STAND_IN_CLIENT_CONFIG": str(self.client_config),
+            "PA_SYSTEMD_DIR": str(self.systemd),
+            "PA_VIEW_UNIT_DIR": str(self.run_systemd),
+            "PA_VIEW_WAIT": "2",
+            "PA_VIEW_POLL": "0.05",
+            "PA_VIEW_SETTLE": "0",
+        }
+        self.env["STAND_IN_NODE_VERSION"] = self.lib('printf %s "$PA_NODE_VERSION"')
+        self.env["STAND_IN_CLIENT_VERSION"] = self.lib('printf %s "$PA_VAULT_SYNC_VERSION"')
+        self._the_vault_copy()
+        self._the_data_root()
+        self._the_client()
+        self._the_schedules()
+        for name, stand_in in (("sudo", STAND_IN_SUDO), ("systemctl", STAND_IN_SYSTEMCTL)):
+            executable(root / "bin" / name, f"#!{sys.executable}\n{stand_in}")
+        executable(root / "bin" / "incus", "#!/bin/sh\necho '[]'\n")
+        executable(root / "bin" / "uname", "#!/bin/sh\necho Linux x86_64\n")
+        (root / "sync-state").write_text("active")
+
+    def lib(self, script: str, **env: str) -> str:
+        result = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail; source "{DEPLOY / "lib.sh"}"; {script}'],
+            capture_output=True,
+            text=True,
+            env={"HOME": str(self.home), "USER": getpass.getuser(), "PATH": "/usr/bin:/bin", **env},
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    def _the_vault_copy(self) -> None:
+        for path, text in {
+            "Daily/2026-10-01.md": "a stand-in note\n",
+            "Stand-in folder/stand-in-page.md": "a stand-in line\n",
+            ".obsidian/app.json": "{}\n",
+        }.items():
+            (self.vault / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.vault / path).write_text(text)
+        state = self.home / ".config" / "obsidian-headless"
+        state.mkdir(parents=True)
+        for directory in (self.vault, state):
+            directory.chmod(0o700)
+        self.vault_env.parent.mkdir(parents=True, exist_ok=True)
+        self.vault_env.write_text(f'PA_VAULT_DIR="{self.vault}"\nPA_VAULT_DAILY_NOTES="Daily"\n')
+
+    def _the_data_root(self) -> None:
+        self.data_root.mkdir(parents=True)
+        (self.data_root / "owner.env").write_text(
+            "PA_OWNER_NAME='Argus McNevans'\n"
+            "PA_OWNER_EMAILS=argus@example.com\n"
+            "PA_TIME_ZONE=America/Chicago\n"
+        )
+        for path, text in WIKI.items():
+            (self.data_root / "wiki" / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.data_root / "wiki" / path).write_text(text)
+        (self.data_root / "wiki.git").mkdir()
+
+    def _the_client(self) -> None:
+        """Installed as install-vault-sync.sh lays it out, so that running it again installs
+        nothing but the runner and the unit."""
+        installed = self.home / ".local" / "share" / "pa" / "vault-sync"
+        executable(installed / "node" / "bin" / "node", f"#!{sys.executable}\n{STAND_IN_CLIENT}")
+        client = installed / "node_modules" / "obsidian-headless"
+        client.mkdir(parents=True)
+        (client / "cli.js").write_text("")
+        (client / "package.json").write_text(
+            json.dumps({"version": self.env["STAND_IN_CLIENT_VERSION"]})
+        )
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy(DEPLOY / "vault-sync" / name, installed / name)
+        (installed / "bin").mkdir()
+        shutil.copy(DEPLOY / "vault-sync" / "pa-vault-sync", installed / "bin" / "pa-vault-sync")
+        node, cli = installed / "node" / "bin" / "node", client / "cli.js"
+        executable(installed / "bin" / "ob", f'#!/bin/sh\nexec {node} {cli} "$@"\n')
+        self.set_up_sync("pull-only")
+
+    def set_up_sync(self, mode: str, conflicts: str | None = "merge") -> None:
+        config = {
+            "vaultId": "0123abcd",
+            "vaultName": "Stand-in vault",
+            "vaultPath": str(self.vault),
+            "syncMode": mode,
+            "conflictStrategy": conflicts,
+            "deviceName": "pa-devbox",
+        }
+        self.client_config.write_text(
+            json.dumps({key: value for key, value in config.items() if value is not None})
+        )
+
+    def _the_schedules(self) -> None:
+        self.systemd.mkdir()
+        self.run_systemd.mkdir()
+        self.install_the_schedules()
+        (self.systemd / "pa-vault-sync.service").write_text(self.lib("render_vault_sync_unit"))
+
+    def install_the_schedules(self, **env: str) -> None:
+        for unit in UNITS:
+            (self.systemd / unit).write_text(self.lib(f"render_schedule_unit {unit}", **env))
+
+    # How the devbox stands
+
+    def state(self) -> dict[str, str]:
+        """What the stage keeps of a move under way: numbers and its own fixed words."""
+        kept = self.state_dir / "state"
+        lines = kept.read_text().splitlines() if kept.exists() else []
+        return dict(line.split("=", 1) for line in lines)
+
+    def sync_mode(self) -> str:
+        return json.loads(self.client_config.read_text()).get("syncMode", "bidirectional")
+
+    def sync_state(self) -> str:
+        return (self.root / "sync-state").read_text()
+
+    def client_calls(self) -> list[list[str]]:
+        log = self.root / "client-calls"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def sudo_calls(self) -> list[str]:
+        log = self.root / "calls"
+        lines = log.read_text().splitlines() if log.exists() else []
+        return [" ".join(json.loads(line)) for line in lines]
+
+    def fenced_runs(self) -> list[str]:
+        """What the fenced unit ran, in order."""
+        log = self.root / "fenced-runs"
+        return log.read_text().split() if log.exists() else []
+
+    def granted_in_the_copy(self) -> list[str]:
+        """Each line of the installed services that lets one write anything in the copy."""
+        return [
+            line
+            for service in SERVICES
+            for line in (self.systemd / service).read_text().splitlines()
+            if line.startswith("ReadWritePaths=") and str(self.vault) in line
+        ]
+
+    def jobs(self) -> list[str]:
+        """What the installed services run."""
+        return [
+            line
+            for service in SERVICES
+            if (self.systemd / service).exists()
+            for line in (self.systemd / service).read_text().splitlines()
+            if line.startswith("ExecStart=")
+        ]
+
+    def outside_the_view(self) -> dict[str, str]:
+        return {
+            str(path.relative_to(self.vault)): path.read_text()
+            for path in sorted(self.vault.rglob("*"))
+            if path.is_file() and self.view not in path.parents
+        }
+
+    def published(self) -> list[str]:
+        """The files the view's folder holds, hidden ones aside."""
+        inside = (path.relative_to(self.view) for path in self.view.rglob("*") if path.is_file())
+        return sorted(
+            str(path) for path in inside if not any(part.startswith(".") for part in path.parts)
+        )
+
+    def the_jobs_view(self) -> str:
+        """The view's folder as the capture cycle and the nightly job are given it."""
+        return self.lib('job_environment; printf %s "${PA_VAULT_VIEW-none}"')
+
+    def wrapper_check(self) -> subprocess.CompletedProcess[str]:
+        runner = self.home / ".local" / "share" / "pa" / "vault-sync" / "bin" / "pa-vault-sync"
+        return subprocess.run(
+            [str(runner), "check", str(self.vault)],
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=False,
+        )
+
+    def check(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(DEPLOY / "check-vault-sync.sh")],
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=False,
+        )
+
+    def is_as_it_was(self) -> bool:
+        """Back: pull-only with no view named or held, the Sync unit running, the jobs granted
+        nothing in the copy and running what they ran, and the fenced unit gone."""
+        return (
+            "PA_VAULT_VIEW" not in self.vault_env.read_text()
+            and self.sync_mode() == "pull-only"
+            and self.sync_state() == "active"
+            and self.granted_in_the_copy() == []
+            and self.jobs()
+            == [
+                f"ExecStart={DEPLOY}/capture.sh",
+                f"ExecStart={DEPLOY}/nightly.sh",
+            ]
+            and list(self.run_systemd.iterdir()) == []
+        )
+
+    def has_moved(self) -> bool:
+        """The view is in its folder: vault.env names it and holds nothing back, the wrapper
+        expects and finds two-way with conflicts merged, the Sync unit runs, the jobs' units
+        grant the folder and nothing else in the copy, and the wiki and its action items page
+        are published there."""
+        vault_env = self.vault_env.read_text().splitlines()
+        view = str(self.view.relative_to(self.vault))
+        return (
+            f'PA_VAULT_VIEW="{view}"' in vault_env
+            and not [line for line in vault_env if line.startswith("PA_VAULT_VIEW_HOLD")]
+            and self.the_jobs_view() == view
+            and self.wrapper_check().stdout.strip()
+            == f"{self.vault} syncs two-way, conflicts merged"
+            and self.sync_state() == "active"
+            and self.granted_in_the_copy() == [f'ReadWritePaths="-{self.view}"'] * 2
+            and self.published() == sorted([*WIKI, PAGE])
+            and list(self.run_systemd.iterdir()) == []
+        )
+
+
+@pytest.fixture
+def devbox(tmp_path: Path) -> Devbox:
+    return Devbox(tmp_path)
+
+
+def run_view_sh(devbox: Devbox, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(VIEW_SH), *args], capture_output=True, text=True, env=devbox.env, check=False
+    )
+
+
+def a_view_named(devbox: Devbox, *, held: bool = False) -> None:
+    """vault.env names the view's folder, made in the copy as install-schedules.sh makes it."""
+    lines = f'PA_VAULT_VIEW="{VIEW}"\n' + ('PA_VAULT_VIEW_HOLD="yes"\n' if held else "")
+    devbox.vault_env.write_text(devbox.vault_env.read_text() + lines)
+    devbox.view.mkdir(exist_ok=True)
+
+
+# Publishing by hand
+
+
+def test_view_sh_publishes_the_wiki_into_the_views_folder_with_the_instances_configuration(
+    devbox: Devbox,
+):
+    """As capture.sh runs a cycle: the data root, its owner and vault.env, from lib.sh."""
+    a_view_named(devbox)
+
+    result = run_view_sh(devbox, "publish")
+
+    assert result.returncode == 0, result.stderr
+    assert devbox.published() == sorted([*WIKI, PAGE])
+    assert result.stdout == f"view publish: wrote {len(WIKI) + 1}, removed 0\n"
+    for kept_out in KEPT_OUT:
+        assert kept_out not in result.stdout + result.stderr
+
+
+def test_view_sh_publishes_nothing_while_the_view_is_held(devbox: Devbox):
+    """A move under way holds the view back until the first two-way pass is checked."""
+    a_view_named(devbox, held=True)
+
+    result = run_view_sh(devbox, "publish")
+
+    assert result.returncode == 1
+    assert "the view is held" in result.stderr
+    assert "setup-wizard.sh --view" in result.stderr
+    assert devbox.published() == []
+
+
+def test_the_jobs_run_as_with_no_view_while_it_is_held(devbox: Devbox):
+    """The capture cycle and the nightly job read the view from lib.sh's job_environment: held,
+    they neither collect from the folder nor publish into it, and capture goes on."""
+    a_view_named(devbox, held=True)
+    held = devbox.the_jobs_view()
+    devbox.vault_env.write_text(
+        devbox.vault_env.read_text().replace('PA_VAULT_VIEW_HOLD="yes"\n', "")
+    )
+
+    assert held == "none"
+    assert devbox.the_jobs_view() == VIEW
+
+
+def test_a_hold_in_the_environment_holds_nothing(devbox: Devbox):
+    """vault.env says whether the view is held, never the caller's environment."""
+    a_view_named(devbox)
+
+    seen = devbox.lib(
+        'job_environment; printf %s "${PA_VAULT_VIEW-none}"', PA_VAULT_VIEW_HOLD="yes"
+    )
+
+    assert seen == VIEW
+
+
+def test_view_sh_takes_only_its_own_commands(devbox: Devbox):
+    a_view_named(devbox)
+
+    result = run_view_sh(devbox, "unpublish")
+
+    assert result.returncode == 2
+    assert "usage: view.sh publish | view.sh probe-fence" in result.stderr
+    assert devbox.published() == []
+
+
+def test_the_check_fails_while_the_view_is_held(devbox: Devbox):
+    """A move that stopped part-way shows in the check a development session reads."""
+    a_view_named(devbox, held=True)
+    devbox.set_up_sync("bidirectional")
+    devbox.install_the_schedules()
+
+    held = devbox.check()
+    devbox.vault_env.write_text(
+        devbox.vault_env.read_text().replace('PA_VAULT_VIEW_HOLD="yes"\n', "")
+    )
+    released = devbox.check()
+
+    assert held.returncode == 1
+    [line] = [line for line in held.stdout.splitlines() if "held" in line]
+    assert line.startswith("  FAIL  ")
+    assert "setup-wizard.sh --view" in line
+    assert released.returncode == 0, released.stdout
+    assert "held" not in released.stdout
+    assert VIEW not in held.stdout + released.stdout
+
+
+# The probe
+
+
+def test_the_probe_leaves_nothing_in_the_views_folder(devbox: Devbox):
+    """Its file inside is hidden, which the Sync client carries nowhere, and removed at once."""
+    a_view_named(devbox)
+
+    run_view_sh(devbox, "probe-fence")
+
+    assert list(devbox.view.iterdir()) == []
+
+
+def test_a_probe_that_could_write_outside_the_views_folder_says_so_and_leaves_nothing(
+    devbox: Devbox,
+):
+    """With no fence the vault copy is the devbox user's to write: the probe's own exit status
+    is how the stage learns the fence didn't hold."""
+    a_view_named(devbox)
+    before = sorted(path.name for path in devbox.vault.iterdir())
+
+    result = run_view_sh(devbox, "probe-fence")
+
+    assert result.returncode == WROTE_OUTSIDE
+    assert sorted(path.name for path in devbox.vault.iterdir()) == before
+    assert result.stdout + result.stderr == ""
+
+
+def test_a_probe_stopped_outside_by_anything_but_a_read_only_filesystem_isnt_fenced(
+    devbox: Devbox,
+):
+    """The fence makes the copy a read-only filesystem. A refusal by the copy's own permissions
+    proves nothing about it."""
+    a_view_named(devbox)
+    devbox.vault.chmod(0o500)
+    try:
+        result = run_view_sh(devbox, "probe-fence")
+    finally:
+        devbox.vault.chmod(0o700)
+
+    assert result.returncode == FAILED_OUTSIDE_OTHERWISE
+
+
+def a_read_only_filesystem() -> Path | None:
+    """A directory on a filesystem mounted read-only, if this machine has one to stand in for
+    the fenced vault copy (a snap's squashfs, say)."""
+    for line in Path("/proc/self/mounts").read_text().splitlines():
+        _, mount, _, options, *_ = line.split()
+        directory = Path(mount.replace("\\040", " "))
+        if "ro" not in options.split(",") or not os.access(directory, os.X_OK):
+            continue
+        try:
+            os.open(directory / PROBE, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        except OSError as error:
+            if error.errno == errno.EROFS:
+                return directory
+    return None
+
+
+def test_a_probe_refused_by_a_read_only_filesystem_is_fenced(devbox: Devbox):
+    """The refusal the fence gives. Here the whole copy is read-only, the view's folder too, so
+    the probe says it wrote nothing inside, and that outside it was refused as fenced."""
+    read_only = a_read_only_filesystem()
+    if read_only is None:
+        pytest.skip("needs a filesystem mounted read-only")
+    a_view_named(devbox)
+    shutil.rmtree(devbox.vault)
+    devbox.vault.symlink_to(read_only)
+
+    result = run_view_sh(devbox, "probe-fence")
+
+    assert result.returncode == WROTE_NOTHING_INSIDE
+
+
+def test_a_probe_with_no_view_named_probes_nothing(devbox: Devbox):
+    before = sorted(str(path) for path in devbox.vault.rglob("*"))
+
+    result = run_view_sh(devbox, "probe-fence")
+
+    assert result.returncode == 1
+    assert "names no view" in result.stderr
+    assert sorted(str(path) for path in devbox.vault.rglob("*")) == before
+
+
+def test_view_sh_parses():
+    result = subprocess.run(["bash", "-n", str(VIEW_SH)], capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    assert VIEW_SH.stat().st_mode & stat.S_IXUSR
+
+
+# The stage itself, on a stand-in devbox
+
+
+class Run:
+    """The wizard under way, with the test at its terminal as the owner."""
+
+    def __init__(self, devbox: Devbox, *args: str, **env: str):
+        self.process = subprocess.Popen(
+            ["bash", str(WIZARD), *(args or ("--view",))],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env={**devbox.env, **env},
+        )
+        self.said = ""
+        self.status: int | None = None
+        self._read_to = 0
+
+    def _next_pause(self) -> tuple[int, int]:
+        """Where the next plain pause starts and ends in what's unread, or (-1, -1)."""
+        found = [(self.said.find(pause, self._read_to), pause) for pause in PAUSES]
+        found = [(at, pause) for at, pause in found if at != -1]
+        if not found:
+            return -1, -1
+        at, pause = min(found)
+        return at, at + len(pause)
+
+    def until(self, prompt: str, timeout: float = 30) -> None:
+        """Reads up to `prompt`, pressing Enter at each plain pause on the way."""
+        while True:
+            found = self.said.find(prompt, self._read_to)
+            paused, end = self._next_pause()
+            if paused != -1 and (found == -1 or paused < found):
+                self._read_to = end
+                self.answer("")
+            elif found != -1:
+                self._read_to = found + len(prompt)
+                return
+            elif not self._more(timeout):
+                raise AssertionError(f"no {prompt!r} in what the wizard said:\n{self.said[-3000:]}")
+
+    def _more(self, timeout: float) -> bool:
+        """Reads what the wizard says next: false once it has said everything. A wizard that
+        says nothing for `timeout` seconds is waiting for an answer nobody gave."""
+        assert self.process.stdout is not None
+        if not select.select([self.process.stdout], [], [], timeout)[0]:
+            self.process.kill()
+            raise AssertionError(f"the wizard is waiting, after:\n{self.said[-3000:]}")
+        chunk = os.read(self.process.stdout.fileno(), 65536)
+        self.said += chunk.decode()
+        return bool(chunk)
+
+    def answer(self, reply: str) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(f"{reply}\n".encode())
+        self.process.stdin.flush()
+
+    def interrupt(self) -> int:
+        """Ctrl-C at the prompt it's waiting at."""
+        self.process.send_signal(signal.SIGINT)
+        return self.ends()
+
+    def ends(self, timeout: float = 60) -> int:
+        """Reads to the end, pressing Enter at each plain pause: the exit status."""
+        while True:
+            paused, end = self._next_pause()
+            if paused != -1:
+                self._read_to = end
+                self.answer("")
+            elif not self._more(timeout):
+                break
+        assert self.process.stdin is not None
+        self.process.stdin.close()
+        self.status = self.process.wait(timeout)
+        return self.status
+
+
+@dataclass
+class Step:
+    """One prompt the owner answers, and what their devices and Sync did to the copy first."""
+
+    prompt: str
+    reply: str = ""
+    first: Callable[[], object] | None = None
+
+
+def the_owner() -> dict[str, Step]:
+    """The owner's part when everything works, in order: each prompt, by a name the tests know
+    it by."""
+    return {
+        "go ahead": Step("switch the vault copy to two-way? [y/N]", "y"),
+        "name the folder": Step("The view's folder, relative to the vault", VIEW),
+        "nothing sent at first": Step("Type one of them:", "nothing"),
+        "the page shows on the phone": Step("Press Enter the moment the action items page shows"),
+        "the folder is on the Mac": Step("Does the Mac show the folder too?", "y"),
+        "the old view is gone": Step("its git directory and its iCloud folder gone? [y/N]", "y"),
+    }
+
+
+def play(run: Run, steps: dict[str, Step], *, to: str | None = None) -> None:
+    """Answers each of `steps` in turn, through the one named `to` if given."""
+    for name, step in steps.items():
+        run.until(step.prompt)
+        if step.first:
+            step.first()
+        run.answer(step.reply)
+        if name == to:
+            return
+
+
+def the_move(devbox: Devbox, steps: dict[str, Step] | None = None, **env: str) -> Run:
+    """The stage run whole, with the owner answering `steps`."""
+    run = Run(devbox, **env)
+    play(run, steps or the_owner())
+    run.ends()
+    return run
+
+
+def how_the_client_was_run(devbox: Devbox) -> list[str]:
+    """Each mode the client was set to and each sync it ran, in order."""
+    return [
+        "sync" if call[0] == "sync" else call[call.index("--mode") + 1]
+        for call in devbox.client_calls()
+        if call[0] == "sync" or "--mode" in call
+    ]
+
+
+TIMES = {"started": "", "switched": "", "finished": ""}
+
+
+def test_the_stage_moves_the_view_into_the_owners_vault(devbox: Devbox):
+    before = devbox.outside_the_view()
+
+    run = the_move(devbox)
+
+    assert run.status == 0, run.said
+    assert devbox.has_moved()
+    assert devbox.outside_the_view() == before
+    assert devbox.check().returncode == 0
+    # What it keeps of the move: numbers, and its own fixed words.
+    assert devbox.state() | TIMES == {
+        "started": "",
+        "outside_files_before": "3",
+        "outside_bytes_before": "35",
+        "fence": "held",
+        "switched": "",
+        "outside_files_first_pass": "3",
+        "outside_bytes_first_pass": "35",
+        "outside_added_first_pass": "0",
+        "outside_removed_first_pass": "0",
+        "outside_changed_first_pass": "0",
+        "first_pass": "nothing",
+        "seen_on_devices": "yes",
+        "old_view": "retired",
+        "finished": "",
+    }
+
+
+def carry_on(run: Run, steps: dict[str, Step] | None = None, timeout: float = 60) -> int:
+    """Answers whichever of `steps` the wizard asks, in whatever order, to its end: the exit
+    status. For a run that skips what's done, or goes back part-way."""
+    prompts = list((steps or the_owner()).values())
+    while True:
+        asked = [(run.said.find(step.prompt, run._read_to), step) for step in prompts]
+        asked = [(at, step) for at, step in asked if at != -1]
+        paused, end = run._next_pause()
+        if asked and (paused == -1 or min(at for at, _ in asked) < paused):
+            at, step = min(asked, key=lambda found: found[0])
+            run._read_to = at + len(step.prompt)
+            if step.first:
+                step.first()
+            run.answer(step.reply)
+        elif paused != -1:
+            run._read_to = end
+            run.answer("")
+        elif not run._more(timeout):
+            break
+    assert run.process.stdin is not None
+    run.process.stdin.close()
+    run.status = run.process.wait(timeout)
+    return run.status
+
+
+def deleted_on_a_device(devbox: Devbox) -> Callable[[], None]:
+    """The owner deletes the view's folder on a device, and Sync brings the deletion to the
+    copy: every file it carried goes. What it never carried, hidden, stays."""
+
+    def delete() -> None:
+        for name in devbox.published():
+            (devbox.view / name).unlink()
+
+    return delete
+
+
+def going_back(devbox: Devbox, delete: Step | None = None, **env: str) -> Run:
+    """`--view-back`, with the owner deleting the view's folder on a device if asked."""
+    step = delete or Step("Press Enter once you've deleted it", first=deleted_on_a_device(devbox))
+    run = Run(devbox, "--view-back", **env)
+    carry_on(run, {"delete the folder": step})
+    return run
+
+
+def set_two_way(devbox: Devbox) -> list[list[str]]:
+    return [call for call in devbox.client_calls() if "bidirectional" in call]
+
+
+# Its order
+
+
+def test_the_copy_is_levelled_and_the_fence_proved_before_it_goes_two_way(devbox: Devbox):
+    """The first two-way pass sends every difference between the copy and the server, so the
+    client first mirrors the server, once, with the Sync unit stopped. And the fence has held
+    before anything syncs two-way."""
+    run = the_move(devbox)
+
+    assert run.status == 0, run.said
+    assert how_the_client_was_run(devbox) == ["mirror-remote", "sync", "pull-only", "bidirectional"]
+    [once] = [call for call in devbox.client_calls() if call[0] == "sync"]
+    assert once == ["sync", "--path", str(devbox.vault)]
+    [two_way] = set_two_way(devbox)
+    assert two_way[3:] == ["--mode", "bidirectional", "--conflict-strategy", "merge"]
+    sudo = devbox.sudo_calls()
+    stopped = sudo.index("systemctl stop pa-vault-sync.service")
+    probed = sudo.index("systemctl start pa-view-fenced.service")
+    started = sudo.index("systemctl restart pa-vault-sync.service")
+    assert stopped < probed < started
+    said = run.said
+    stages = [
+        "Name the view's folder",
+        "Bring the copy level with the server",
+        "Fence the view's folder",
+        "Switch the copy to two-way",
+        "What the first two-way pass sent",
+        "Publish the wiki into the folder",
+        "See the folder on the phone and the Mac",
+        "Retire the old view",
+    ]
+    assert [said.index(stage) for stage in stages] == sorted(said.index(stage) for stage in stages)
+    assert "Stage 9/9" in said
+    assert "Stage 10/" not in said
+
+
+def test_nothing_is_published_until_the_first_two_way_pass_is_checked(devbox: Devbox):
+    """While the owner reads Sync's activity the view is named and held: the copy syncs
+    two-way, the units grant the folder, and the jobs still run as with no view."""
+    steps = the_owner()
+    run = Run(devbox)
+    play(run, steps, to="name the folder")
+    run.until(steps["nothing sent at first"].prompt)
+
+    vault_env = devbox.vault_env.read_text().splitlines()
+    the_jobs_view, fenced, published = (
+        devbox.the_jobs_view(),
+        devbox.fenced_runs(),
+        devbox.published(),
+    )
+    mode, granted = devbox.sync_mode(), devbox.granted_in_the_copy()
+    run.answer("nothing")
+    carry_on(run)
+
+    assert f'PA_VAULT_VIEW="{VIEW}"' in vault_env
+    assert 'PA_VAULT_VIEW_HOLD="yes"' in vault_env
+    assert the_jobs_view == "none"
+    assert (mode, granted) == ("bidirectional", [f'ReadWritePaths="-{devbox.view}"'] * 2)
+    assert (fenced, published) == (["probe-fence"], [])
+    assert run.status == 0, run.said
+    assert devbox.fenced_runs() == ["probe-fence", "publish"]
+    assert devbox.has_moved()
+
+
+@pytest.mark.parametrize("action", ["probe-fence", "publish"])
+def test_the_fenced_process_runs_as_the_capture_unit_is_installed_but_for_what_it_runs(
+    devbox: Devbox, action: str
+):
+    """Its confinement is the installed capture unit's, word for word: nothing restates it. So
+    the first publish is fenced as every later one is."""
+    the_move(devbox)
+
+    fenced_unit = (devbox.root / f"fenced-unit-{action}").read_text().splitlines()
+    capture = (devbox.systemd / "pa-capture.service").read_text().splitlines()
+    lines = zip(fenced_unit, capture, strict=True)
+    differing = [(ours, theirs) for ours, theirs in lines if ours != theirs]
+    assert [theirs.split("=")[0] for _, theirs in differing] == ["Description", "ExecStart"]
+    assert f"ExecStart={VIEW_SH} {action}" in fenced_unit
+    assert f'ReadWritePaths="-{devbox.view}"' in fenced_unit
+    assert "ProtectHome=read-only" in fenced_unit
+    # And it's gone once it has run: nothing is left to start again.
+    assert list(devbox.run_systemd.iterdir()) == []
+
+
+# The folder
+
+
+def nothing_changed(devbox: Devbox) -> bool:
+    return (
+        [call for call in devbox.sudo_calls() if call != "-v"] == []
+        and not devbox.state_dir.exists()
+        and devbox.is_as_it_was()
+        and all("--mode" not in call for call in devbox.client_calls())
+    )
+
+
+@pytest.mark.parametrize(
+    ("folder", "why"),
+    [
+        ("Daily", "is the daily-notes folder, holds it, or is in it"),
+        ("Daily/Almanac", "is the daily-notes folder, holds it, or is in it"),
+        ("daily", "is the daily-notes folder, holds it, or is in it"),
+        ("", "is empty"),
+        (".almanac", "is hidden, or in a hidden folder"),
+        ("Almanac/../Daily", "climbs out of the vault"),
+        ("Alma[nac]", "holds a character a link can't"),
+        ("Alma$nac", "holds a $ or a backquote, which vault.env can't carry"),
+        ("Stand-in folder", "is already in the copy, and isn't empty (1 files)"),
+        ("stand-in folder", "differs only by case from something the copy holds"),
+        ("Stand-in folder/stand-in-page.md", "is already in the copy, and isn't a folder"),
+    ],
+)
+def test_a_folder_that_wont_do_is_refused_before_anything_changes(
+    devbox: Devbox, folder: str, why: str
+):
+    """Above all one that is the daily-notes folder, holds it, or is in it: the wiki's day logs
+    would be captured as the owner's daily notes. And one the vault already has: a publish
+    removes whatever else the folder holds."""
+    steps = the_owner()
+    steps["name the folder"].reply = folder
+    in_the_copy = sorted(str(path) for path in devbox.vault.rglob("*"))
+    vault_env = devbox.vault_env.read_text()
+
+    run = Run(devbox)
+    play(run, steps, to="name the folder")
+    status = run.ends()
+
+    assert status == 1
+    assert f"that folder {why}" in run.said
+    assert "nothing was named" in run.said
+    assert "To go back" not in run.said
+    assert nothing_changed(devbox)
+    assert devbox.vault_env.read_text() == vault_env
+    assert sorted(str(path) for path in devbox.vault.rglob("*")) == in_the_copy
+    # What the owner typed is never said back, nor what the copy holds there.
+    for kept_out in KEPT_OUT:
+        assert kept_out not in run.said
+
+
+def test_a_folder_already_there_and_empty_will_do(devbox: Devbox):
+    devbox.view.mkdir()
+
+    run = the_move(devbox)
+
+    assert run.status == 0, run.said
+    assert devbox.has_moved()
+
+
+def test_a_folder_in_a_folder_with_a_space_in_its_name_is_fenced_and_published_as_one_path(
+    devbox: Devbox,
+):
+    devbox.view = devbox.vault / "Reference" / "The almanac"
+    steps = the_owner()
+    steps["name the folder"].reply = "Reference/The almanac"
+    before = devbox.outside_the_view()
+
+    run = the_move(devbox, steps)
+
+    assert run.status == 0, run.said
+    assert devbox.has_moved()
+    assert devbox.outside_the_view() == before
+    assert "almanac" not in run.said
+
+
+# Where it starts from
+
+
+def test_the_owner_can_decline_before_anything_changes(devbox: Devbox):
+    run = Run(devbox)
+    run.until("switch the vault copy to two-way? [y/N]")
+    run.answer("")
+    status = run.ends()
+
+    assert status == 0
+    assert "Nothing was changed." in run.said
+    assert devbox.sudo_calls() == []
+    assert nothing_changed(devbox)
+
+
+def test_the_stage_says_what_the_first_two_way_pass_can_do_before_it_asks(devbox: Devbox):
+    run = Run(devbox)
+    run.until("switch the vault copy to two-way? [y/N]")
+    run.answer("n")
+    run.ends()
+
+    opening = " ".join(run.said.split())
+    assert "Sync's version history" in opening
+    assert "tmux" in opening
+    assert "isn't on the server is removed from the copy" in opening
+    assert (
+        "a change made in the copy by hand, outside the PA's units, reaches your devices" in opening
+    )
+    assert f"{WIZARD} --view-back" in opening
+
+
+def another_checkouts_units(devbox: Devbox) -> None:
+    devbox.install_the_schedules(PA_JOBS_CHECKOUT=str(devbox.root / "another-checkout"))
+
+
+@pytest.mark.parametrize(
+    ("found", "why"),
+    [
+        (lambda devbox: devbox.set_up_sync("bidirectional"), "syncs two-way with no view named"),
+        (lambda devbox: devbox.client_config.unlink(), "no sync is set up"),
+        (lambda devbox: (devbox.root / "sync-state").write_text("failed"), "isn't running"),
+        (
+            lambda devbox: (devbox.systemd / "pa-nightly.service").unlink(),
+            "aren't installed to run",
+        ),
+        (another_checkouts_units, "aren't installed to run this checkout"),
+        (lambda devbox: (devbox.data_root / "wiki.git").rmdir(), "the wiki isn't seeded yet"),
+        (
+            lambda devbox: devbox.vault_env.write_text(
+                devbox.vault_env.read_text() + 'PA_VAULT_VIEW="Daily"\n'
+            ),
+            "names a folder that won't do",
+        ),
+    ],
+    ids=[
+        "two-way already",
+        "no sync",
+        "sync stopped",
+        "no units",
+        "the units run another checkout",
+        "no wiki",
+        "a view that won't do",
+    ],
+)
+def test_the_stage_starts_only_from_a_devbox_it_can_move_and_changes_nothing_else(
+    devbox: Devbox, found: Callable[[Devbox], object], why: str
+):
+    found(devbox)
+    in_the_copy = sorted(str(path) for path in devbox.vault.rglob("*"))
+    vault_env, jobs = devbox.vault_env.read_text(), devbox.jobs()
+
+    run = Run(devbox)
+    status = run.ends()
+
+    assert status == 1
+    assert why in run.said
+    assert "To go back" not in run.said
+    assert devbox.sudo_calls() == []
+    assert not devbox.state_dir.exists()
+    assert sorted(str(path) for path in devbox.vault.rglob("*")) == in_the_copy
+    assert devbox.vault_env.read_text() == vault_env
+    assert devbox.jobs() == jobs
+    assert all("--mode" not in call for call in devbox.client_calls())
+    for kept_out in KEPT_OUT:
+        assert kept_out not in run.said
+
+
+def test_a_checkout_named_for_the_jobs_is_refused_before_anything_changes(
+    devbox: Devbox, tmp_path: Path
+):
+    """The stage installs this checkout's units for this checkout's code. Another checkout named
+    for the jobs would change the code the live jobs run."""
+    run = Run(devbox, PA_JOBS_CHECKOUT=str(tmp_path / "another-checkout"))
+    status = run.ends()
+
+    assert status == 1
+    assert "with no PA_JOBS_CHECKOUT" in run.said
+    assert devbox.sudo_calls() == []
+    assert nothing_changed(devbox)
+
+
+def test_another_data_root_than_the_jobs_run_on_is_refused_before_anything_changes(
+    devbox: Devbox, tmp_path: Path
+):
+    """The jobs publish the wiki of the data root they run on. A synthetic one named in the
+    owner's terminal would be checked here, and its wiki never the one published."""
+    synthetic = tmp_path / "pa-home-synthetic"
+    shutil.copytree(devbox.data_root, synthetic)
+
+    run = Run(devbox, PA_DATA_ROOT=str(synthetic))
+    status = run.ends()
+
+    assert status == 1
+    assert "unset PA_DATA_ROOT" in run.said
+    assert devbox.sudo_calls() == []
+    assert nothing_changed(devbox)
+
+
+# The copy is level with the server before it goes two-way
+
+
+def a_copy_that_drifted(devbox: Devbox) -> dict[str, str]:
+    """A copy that holds a file the server lacks (as the wizard's pull-only probe would be,
+    left behind), lacks one the server holds, and holds one that differs. What the server
+    holds is returned."""
+    server = {
+        "Daily/2026-10-01.md": "a stand-in note\n",
+        "Stand-in folder/stand-in-page.md": "a stand-in line, as the devices have it\n",
+        "Stand-in folder/another stand-in page.md": "a stand-in page the copy lacks\n",
+    }
+    for path, text in server.items():
+        (devbox.root / "server" / path).parent.mkdir(parents=True, exist_ok=True)
+        (devbox.root / "server" / path).write_text(text)
+    (devbox.vault / "pa-pull-only-check.md").write_text("Written on the devbox.\n")
+    (devbox.vault / "Stand-in drafts").mkdir()
+    (devbox.vault / "Stand-in drafts" / "stand-in-draft.md").write_text("only in the copy\n")
+    return server
+
+
+def test_a_copy_that_drifted_is_brought_level_and_what_that_took_is_counted(devbox: Devbox):
+    server = a_copy_that_drifted(devbox)
+    steps = the_owner()
+
+    run = Run(devbox)
+    play(run, steps, to="name the folder")
+    run.until(steps["nothing sent at first"].prompt)
+    in_the_copy, state = devbox.outside_the_view(), devbox.state()
+    run.interrupt()
+
+    # The copy holds what the server holds, and its own hidden files, which never sync.
+    assert in_the_copy == {**server, ".obsidian/app.json": "{}\n"}
+    assert "in 2 passes the client restored 1, removed 3 and reverted 1" in run.said
+    assert "1 files were added to the copy, 2 removed, 1 changed" in run.said
+    assert (state["outside_files_before"], state["outside_added_first_pass"]) == ("4", "0")
+    assert how_the_client_was_run(devbox) == [
+        *("mirror-remote", "sync", "sync", "pull-only"),
+        "bidirectional",
+    ]
+    # The client names each file it touches, and the configuration: none of it is said or kept.
+    kept = [path.read_text() for path in devbox.state_dir.iterdir()]
+    for text in (run.said, *kept):
+        for kept_out in (*KEPT_OUT, "pa-pull-only-check", "Restoring", "Reverting"):
+            assert kept_out not in text, kept_out
+
+
+@pytest.mark.parametrize(
+    ("mirror", "last_pass"),
+    [
+        ("never-level", "pass 3 brought the copy nearer the server"),
+        ("always-changing", "pass 3 found no difference, and a change arrived"),
+        ("fails", "pass 1 failed"),
+        ("hangs", "pass 1 timed-out"),
+    ],
+)
+def test_a_copy_that_cant_be_shown_level_never_goes_two_way(
+    devbox: Devbox, mirror: str, last_pass: str
+):
+    """A pass that isn't clean stops the stage: what can't be shown level could send something
+    to the owner's devices. It goes back, and the copy syncs pull-only again."""
+    run = Run(devbox, STAND_IN_MIRROR=mirror, PA_VIEW_PASS="1" if mirror == "hangs" else "60")
+    status = carry_on(run)
+
+    assert status == 1
+    assert last_pass in run.said
+    assert "the copy can't be shown level with the server" in run.said
+    assert set_two_way(devbox) == []
+    assert devbox.fenced_runs() == []
+    assert "PA_VAULT_VIEW" not in devbox.vault_env.read_text()
+    assert not devbox.view.exists()
+    assert devbox.is_as_it_was()
+    assert devbox.check().returncode == 0
+    for kept_out in KEPT_OUT:
+        assert kept_out not in run.said
+
+
+# The fence comes first
+
+
+@pytest.mark.parametrize(
+    ("fence", "attempt"),
+    [
+        ("broken", "written: there is no fence"),
+        ("closed-by-its-mode", "stopped, but not as a read-only filesystem"),
+    ],
+    ids=["it wrote outside", "it was stopped, but not by the fence"],
+)
+def test_a_fence_that_doesnt_hold_sends_the_stage_back_before_the_copy_goes_two_way(
+    devbox: Devbox, fence: str, attempt: str
+):
+    """The stand-in confines nothing, so the probe writes outside the folder unless the copy's
+    own mode stops it, which is no fence either."""
+    run = Run(devbox, STAND_IN_FENCE=fence)
+    status = carry_on(run)
+
+    assert status == 1
+    assert f"its write outside: {attempt}" in run.said
+    assert "before anything syncs two-way" in run.said
+    assert set_two_way(devbox) == []
+    assert devbox.fenced_runs() == ["probe-fence"]
+    assert devbox.is_as_it_was()
+    assert not devbox.view.exists()
+    assert devbox.check().returncode == 0
+    assert [path.name for path in devbox.vault.iterdir() if path.name.startswith(".pa")] == []
+
+
+# Right after the switch
+
+
+def test_anything_this_devbox_sent_outside_the_folder_sends_the_stage_back_at_once(
+    devbox: Devbox,
+):
+    steps = the_owner()
+    steps["nothing sent at first"].reply = "something"
+    steps["delete the folder"] = Step("Press Enter once you've deleted it")
+
+    run = Run(devbox)
+    status = carry_on(run, steps)
+
+    assert status == 1
+    assert "Sync's version history" in run.said[run.said.index("Going back now") :]
+    assert devbox.fenced_runs() == ["probe-fence"]
+    assert devbox.is_as_it_was()
+    assert not devbox.view.exists()
+    assert devbox.check().returncode == 0
+
+
+def test_an_owner_who_cant_tell_what_was_sent_stops_the_stage_with_nothing_published(
+    devbox: Devbox,
+):
+    """Stopped there the copy syncs two-way and the view stays held, for as long as it takes:
+    the capture cycle goes on as with no view. Run again, the question is asked again."""
+    steps = the_owner()
+    steps["nothing sent at first"].reply = "unsure"
+
+    run = Run(devbox)
+    status = carry_on(run, steps)
+    held, published, mode = devbox.the_jobs_view(), devbox.published(), devbox.sync_mode()
+    again = Run(devbox)
+    carried_on = carry_on(again)
+
+    assert status == 1
+    assert "nothing is published until that's answered" in run.said
+    assert f"{WIZARD} --view-back" in run.said
+    assert (held, published, mode) == ("none", [], "bidirectional")
+    assert devbox.fenced_runs() == ["probe-fence", "publish"]
+    assert carried_on == 0, again.said
+    assert "What did this devbox send outside the view's folder?" in again.said
+    assert len(set_two_way(devbox)) == 1
+    assert devbox.has_moved()
+
+
+def test_a_switch_the_client_doesnt_report_stops_the_stage_with_the_view_held(devbox: Devbox):
+    """The client is asked how the copy syncs once it's set two-way. One that doesn't say
+    two-way with conflicts merged stops the stage there: nothing is published, the view stays
+    held, and going back takes it out."""
+    run = Run(devbox, STAND_IN_SWITCH="ignored")
+    status = carry_on(run)
+    held, published = devbox.the_jobs_view(), devbox.published()
+
+    back = going_back(devbox)
+
+    assert status == 1
+    assert "the client doesn't report two-way with conflicts merged" in run.said
+    assert "To carry on, run this" in run.said
+    assert (held, published) == ("none", [])
+    assert devbox.fenced_runs() == ["probe-fence"]
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+
+
+# The publish, and the devices
+
+
+def test_a_check_that_fails_after_the_publish_stops_the_stage_and_run_again_it_carries_on(
+    devbox: Devbox,
+):
+    """check-vault-sync.sh runs once the wiki is published. A check that fails (here, the daily
+    notes gone from the copy) stops the stage before the owner is asked about the devices, and
+    the copy stays two-way meanwhile."""
+    daily = devbox.vault / "Daily" / "2026-10-01.md"
+    aside = devbox.root / "a daily note set aside"
+    steps = the_owner()
+    steps["nothing sent at first"].first = lambda: daily.rename(aside)
+
+    run = Run(devbox)
+    status = carry_on(run, steps)
+    mode = devbox.sync_mode()
+    aside.rename(daily)
+    again = Run(devbox)
+    carried_on = carry_on(again)
+
+    assert status == 1
+    assert "check-vault-sync.sh doesn't pass" in run.said
+    assert "Press Enter the moment the action items page shows" not in run.said
+    assert mode == "bidirectional"
+    assert carried_on == 0, again.said
+    assert "published already" in again.said
+    assert devbox.fenced_runs() == ["probe-fence", "publish"]
+    assert devbox.has_moved()
+
+
+def test_a_publish_that_fails_stops_the_stage_and_run_again_it_publishes(devbox: Devbox):
+    wiki, aside = devbox.data_root / "wiki", devbox.data_root / "wiki-aside"
+    steps = the_owner()
+    steps["nothing sent at first"].first = lambda: wiki.rename(aside)
+
+    run = Run(devbox)
+    status = carry_on(run, steps)
+    published = devbox.published()
+    aside.rename(wiki)
+    again = Run(devbox)
+    carried_on = carry_on(again)
+
+    assert status == 1
+    assert "the fenced publish failed (status 1)" in run.said
+    assert published == []
+    assert carried_on == 0, again.said
+    assert devbox.fenced_runs() == ["probe-fence", "publish", "publish"]
+    assert devbox.has_moved()
+
+
+def test_a_publish_that_found_the_data_roots_lock_held_is_left_for_a_run_again(devbox: Devbox):
+    """`pa view publish` skips when another job holds the lock, and published nothing."""
+    steps = the_owner()
+    lock = (devbox.data_root / "pa.lock").open("a")
+    steps["nothing sent at first"].first = lambda: fcntl.flock(lock, fcntl.LOCK_EX)
+
+    run = Run(devbox)
+    try:
+        status = carry_on(run, steps)
+    finally:
+        lock.close()
+    again = Run(devbox)
+    carried_on = carry_on(again)
+
+    assert status == 1
+    assert "no action items page yet" in run.said
+    assert carried_on == 0, again.said
+    assert devbox.has_moved()
+
+
+@pytest.mark.parametrize(
+    ("device", "answers"),
+    [("phone", {"the page shows on the phone": "n"}), ("Mac", {"the folder is on the Mac": "n"})],
+)
+def test_a_folder_that_doesnt_reach_a_device_stops_the_stage_where_it_is(
+    devbox: Devbox, device: str, answers: dict[str, str]
+):
+    """Nothing is undone: Sync may only be slow. Run again, it asks again."""
+    steps = the_owner()
+    for name, reply in answers.items():
+        steps[name].reply = reply
+
+    run = Run(devbox)
+    status = carry_on(run, steps)
+    again = Run(devbox)
+    carried_on = carry_on(again)
+
+    assert status == 1
+    assert f"the folder hasn't reached the {device}" in run.said
+    assert "its git directory and its iCloud folder gone?" not in run.said
+    assert carried_on == 0, again.said
+    assert devbox.fenced_runs() == ["probe-fence", "publish"]
+    assert devbox.has_moved()
+    assert devbox.state()["old_view"] == "retired"
+
+
+def test_an_old_view_left_for_later_is_asked_about_again(devbox: Devbox):
+    """Retiring the clone is the owner's, on the Mac: nothing here can check it."""
+    steps = the_owner()
+    steps["the old view is gone"].reply = "n"
+
+    run = the_move(devbox, steps)
+    left = devbox.state()
+    again = Run(devbox)
+    carried_on = carry_on(again)
+
+    assert run.status == 0, run.said
+    assert "retire the old view" in run.said[run.said.index("still to do by hand") :]
+    assert "old_view" not in left
+    assert devbox.has_moved()
+    assert carried_on == 0, again.said
+    assert devbox.state()["old_view"] == "retired"
+    for asked_once in ("The view's folder, relative to the vault", "Type one of them:"):
+        assert asked_once not in again.said
+
+
+# Carrying on
+
+# Where a move stopped, by the last thing it said before the pause or the prompt it was left at,
+# and what the client and the fenced process had run by the time it was carried on to its end.
+ONCE = ["mirror-remote", "sync", "pull-only"]
+STOPPED_AT = {
+    "levelled": ("the copy holds 3 files, 35 bytes\n", [*ONCE, *ONCE], ["probe-fence"]),
+    "fenced": ("was refused outside it", [*ONCE, *ONCE], ["probe-fence", "probe-fence"]),
+    "switched": ("for its first two-way pass", ONCE, ["probe-fence"]),
+    "asked what was sent": ("Type one of them:", ONCE, ["probe-fence"]),
+    "checked": ("sent nothing outside the view's folder", ONCE, ["probe-fence"]),
+    "published": ("Press Enter the moment the action items page shows", ONCE, ["probe-fence"]),
+    "seen": ("its git directory and its iCloud folder gone?", ONCE, ["probe-fence"]),
+}
+
+
+def a_move_stopped_at(devbox: Devbox, where: str) -> Run:
+    """A move interrupted at `where`: Ctrl-C at the pause or the prompt that follows it."""
+    said, _, _ = STOPPED_AT[where]
+    steps = the_owner()
+    asked = [name for name, step in steps.items() if step.prompt == said]
+    run = Run(devbox)
+    if asked:
+        before = list(steps)[: list(steps).index(asked[0])]
+        if before:
+            play(run, steps, to=before[-1])
+        run.until(said)
+    else:
+        for step in steps.values():
+            # Answer each prompt on the way, until what was said shows.
+            while (
+                said not in run.said[run._read_to :] and step.prompt not in run.said[run._read_to :]
+            ):
+                paused, end = run._next_pause()
+                if paused != -1:
+                    run._read_to = end
+                    run.answer("")
+                elif not run._more(30):
+                    raise AssertionError(
+                        f"no {said!r} in what the wizard said:\n{run.said[-3000:]}"
+                    )
+            if said in run.said[run._read_to :]:
+                break
+            run.until(step.prompt)
+            run.answer(step.reply)
+    assert run.interrupt() == 130
+    return run
+
+
+@pytest.mark.parametrize("where", STOPPED_AT)
+def test_a_move_that_stopped_is_carried_on_and_what_is_done_is_skipped(devbox: Devbox, where: str):
+    _, client, fenced = STOPPED_AT[where]
+    before = devbox.outside_the_view()
+    a_move_stopped_at(devbox, where)
+
+    again = Run(devbox)
+    status = carry_on(again)
+
+    assert status == 0, again.said
+    assert devbox.has_moved()
+    assert devbox.outside_the_view() == before
+    assert devbox.check().returncode == 0
+    # The copy went two-way once, from a copy levelled just before, and was published once.
+    assert how_the_client_was_run(devbox) == [*client, "bidirectional"]
+    assert devbox.fenced_runs() == [*fenced, "publish"]
+
+
+def test_a_move_that_ran_to_its_end_skips_every_step_when_run_again(devbox: Devbox):
+    the_move(devbox)
+    sudo, client, fenced = devbox.sudo_calls(), devbox.client_calls(), devbox.fenced_runs()
+
+    again = Run(devbox)
+    status = again.ends()
+
+    assert status == 0, again.said
+    assert devbox.sudo_calls()[len(sudo) :] == ["-v"]
+    assert [
+        call
+        for call in devbox.client_calls()[len(client) :]
+        if "--mode" in call or call[0] == "sync"
+    ] == []
+    assert devbox.fenced_runs() == fenced
+    assert again.said.count("done already") == 3
+    for done in (
+        "names the view's folder",
+        "checked already",
+        "published already",
+        "seen already",
+        "retired already",
+    ):
+        assert done in again.said, done
+    assert devbox.has_moved()
+
+
+def test_a_move_interrupted_says_how_to_carry_on_and_how_to_go_back_by_hand(devbox: Devbox):
+    run = a_move_stopped_at(devbox, "asked what was sent")
+
+    assert devbox.sync_mode() == "bidirectional"
+    by_hand = run.said[run.said.index("The move stopped part-way.") :]
+    deploy, vault = DEPLOY, devbox.vault
+    for line in (
+        f"{WIZARD} --view\n",
+        f"{WIZARD} --view-back",
+        "sudo systemctl stop pa-vault-sync.service",
+        f"{devbox.home}/.local/share/pa/vault-sync/bin/ob sync-config --path {vault} "
+        "--mode pull-only >/dev/null",
+        f"sed -i -e '/^PA_VAULT_VIEW=/d' -e '/^PA_VAULT_VIEW_HOLD=/d' {devbox.vault_env}",
+        f"{deploy}/install-schedules.sh",
+        f"sudo rm -f {devbox.run_systemd}/pa-view-fenced.service && sudo systemctl daemon-reload",
+        f"{deploy}/install-vault-sync.sh",
+        f"{deploy}/check-vault-sync.sh",
+        "delete the view's folder on the Mac or the phone",
+    ):
+        assert line in by_hand, line
+    steps = [by_hand.index(line) for line in ("systemctl stop", "--mode pull-only", "sed -i")]
+    assert steps == sorted(steps)
+    # And kept where a terminal that's gone can't lose it.
+    kept = (devbox.state_dir / "way-back").read_text()
+    assert f"{WIZARD} --view-back" in kept
+    assert "sudo systemctl stop pa-vault-sync.service" in kept
+    assert VIEW not in by_hand + kept
+
+
+def test_a_terminal_that_hangs_up_leaves_the_way_back_on_the_devbox(devbox: Devbox):
+    """A dropped SSH session: nobody reads what the wizard prints, so it keeps it."""
+    steps = the_owner()
+    run = Run(devbox)
+    play(run, steps, to="name the folder")
+    run.until(steps["nothing sent at first"].prompt)
+
+    run.process.send_signal(signal.SIGHUP)
+    status = run.ends()
+
+    assert status == 129
+    assert f"{WIZARD} --view-back" in (devbox.state_dir / "way-back").read_text()
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert not devbox.state_dir.exists()
+    assert devbox.is_as_it_was()
+
+
+def test_a_move_interrupted_before_it_changed_anything_has_no_way_back_to_say(devbox: Devbox):
+    run = Run(devbox)
+    run.until("switch the vault copy to two-way? [y/N]")
+    status = run.interrupt()
+
+    assert status == 130
+    assert "To go back" not in run.said
+    assert nothing_changed(devbox)
+
+
+# The way back
+
+
+@pytest.mark.parametrize("where", STOPPED_AT)
+def test_going_back_works_from_wherever_the_move_stopped(devbox: Devbox, where: str):
+    before = devbox.outside_the_view()
+    a_move_stopped_at(devbox, where)
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+    assert not devbox.view.exists()
+    assert not devbox.state_dir.exists()
+    assert devbox.the_jobs_view() == "none"
+    assert devbox.check().returncode == 0
+    assert devbox.outside_the_view() == before
+    assert "stopped part-way" not in back.said
+    for kept_out in KEPT_OUT:
+        assert kept_out not in back.said
+
+
+def test_going_back_from_a_view_that_moved_takes_the_folder_out_once_a_device_deleted_it(
+    devbox: Devbox,
+):
+    before = devbox.outside_the_view()
+    the_move(devbox)
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert "On the Mac or the phone, delete the view's folder in Obsidian." in back.said
+    assert "the deletion reached the copy" in back.said
+    assert devbox.is_as_it_was()
+    assert not devbox.view.exists()
+    assert devbox.outside_the_view() == before
+    assert devbox.check().returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("reply", "said"),
+    [("s", "It stays on your"), ("", "no deletion emptied the folder in 2 seconds")],
+    ids=["left for later", "never arrives"],
+)
+def test_the_folder_leaves_the_copy_whether_or_not_a_devices_deletion_arrives(
+    devbox: Devbox, reply: str, said: str
+):
+    """Left in a pull-only copy, the folder's files would be sent by a later two-way."""
+    the_move(devbox)
+
+    back = going_back(devbox, Step("Press Enter once you've deleted it", reply))
+
+    assert back.status == 0, back.said
+    assert said in back.said
+    assert f"the {len(WIKI) + 1} files in it" in back.said
+    assert "delete the view's folder on the Mac or the phone" in back.said
+    assert not devbox.view.exists()
+    assert devbox.is_as_it_was()
+    assert devbox.check().returncode == 0
+
+
+def test_going_back_before_the_copy_went_two_way_asks_nothing_of_a_device(devbox: Devbox):
+    a_move_stopped_at(devbox, "fenced")
+    assert devbox.view.is_dir()
+
+    back = Run(devbox, "--view-back")
+    status = back.ends()
+
+    assert status == 0, back.said
+    assert "the copy never went two-way, so no device has it" in back.said
+    assert "Press Enter once you've deleted it" not in back.said
+    assert not devbox.view.exists()
+    assert devbox.is_as_it_was()
+
+
+def test_going_back_asks_for_the_folder_on_a_device_whenever_the_copy_was_found_two_way(
+    devbox: Devbox,
+):
+    """Whatever was kept of the move: with its state gone, a two-way copy still may have sent
+    the folder, so going back doesn't say it never synced."""
+    the_move(devbox)
+    shutil.rmtree(devbox.state_dir)
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert "it never went two-way" not in back.said
+    assert "the deletion reached the copy" in back.said
+    assert not devbox.view.exists()
+    assert devbox.is_as_it_was()
+
+
+def test_going_back_again_changes_nothing_and_the_stage_can_run_afterwards(devbox: Devbox):
+    the_move(devbox)
+    going_back(devbox)
+
+    again = going_back(devbox)
+    run = the_move(devbox)
+
+    assert again.status == 0, again.said
+    assert "no view was named: there is no folder to take out" in again.said
+    assert run.status == 0, run.said
+    assert devbox.has_moved()
+
+
+def test_going_back_with_no_move_begun_changes_nothing_of_the_copy(devbox: Devbox):
+    before = devbox.outside_the_view()
+
+    back = going_back(devbox)
+
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+    assert devbox.outside_the_view() == before
+    assert not devbox.state_dir.exists()
+
+
+@pytest.mark.parametrize(
+    "failing",
+    ["systemctl stop pa-vault-sync.service", "install -m 0644", "restart pa-vault-sync.service"],
+)
+def test_going_back_that_fails_at_a_step_says_how_to_finish_by_hand_and_can_be_run_again(
+    devbox: Devbox, failing: str
+):
+    the_move(devbox)
+
+    failed = going_back(devbox, STAND_IN_SUDO_FAILS=failing)
+    back = going_back(devbox)
+
+    assert failed.status == 1
+    assert "failed: " in failed.said
+    by_hand = failed.said[failed.said.index("Going back stopped part-way.") :]
+    assert f"{WIZARD} --view-back" in by_hand
+    assert f"{WIZARD} --view\n" not in by_hand
+    assert back.status == 0, back.said
+    assert devbox.is_as_it_was()
+    assert not devbox.view.exists()
+    assert devbox.check().returncode == 0
+
+
+def test_going_back_from_another_checkout_than_the_jobs_run_is_refused(devbox: Devbox):
+    the_move(devbox)
+    another_checkouts_units(devbox)
+    sudo = devbox.sudo_calls()
+
+    back = Run(devbox, "--view-back")
+    status = back.ends()
+
+    assert status == 1
+    assert "go back from the checkout the jobs run" in back.said
+    assert devbox.sudo_calls() == sudo
+    assert devbox.sync_mode() == "bidirectional"
+
+
+# What it says and keeps
+
+
+def test_the_stage_and_the_way_back_print_and_keep_counts_and_times_only(devbox: Devbox):
+    """Never a name or a line of a file in the vault copy, the view's folder's own name, a line
+    of the wiki, or the client's configuration."""
+    a_copy_that_drifted(devbox)
+
+    run = the_move(devbox)
+    kept = {path.name: path.read_text() for path in devbox.state_dir.iterdir()}
+    back = going_back(devbox)
+
+    assert (run.status, back.status) == (0, 0), run.said + back.said
+    assert list(kept) == ["state"]
+    for text in (run.said, back.said, *kept.values()):
+        for kept_out in (*KEPT_OUT, "pa-pull-only-check"):
+            assert kept_out not in text, kept_out
+    # Every value it keeps is a number or one of its own fixed words.
+    values = [line.split("=", 1)[1] for line in kept["state"].splitlines()]
+    assert all(
+        value.isdigit() or value in ("held", "nothing", "yes", "retired") for value in values
+    )
+
+
+def test_an_answer_is_one_of_the_fixed_words_and_nothing_typed_is_kept(devbox: Devbox):
+    steps = the_owner()
+    run = Run(devbox)
+    play(run, steps, to="name the folder")
+    run.until(steps["nothing sent at first"].prompt)
+    run.answer("a stand-in note of mine was uploaded")
+    run.until("that isn't one of them")
+    asked_again = devbox.published()
+    carry_on(run)
+
+    assert asked_again == []
+    assert run.status == 0, run.said
+    assert devbox.state()["first_pass"] == "nothing"
+    assert "stand-in" not in (devbox.state_dir / "state").read_text()

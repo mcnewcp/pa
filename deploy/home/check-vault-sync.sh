@@ -51,6 +51,10 @@ fi
 
 echo "The vault copy syncs in the mode vault.env expects, as a service:"
 [[ -z $view_problem ]] || fail "$view_problem"
+# A move to a view that stopped part-way (lib.sh vault_view_held): the jobs publish nothing yet.
+if vault_view_held; then
+  fail "the view is held: the move to it isn't finished, so the jobs publish nothing (setup-wizard.sh --view carries it on, --view-back undoes it)"
+fi
 if [[ ! -x $runner ]]; then
   fail "$runner isn't installed (run install-vault-sync.sh)"
 elif ! mode=$("$runner" check "$PA_VAULT" 2>&1); then
