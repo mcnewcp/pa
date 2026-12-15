@@ -6,10 +6,11 @@ loop by reference (`pa_core.action_items.LoopReference`) and holds whether the i
 and the owner's note. A run's batch offers each in its latest version (`pa_core.selection`).
 
 - **Resolving.** Before the sessions, the host finds each check-off's loop in the wiki as last
-  committed (`offered_check_offs`): the loop whose reference is the check-off's, exactly. A
-  loop reworded or moved by a merge since the owner's device last showed the page has another
-  reference, so a check-off with no exact match is given the loops sharing its citations: those
-  that cite an episode the reference names. Citations are what a loop keeps through both.
+  committed (`offered_check_offs`): the loop whose reference is the check-off's, or else the one
+  loop it has grown into by gaining citations since (`LoopReference.found_in`). A loop reworded
+  or moved by a merge since the owner's device last showed the page has another reference, so
+  a check-off with no such match is given the loops sharing its citations: those that cite an
+  episode the reference names. Citations are what a loop keeps through both.
 - **What the sessions are given** (`check_offs_prompt`): each check-off with the loop the host
   found for it, by its page and its line as written, or with the loops sharing its citations,
   for the session to place it among. Observation is given them to say what the owner marked,
@@ -66,7 +67,8 @@ class OfferedCheckOff:
     closed on."""
     check_off: CheckOff
     loop: LoopLine | None
-    """The loop it names, when the wiki holds one with exactly its reference."""
+    """The loop it names, when the wiki holds one with its reference, or one alone that its
+    reference grew into."""
     sharing: tuple[LoopLine, ...] = ()
     """With no such loop, the loops sharing its citations, open and closed: those that cite an
     episode its reference names."""
@@ -125,9 +127,10 @@ def offered_check_offs(batch: Batch, store: L0Store, tree: Path) -> tuple[Offere
         if episode.kind is not Kind.CHECK_OFF:
             continue
         check_off = _read(episode.episode_id, store)
+        named = check_off.reference.found_in(line.reference for line in lines)
         # An open line first: a wiki holding the loop both closed and open still owes the tick.
         exact = sorted(
-            (line for line in lines if line.reference == check_off.reference),
+            (line for line in lines if named is not None and line.reference == named),
             key=lambda line: not line.found.loop.is_open,
         )
         opened_by = set(check_off.reference.episodes)
@@ -177,7 +180,8 @@ def check_offs_prompt(offered: Sequence[OfferedCheckOff], phase: Phase) -> str:
         "its `day`, whether the owner `ticked` the item, the owner's `note` if they left one, "
         "and the loop it names, as the host found it in the wiki before this run. `loop` is "
         "that loop, by its `page` and its `line` as written, when the wiki holds it as the "
-        "owner's device showed it. When it has changed since (reworded, or moved by a merge), "
+        "owner's device showed it, or with citations added since. When it has changed "
+        "otherwise (reworded, or moved by a merge), "
         "`loop` is null and `sharing_citations` lists the loops that cite an episode the "
         "marked loop cited, open and closed. When that list is empty too, the host found no "
         "loop for it. A `note` is the owner's own word, as an owner turn in a chat is. "

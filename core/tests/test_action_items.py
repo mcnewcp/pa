@@ -604,6 +604,66 @@ def test_a_loop_that_differs_in_any_part_of_its_reference_is_another_item(page: 
     assert the_id(other) != the_id(one)
 
 
+def cites_too(line: str, *episodes: str) -> str:
+    """The loop `line` holds, with `episodes` joined to its citations."""
+    return line + "".join(f" [ep:{episode}]" for episode in episodes)
+
+
+def test_an_item_keeps_its_id_through_the_citations_its_loop_gains_from_publish_to_publish():
+    line = owed("send the gate code", due_in=4)
+    first = action_items_page(loops_on("people/jordan-reyes.md", line), day=DAY)
+    # The record as the code before this rule wrote it, read back from its JSON.
+    stored = PublishedItems.from_json(json.loads(json.dumps(first.published.to_json())))
+
+    grown = action_items_page(
+        loops_on("people/jordan-reyes.md", cites_too(line, "chat_0001")), day=DAY, before=stored
+    )
+    again = action_items_page(
+        loops_on("people/jordan-reyes.md", cites_too(line, "chat_0001", "gmail_0002")),
+        day=DAY,
+        before=grown.published,
+    )
+
+    assert the_id(grown) == the_id(again) == the_id(first)
+    # A check-off names the loop as the owner's device showed it, and is on the same item.
+    assert again.published.id_of(stored.open[the_id(first)]) == the_id(first)
+
+
+def test_a_loop_grown_into_two_lines_or_beside_its_own_line_is_never_given_the_items_id():
+    line = owed("send the gate code", due_in=4)
+    first = action_items_page(loops_on("people/jordan-reyes.md", line), day=DAY)
+    item = the_id(first)
+
+    split = action_items_page(
+        loops_on(
+            "people/jordan-reyes.md",
+            cites_too(line, "chat_0001"),
+            cites_too(line, "gmail_0002"),
+        ),
+        day=DAY,
+        before=first.published,
+    )
+    beside = action_items_page(
+        loops_on("people/jordan-reyes.md", line, cites_too(line, "chat_0001")),
+        day=DAY,
+        before=first.published,
+    )
+    other = action_items_page(
+        loops_on("people/jordan-reyes.md", cites_too(line.replace("code", "key"), "chat_0001")),
+        day=DAY,
+        before=first.published,
+    )
+
+    # Two loops it could be: each is an item of its own, and a check-off on it is on neither.
+    assert item not in split.published.open and len(split.published.open) == 2
+    assert split.published.id_of(first.published.open[item]) not in split.published.open
+    # Its own line is still there: that line is the item, and the other is another.
+    assert beside.published.open[item] == first.published.open[item]
+    assert len(beside.published.open) == 2
+    # A loop worded otherwise never takes it.
+    assert item not in other.published.open
+
+
 def test_a_loop_line_written_twice_is_one_item():
     line = owed("send the gate code", due_in=4)
 

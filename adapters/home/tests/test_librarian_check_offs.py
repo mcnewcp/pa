@@ -893,6 +893,147 @@ def deposit_item(item: str, box: str) -> str:
     )
 
 
+# A loop that gains a citation: the run applies a note, or a chat moves its date (#183, S2).
+
+
+def note_on_the_page(view: Path, item: str, *under: str) -> None:
+    """The owner's device puts `under` under the item `item` on the page, its box as it was."""
+    lines = (view / "action-items.md").read_text().splitlines()
+    [at] = [number for number, line in enumerate(lines) if find_item_id(line) == item]
+    lines[at + 1 : at + 1] = under
+    (view / "action-items.md").write_text("".join(f"{line}\n" for line in lines))
+
+
+def pushed(mail: str, *cited: str) -> str:
+    """The deposit's loop moved to a month from now, on the word of the episodes `cited`,
+    which join the line's citations."""
+    return deposit(mail).replace(f"due {days_ago(3)}", f"due {days_ago(-30)}") + "".join(
+        f" [ep:{episode}]" for episode in cited
+    )
+
+
+def pushed_item(item: str, box: str) -> str:
+    """The deposit's line on the page once it is due in a month, with `box` in its box."""
+    return (
+        f"- [{box}] Pay the deposit · [[Wiki/orgs/summit-roofing|summit-roofing]] "
+        f"· due {day_on_the_page(-30)} ^{item}"
+    )
+
+
+def test_a_note_that_moves_a_date_stays_under_its_item_once_the_run_cites_it_on_the_loop(
+    data_root: Path, view: Path
+):
+    mail = first_night(data_root)
+    item = reference(ROOFER, deposit(mail)).id
+    published_page(view)
+    note_on_the_page(view, item, "    - pushed to January")
+    capture()
+    [noted] = captured_check_offs(data_root)
+    # The run applies the note: the loop is due later, citing the check-off beside its email.
+    script(data_root, consolidation=[{"write": ROOFER, "text": roofer(mail, pushed(mail, noted))}])
+    assert run_librarian() == 0
+
+    listed = published_page(view)
+
+    # The item keeps its line on the page, and the owner's note stays under it.
+    assert listed["Mid term"] == [pushed_item(item, " ")]
+    assert item_on_the_page(view, item) == [pushed_item(item, " "), "    - pushed to January"]
+    # The next cycle captures nothing new: the note is the one already in L0.
+    capture()
+    assert captured_check_offs(data_root) == [noted]
+    assert item_on_the_page(view, item) == [pushed_item(item, " "), "    - pushed to January"]
+
+
+def test_a_tick_made_after_collection_survives_its_loop_gaining_a_citation_and_is_collected(
+    data_root: Path, view: Path
+):
+    mail = first_night(data_root)
+    item = reference(ROOFER, deposit(mail)).id
+    published_page(view)
+    capture()
+    # The owner ticks the item once the cycle has collected, and the night's run moves the
+    # loop's date on what the owner told the assistant, citing the exchange.
+    tick_on_the_page(view, item, "    - paid by check")
+    told = told_the_assistant(
+        data_root, "Summit Roofing gave me another month.", "Noted: the deposit is due later."
+    )
+    script(data_root, consolidation=[{"write": ROOFER, "text": roofer(mail, pushed(mail, told))}])
+    assert run_librarian() == 0
+
+    # The publish after the run carries the tick over to the item, which keeps its line.
+    published_page(view)
+    assert item_on_the_page(view, item) == [pushed_item(item, "x"), "    - paid by check"]
+    assert captured_check_offs(data_root) == []
+    # The next cycle collects it, and the night's run is offered it with the loop as it is now.
+    capture()
+    [paid] = captured_check_offs(data_root)
+    closed = roofer(mail, closing(pushed(mail, told), paid), state="The deposit is paid")
+    script(data_root, consolidation=[{"write": ROOFER, "text": closed}])
+    assert run_librarian() == 0
+    [offered] = sessions(data_root, "consolidation")[-1]["check_offs"]
+    assert (offered["episode"], offered["ticked"], offered["loop"]) == (
+        paid,
+        True,
+        {"page": ROOFER, "line": pushed(mail, told)},
+    )
+
+
+def test_a_check_off_of_a_loop_that_has_since_gained_a_citation_closes_that_loop_alone(
+    data_root: Path,
+):
+    note = note_to_self(data_root)
+    # The wiki has moved the deposit's date since the owner's device showed the page, on the
+    # owner's note to self, which joined the line's citations.
+    mail = first_night(
+        data_root, lambda mail: {ROOFER: roofer(mail, pushed(mail, note), permit(mail))}
+    )
+    paid = tick(data_root, ROOFER, deposit(mail))
+    closed = roofer(mail, closing(pushed(mail, note), paid), permit(mail))
+    # The session leaves the loop open, so the host holds it to closing it.
+    script(data_root, consolidation_resume=[{"write": ROOFER, "text": closed}])
+
+    assert run_librarian() == 0
+
+    first, resumed = sessions(data_root, "consolidation")[-2:]
+    # It is offered with the loop it grew into, and not among the loops sharing its citations.
+    assert first["check_offs"] == [
+        {
+            "episode": paid,
+            "day": TODAY,
+            "ticked": True,
+            "loop": {"page": ROOFER, "line": pushed(mail, note)},
+        }
+    ]
+    assert f"{ROOFER}: the owner ticked this loop's item" in resumed["prompt"]
+    # The deposit closed on it; the permit, which cites the same email, is open still.
+    assert wiki_files(data_root)[ROOFER] == closed
+    assert last_run(data_root).check_offs_unplaced == 0
+
+
+def test_a_check_off_of_a_loop_grown_into_two_is_offered_among_the_loops_sharing_its_citations(
+    data_root: Path,
+):
+    note = note_to_self(data_root)
+    told = told_the_assistant(data_root, "The deposit is due next month.", "Noted.")
+    # The deposit's line is there twice, each citing one more episode: neither is plainly it.
+    mail = first_night(
+        data_root,
+        lambda mail: {ROOFER: roofer(mail, pushed(mail, note), pushed(mail, told))},
+    )
+    paid = tick(data_root, ROOFER, deposit(mail))
+    closed = roofer(mail, closing(pushed(mail, note), paid), pushed(mail, told))
+    script(data_root, consolidation=[{"write": ROOFER, "text": closed}])
+
+    assert run_librarian() == 0
+
+    [offered] = sessions(data_root, "consolidation")[-1]["check_offs"]
+    assert offered["loop"] is None
+    assert offered["sharing_citations"] == [
+        {"page": ROOFER, "line": pushed(mail, note)},
+        {"page": ROOFER, "line": pushed(mail, told)},
+    ]
+
+
 def day_on_the_page(days: int) -> str:
     """The day `days` days ago as the page writes it, such as `Dec 9`."""
     day = datetime.now(CHICAGO).date() - timedelta(days=days)

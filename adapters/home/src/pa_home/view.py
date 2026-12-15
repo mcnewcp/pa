@@ -184,20 +184,28 @@ def _publish(
 
     The page's published-items record goes into the host's state before anything in the folder
     changes, so the view never holds an id the record lacks. A publish that then fails leaves
-    the record ahead of the page, which costs nothing: an id is a digest of its loop's
-    reference, so every id the older page holds still names its loop. The spent ticks are the
+    the record ahead of the page, which costs nothing: an item keeps its id from page to page,
+    and an id never passes to another loop, so every id the older page holds still names its
+    loop. A check-off names its loop as it stood when the owner marked it, and is on the item
+    that loop has grown into since (`PublishedItems.id_of`). The spent ticks are the
     one part of the record that follows the page: it names one only once the folder holds the
     page that shows its item open, since the check-off collector reads a tick on an item the
     record names as a new one.
     """
     folder, files = _folder(view), _wiki_files(data_root.wiki)
-    page = action_items_page(read_loops(data_root.wiki), day=day, thresholds=view.thresholds)
+    # The record the page in the folder was published with, whose ids the items keep.
+    before = read_published_items(data_root.published_items)
+    loops = read_loops(data_root.wiki)
+    page = action_items_page(loops, day=day, thresholds=view.thresholds, before=before)
     name = PurePosixPath(PAGE)
     files[name] = page.text.encode()
     published = _published(files, view.path)
-    check_offs = _check_offs(data_root)
-    in_l0 = marks_of(check_off for _, check_off in check_offs)
-    captured = {check_off.reference.id: captured_at for captured_at, check_off in check_offs}
+    # Each item's latest check-off, wherever its loop has grown since the owner marked it.
+    latest: dict[str, tuple[datetime, CheckOff]] = {}
+    for captured_at, check_off in sorted(_check_offs(data_root), key=lambda held: held[0]):
+        latest[page.published.id_of(check_off.reference)] = (captured_at, check_off)
+    in_l0 = marks_of({item: check_off for item, (_, check_off) in latest.items()})
+    captured = {item: captured_at for item, (captured_at, _) in latest.items()}
     waiting = {
         item for item, at in captured.items() if current_through is None or at > current_through
     }
@@ -206,9 +214,8 @@ def _publish(
         for item in page.published.open
         if item in in_l0 and in_l0[item].ticked and item not in waiting
     }
-    # The page in the folder is read before the record changes, so by the record it was
-    # published with, as the check-off collector read it.
-    before = read_published_items(data_root.published_items)
+    # The page in the folder is read by the record it was published with, as the check-off
+    # collector read it.
     marks = _kept(in_l0, _held_marks(folder, before), page.published, spent, before.spent)
     published[name] = with_marks(published[name].decode(), marks).encode()
     # Until the folder holds this page, the record names only the spent ticks an earlier

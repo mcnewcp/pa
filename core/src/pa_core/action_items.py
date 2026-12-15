@@ -20,14 +20,18 @@ the line format and the ids:
   publish with nothing new leaves the file alone and the Sync client has nothing to send.
 - **A line** is a Markdown task line: what the loop is, a link to the other party and to the
   topic whose page it is on, and its date, given or estimated. It shows no citation.
-- **An item's id** is a digest of its loop's reference (`LoopReference`), written as an Obsidian
-  block id at the end of the line, where reading view hides it. A device that ticks a line may
-  change more of it than its box, so nothing reads the id by its place: `find_item_id` finds it
-  wherever it is.
-- **The published-items record** (`PublishedItems`) maps each id on the page to its reference,
-  for the check-off collector. An id is a digest of its reference, so a record never maps one
-  to another loop, however old the page a device still shows. It also names the open items
-  whose tick is spent, which the publisher works out.
+- **An item's id** is a digest of its loop's reference (`LoopReference`) when the item is first
+  published, written as an Obsidian block id at the end of the line, where reading view hides
+  it. The item keeps it as its loop gains citations (a note that moved its date, guidance in a
+  chat), so the owner's mark stays on it (`_ids`). A device that ticks a line may change more
+  of it than its box, so nothing reads the id by its place: `find_item_id` finds it wherever it
+  is.
+- **The published-items record** (`PublishedItems`) maps each id on the page to its loop's
+  reference as it is now, for the check-off collector. An id only ever passes to what its loop
+  grew into, so a record never maps one to another loop, however old the page a device still
+  shows. A check-off names the loop as it stood when the owner marked it, and the record finds
+  its item (`PublishedItems.id_of`). It also names the open items whose tick is spent, which the
+  publisher works out.
 - **The owner's marks** (`Mark`). The page shows the marks it is given, each on its item: a
   ticked item checked, in place, and a note under its item (`with_marks`). `read_marks` reads
   them back from the page as a device left it, for the check-off collector and for a publish,
@@ -107,17 +111,36 @@ class LoopReference:
     def of(cls, found: WikiLoop) -> LoopReference:
         """The reference of a loop of the wiki. A loop keeps it while its line keeps its page,
         its parties, its opening citations and its wording: through a new due date, and through
-        closing."""
+        closing. A citation it gains grows it (`grew_into`)."""
         loop = found.loop
         text = hashlib.sha256(loop.what.encode()).hexdigest()[:16]
         return cls(found.path, loop.owed_by, loop.owed_to, loop.citations, text)
 
     @property
     def id(self) -> str:
-        """The id of the item for this loop: a digest of the whole reference, so it depends on
-        nothing else the wiki or the page holds."""
+        """The id of the item for this loop when it is first published: a digest of the whole
+        reference. The item keeps it as the loop gains citations (`action_items_page`)."""
         whole = json.dumps(self.to_json(), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(whole.encode()).hexdigest()[:_ID_LENGTH]
+
+    def grew_into(self, other: LoopReference) -> bool:
+        """Whether `other` is this reference, or what it became as its loop gained citations:
+        the same page, parties and wording, citing every episode this one does and maybe more.
+        A note that moves a date, guidance in a chat, a promise that adds a date: each joins
+        the line's citations and leaves the loop the one it was."""
+        same = (self.page, self.owed_by, self.owed_to, self.text)
+        return same == (other.page, other.owed_by, other.owed_to, other.text) and set(
+            self.episodes
+        ) <= set(other.episodes)
+
+    def found_in(self, references: Iterable[LoopReference]) -> LoopReference | None:
+        """Of `references`, this one, or else the one it grew into when exactly one did. Two
+        it grew into are two loops it could be, so it is found in neither."""
+        known = set(references)
+        if self in known:
+            return self
+        grown = [reference for reference in known if self.grew_into(reference)]
+        return grown[0] if len(grown) == 1 else None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -161,6 +184,15 @@ class PublishedItems:
     was captured. A tick is spent once a librarian run has read it and its loop is open all the
     same: the page shows the item open again, by the host's hand and not the owner's. The
     publisher says which are (`pa_home.view`); a page generated here names none."""
+
+    def id_of(self, reference: LoopReference) -> str:
+        """The id of the item a check-off naming `reference` is on: the item whose loop has
+        that reference, or the one whose loop it grew into (`LoopReference.found_in`), since a
+        check-off names the loop as it stood when the owner marked it. When the record lists
+        neither, the reference's own id."""
+        items = {held: item for item, held in {**self.closed, **self.open}.items()}
+        found = reference.found_in(items)
+        return items[found] if found is not None else reference.id
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -221,19 +253,24 @@ def action_items_page(
     *,
     day: date,
     thresholds: Thresholds = THRESHOLDS,
+    before: PublishedItems | None = None,
 ) -> ActionItems:
     """The action items page for the wiki's `loops`, open and closed, generated on `day`: the
     day of the publish in the owner's time zone.
 
-    `check_offs` are the marks to show, each the owner's on one item: a ticked item is
-    checked, in place, and its note is under it (`with_marks`). The same loops, check-offs, day
-    and thresholds give the same page and the same record. A loop line the wiki holds twice is
-    one item, and an open one where the wiki holds it both open and closed.
+    `check_offs` are the marks to show, each the owner's on one item, the latest last: a
+    ticked item is checked, in place, and its note is under it (`with_marks`). `before` is the
+    record of the page published last, whose ids the items keep (`_ids`). The same loops,
+    check-offs, day, thresholds and record give the same page and the same record. A loop line
+    the wiki holds twice is one item, and an open one where the wiki holds it both open and
+    closed.
     """
+    ordered = sorted(loops, key=lambda found: not found.loop.is_open)
+    ids = _ids([LoopReference.of(found) for found in ordered], before or PublishedItems())
     items: dict[str, _Item] = {}
-    for found in sorted(loops, key=lambda found: not found.loop.is_open):
+    for found in ordered:
         reference = LoopReference.of(found)
-        items.setdefault(reference.id, _Item(reference.id, reference, found))
+        items.setdefault(ids[reference], _Item(ids[reference], reference, found))
     lines = [
         _TITLE,
         "",
@@ -268,12 +305,14 @@ def action_items_page(
         lines += ["", f"## Closed in the last {days}", ""]
         lines += [_closed_line(item, day) for item in closed]
     dated = [*listed[_NEAR_TERM], *listed[_MID_TERM], *listed[_LONG_TERM]]
+    published = PublishedItems(
+        open={item.id: item.reference for group in listed.values() for item in group},
+        closed={item.id: item.reference for item in closed},
+    )
+    marks = marks_of({published.id_of(check_off.reference): check_off for check_off in check_offs})
     return ActionItems(
-        text=with_marks("".join(f"{line}\n" for line in lines), marks_of(check_offs)),
-        published=PublishedItems(
-            open={item.id: item.reference for group in listed.values() for item in group},
-            closed={item.id: item.reference for item in closed},
-        ),
+        text=with_marks("".join(f"{line}\n" for line in lines), marks),
+        published=published,
         counts=ActionItemCounts(
             near_term=len(listed[_NEAR_TERM]),
             mid_term=len(listed[_MID_TERM]),
@@ -284,6 +323,40 @@ def action_items_page(
             estimated=sum(item.loop.due is None for item in dated),
         ),
     )
+
+
+def _ids(references: Iterable[LoopReference], before: PublishedItems) -> dict[LoopReference, str]:
+    """The id of each item, by its loop's `references`, for a page published after the one
+    `before` records. An item keeps its id as its loop gains citations, so the owner's mark on
+    it, on the page in the folder or in the collector's state, stays on it:
+
+    - a reference `before` holds keeps the id it had there;
+    - one that a reference `before` holds grew into (`LoopReference.grew_into`) takes that
+      one's id, when it alone grew from it, it grew from no other, and no loop the wiki holds
+      now has that id already;
+    - any other has its own (`LoopReference.id`).
+
+    So an id names one loop, through whatever citations it gains: a reference grows only from
+    one of the same page, parties and wording, and when that is in doubt the item gets an id
+    of its own, which no device ever showed.
+    """
+    references = list(dict.fromkeys(references))
+    held = {reference: item for item, reference in {**before.closed, **before.open}.items()}
+    ids = {reference: held[reference] for reference in references if reference in held}
+    taken = {*ids.values(), *(reference.id for reference in references)}
+    claims: dict[str, list[LoopReference]] = {}
+    for reference in references:
+        if reference in ids:
+            continue
+        grown_from = {
+            item for old, item in held.items() if item not in taken and old.grew_into(reference)
+        }
+        if len(grown_from) == 1:
+            claims.setdefault(grown_from.pop(), []).append(reference)
+    for item, claimants in claims.items():
+        if len(claimants) == 1:
+            ids[claimants[0]] = item
+    return {reference: ids.get(reference, reference.id) for reference in references}
 
 
 @dataclass(frozen=True)
@@ -414,14 +487,14 @@ class Mark:
     """The note's lines, each as `_note_line` leaves it."""
 
 
-def marks_of(check_offs: Iterable[CheckOff]) -> dict[str, Mark]:
+def marks_of(check_offs: Mapping[str, CheckOff]) -> dict[str, Mark]:
     """The mark each of `check_offs` is, by its item's id: the owner's latest on each item, as
     L0 holds them. A note is taken a line at a time, as `read_marks` takes one from the page,
     so a mark reads back from the page as it was written there."""
     marks: dict[str, Mark] = {}
-    for check_off in check_offs:
+    for item, check_off in check_offs.items():
         note = [line for raw in check_off.note.split("\n") if (line := _note_line(raw))]
-        marks[check_off.reference.id] = Mark(check_off.ticked, "\n".join(note))
+        marks[item] = Mark(check_off.ticked, "\n".join(note))
     return marks
 
 
