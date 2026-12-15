@@ -1407,6 +1407,18 @@ mark() {
 }
 marked() { [[ ! -f $VIEW_STATE ]] || sed -n "s/^$1=//p" "$VIEW_STATE"; }
 
+# going_back_begins drops whatever a move kept that a new move would trust (the fence held, the
+# first two-way pass checked, the devices seen, its start and its end), and marks going back as
+# begun: until going back has finished, the move refuses to start. Kept: when the copy was first
+# set two-way and its count when level, which going back still reads.
+going_back_begins() {
+  local kept=""
+  view_dir
+  [[ -f $VIEW_STATE ]] &&
+    kept=$(grep -E '^(switched|outside_files_before|outside_bytes_before)=' "$VIEW_STATE" || true)
+  printf '%sback=begun\n' "${kept:+$kept$'\n'}" >"$VIEW_STATE"
+}
+
 # reply reads one line the owner types into REPLY. Input that ends stops the wizard.
 reply() { IFS= read -r REPLY || stop "the input ended before an answer"; }
 
@@ -1774,6 +1786,9 @@ local mode conflicts named problem state files jobs_before status wrong attempt 
 
 # ── W1 ────────────────────────────────────────────────────────────────────
 stage "Before anything changes"
+# What an unfinished way back left must not be taken for a move's: it is finished first.
+[[ -z $(marked back) ]] ||
+  stop "going back from the move isn't finished: finish it first ($VIEW_WIZARD --view-back), then move the view again"
 [[ -x $PA_VAULT_SYNC_DIR/bin/ob && -x $PA_VAULT_SYNC_DIR/bin/pa-vault-sync ]] ||
   stop "the Sync client isn't installed here (setup-wizard.sh --vault)"
 [[ -d $PA_VAULT && -f $PA_VAULT_ENV ]] || stop "no vault copy is set up here (setup-wizard.sh --vault)"
@@ -1872,6 +1887,16 @@ else
     pause
     view_goes_back
   fi
+  # Levelling brings back what the server holds, a folder by the view's name too: what it holds
+  # is the owner's, and a publish would remove it on their devices.
+  read -r state files < <(view_py taken)
+  if [[ $state != free ]]; then
+    bad "the server holds a folder by the view's name, or one the Mac takes for it, and levelling brought it into the copy ($files files): a publish would remove what it holds, on your devices too"
+    say "Going back now: the copy never went two-way. Name another folder when you move the view."
+    pause
+    view_goes_back
+  fi
+  ok "once level, the copy holds nothing by the view's name"
   count_outside before
 fi
 pause
@@ -1924,6 +1949,15 @@ if [[ $mode == bidirectional && $conflicts == merge ]] && vault_set_up && sync_r
   ok "done already: $PA_VAULT_SYNC_UNIT syncs the copy two-way, conflicts merged"
 else
   if [[ $mode != bidirectional || $conflicts != merge ]]; then
+    # The Sync unit has been stopped since levelling, so nothing should have arrived in the
+    # folder. Anything there would be sent, and then removed by a publish.
+    read -r state files < <(view_py taken)
+    if [[ $state != free && $state != empty ]]; then
+      bad "the view's folder isn't empty just before the switch ($state, $files files): two-way, what it holds would be sent, and a publish would remove it"
+      say "Going back now: the copy never went two-way."
+      pause
+      view_goes_back
+    fi
     # Before the client is set two-way: from here on the folder may reach a device.
     mark switched "$(date +%s)"
     client_set --mode bidirectional --conflict-strategy merge
@@ -2044,7 +2078,7 @@ pause
 # view's folder out of the copy, and check-vault-sync.sh passing. Each step looks at how things
 # are, so it's safe from any point of the move, and again.
 view_back_stages() {
-local mode view folder left
+local mode view folder left state files
 
 # ── WB1 ───────────────────────────────────────────────────────────────────
 stage "Back to pull-only"
@@ -2057,6 +2091,7 @@ read -r mode _ < <(client_setup) || stop "no sync is set up for the copy (setup-
 [[ $mode != bidirectional || -n $(marked switched) ]] || mark switched "$(date +%s)"
 # From here it changes things, so stopping part-way says how to finish by hand.
 BACK_BEGUN=yes
+going_back_begins
 run sudo systemctl stop "$PA_VAULT_SYNC_UNIT"
 client_set --mode pull-only
 if [[ -n $view ]]; then
@@ -2087,13 +2122,19 @@ else
   [[ -n $view && -z $(vault_view_problem "$view" "$(vault_daily_notes)") ]] ||
     stop "the folder kept in $VIEW_LEAVING won't do as a view's folder: nothing was removed"
   folder=$PA_VAULT/$view
-  if [[ ! -d $folder || -L $folder ]]; then
+  read -r state files < <(VIEW=$view view_py taken)
+  if [[ $state != empty && $state != holds ]]; then
     ok "the view's folder isn't in the copy"
   elif [[ -z $(marked switched) ]]; then
     # `switched` is set before the client is first set two-way, so without it nothing here
-    # ever synced the folder.
-    remove_the_view_folder "$folder"
-    ok "removed the view's folder from the copy: the copy never went two-way, so no device has it"
+    # ever synced the folder, and nothing was published into it: the move leaves it empty.
+    if [[ $state == empty ]]; then
+      remove_the_view_folder "$folder"
+      ok "removed the view's folder from the copy: the copy never went two-way, so no device has it"
+    else
+      warn "the view's folder holds $files files this move didn't put there, so it stays in the copy."
+      warn "The copy never went two-way: nothing of it reached a device from here."
+    fi
   else
     say "The copy is pull-only again, so the deletion arrives as any change of yours does."
     step "On the Mac or the phone, delete the view's folder in Obsidian."

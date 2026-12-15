@@ -209,7 +209,8 @@ elif argv[0] == "systemctl" and argv[1] in ("start", "stop", "restart"):
         sys.exit(0 if state != "failed" else 1)
     if unit == "pa-view-fenced.service":
         with open(os.path.join(os.environ["PA_VIEW_UNIT_DIR"], unit)) as text:
-            [command] = [line for line in text.read().splitlines() if line.startswith("ExecStart=")]
+            text_lines = text.read().splitlines()
+        [command] = [line for line in text_lines if line.startswith("ExecStart=")]
         command = shlex.split(command.removeprefix("ExecStart="))
         with open(os.path.join(root, "fenced-runs"), "a") as runs:
             runs.write(command[-1] + "\\n")
@@ -223,8 +224,14 @@ elif argv[0] == "systemctl" and argv[1] in ("start", "stop", "restart"):
             os.chmod(vault, 0o500)
         status = subprocess.run(command, capture_output=True).returncode
         os.chmod(vault, 0o700)
-        if command[-1] == "probe-fence" and fence == "holds":
+        if command[-1] == "probe-fence" and fence in ("holds", "leaves-a-file"):
             status = {66: 0, 67: 65}.get(status, status)
+        if command[-1] == "probe-fence" and fence == "leaves-a-file":
+            # Something that writes into the view's folder meanwhile, as granted.
+            [grant] = [line for line in text_lines if line.startswith(f'ReadWritePaths="-{vault}/')]
+            folder = grant.removeprefix('ReadWritePaths="-').removesuffix('"')
+            with open(os.path.join(folder, "stand-in-left.md"), "w") as out:
+                out.write("a stand-in line\\n")
         with open(os.path.join(root, "fenced-status"), "w") as out:
             out.write(str(status))
         sys.exit(0 if status == 0 else 1)
@@ -1258,6 +1265,63 @@ def test_a_copy_that_drifted_is_brought_level_and_what_that_took_is_counted(devb
             assert kept_out not in text, kept_out
 
 
+def a_server_that_holds_the_folder(devbox: Devbox) -> Path:
+    """A server level with the copy but for a folder named as the view, with a note of the
+    owner's in it, which the copy lacks: deleted from the pull-only copy by hand, say, or left
+    on a device by a way back whose deletion was put off. The note, on the server, is returned."""
+    server = devbox.root / "server"
+    for path in devbox.vault.rglob("*"):
+        relative = path.relative_to(devbox.vault)
+        if path.is_file() and not relative.parts[0].startswith("."):
+            (server / relative).parent.mkdir(parents=True, exist_ok=True)
+            (server / relative).write_bytes(path.read_bytes())
+    note = server / VIEW / "a stand-in note of the owner's.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("a stand-in line of the owner's\n")
+    return note
+
+
+def test_a_folder_the_server_holds_by_the_views_name_sends_the_stage_back_once_levelled(
+    devbox: Devbox,
+):
+    """Levelling restores what the server holds, the folder too. A publish would then remove the
+    owner's note from it, and the removal would reach their devices: so the folder is looked at
+    again once the copy is level, and the stage goes back before the copy goes two-way."""
+    note = a_server_that_holds_the_folder(devbox)
+
+    run = Run(devbox)
+    status = carry_on(run)
+
+    assert status == 1
+    assert "the server holds a folder by the view's name" in run.said
+    assert set_two_way(devbox) == []
+    assert devbox.fenced_runs() == []
+    assert devbox.is_as_it_was()
+    # The owner's folder stays, on the server and in the copy, as levelling brought it.
+    assert note.exists()
+    assert (devbox.view / note.name).read_text() == note.read_text()
+    for kept_out in KEPT_OUT:
+        assert kept_out not in run.said
+
+
+def test_a_folder_that_holds_anything_when_the_copy_would_go_two_way_sends_the_stage_back(
+    devbox: Devbox,
+):
+    """Between levelling and the switch the Sync unit is stopped, so nothing should arrive in
+    the folder. Something that did (here, left by the fenced process) would be sent, and then
+    removed by a publish: the folder is looked at once more just before the switch."""
+    run = Run(devbox, STAND_IN_FENCE="leaves-a-file")
+    status = carry_on(run)
+
+    assert status == 1
+    assert "the view's folder isn't empty just before the switch" in run.said
+    assert set_two_way(devbox) == []
+    assert devbox.is_as_it_was()
+    # What's in it wasn't this move's to remove: it stays, and is said to.
+    assert (devbox.view / "stand-in-left.md").exists()
+    assert "it stays in the copy" in run.said
+
+
 @pytest.mark.parametrize(
     ("mirror", "last_pass"),
     [
@@ -1743,6 +1807,38 @@ def test_going_back_asks_for_the_folder_on_a_device_whenever_the_copy_was_found_
     assert "the deletion reached the copy" in back.said
     assert not devbox.view.exists()
     assert devbox.is_as_it_was()
+
+
+def test_a_move_after_going_back_that_stopped_part_way_trusts_nothing_of_the_old_move(
+    devbox: Devbox,
+):
+    """Going back, stopped at the device's deletion, leaves the copy pull-only with no view
+    named. The old move's marks (the first pass checked, the devices seen) are dropped as going
+    back begins, and the move refuses to start again until going back is finished: a new move
+    that trusted them would publish before its own first two-way pass was checked."""
+    the_move(devbox)
+    back = Run(devbox, "--view-back")
+    back.until("Press Enter once you've deleted it")
+    assert back.interrupt() == 130
+    left, sudo = devbox.state(), devbox.sudo_calls()
+
+    refused = Run(devbox)
+    refused_status = refused.ends()
+    sudo_refused = devbox.sudo_calls()[len(sudo) :]
+    finished = going_back(devbox)
+    again = the_move(devbox)
+
+    for old in ("first_pass", "fence", "seen_on_devices", "old_view", "finished", "started"):
+        assert old not in left, old
+    assert refused_status == 1
+    assert "going back from the move isn't finished" in refused.said
+    assert f"{WIZARD} --view-back" in refused.said
+    assert "The move stopped part-way" not in refused.said
+    assert sudo_refused == []
+    assert finished.status == 0, finished.said
+    assert again.status == 0, again.said
+    assert "What did this devbox send outside the view's folder?" in again.said
+    assert devbox.has_moved()
 
 
 def test_going_back_again_changes_nothing_and_the_stage_can_run_afterwards(devbox: Devbox):
