@@ -15,7 +15,11 @@ assistant ran in before the wiki: L0 and nothing else.
 Given a status file, CLAUDE.md gains the section in CLAUDE.status.md, which says to read it and
 scope what the assistant says by it, and the settings attach the file's directory. With a wiki
 too, it gains CLAUDE.wiki-status.md as well: L0 is searched directly past the time the wiki is
-current through.
+current through, the owner's check-offs included, and the dreaming runs and the action items
+page are reported in counts.
+
+No directory of the project is the wiki view or holds its action items page: the assistant
+reads the wiki's loop lines and the check-offs in L0.
 """
 
 from __future__ import annotations

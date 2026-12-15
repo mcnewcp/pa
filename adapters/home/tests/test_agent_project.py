@@ -9,13 +9,24 @@ import json
 import re
 import shutil
 from datetime import timedelta
+from enum import Enum
 from pathlib import Path
+from typing import get_args, get_origin
 
 import pytest
+from pydantic import BaseModel
 
+from pa_core.envelope import Envelope, Kind, Source
 from pa_core.librarian.dreaming import OUTCOMES
 from pa_core.owner import Owner
-from pa_core.status import NIGHTLY_BOUND, DreamingRun, WikiStatus
+from pa_core.status import (
+    NIGHTLY_BOUND,
+    ActionItemCounts,
+    CheckOffCounts,
+    DreamingRun,
+    Status,
+    ViewStatus,
+)
 from pa_home.agent_project import (
     AGENT_PROJECT,
     SECTIONS,
@@ -23,6 +34,7 @@ from pa_home.agent_project import (
     render_agent_project,
 )
 from pa_home.cli import main
+from pa_home.config import COLLECTED_SOURCES
 from pa_home.librarian_project import WIKI_SCHEMA
 
 OWNER = Owner(
@@ -287,6 +299,166 @@ def test_with_a_wiki_each_kind_of_question_about_needs_and_waits_has_its_own_rul
     assert "what the librarian asks of the owner is a proposal" in claude_md
 
 
+def _wiki_section(tmp_path: Path, instance) -> str:
+    """What the rendered CLAUDE.md says of the wiki, whitespace collapsed."""
+    text = (_render(instance, wiki=tmp_path / "data" / "wiki") / "CLAUDE.md").read_text()
+    return " ".join(text.split()).split("## Find your way with the wiki")[1]
+
+
+def test_with_a_wiki_the_owners_plate_holds_every_loop_they_owe_own_tasks_among_them(
+    tmp_path: Path, instance
+):
+    """The action items page lists an own task under Mine with everything else the owner owes,
+    so the assistant counts it too, and chat and the page agree (#183, story 94)."""
+    section = _wiki_section(tmp_path, instance)
+    searches = _schema_searches(WIKI_SCHEMA)
+    steps = section[section.index("For each question:") : section.index("The librarian builds")]
+
+    question = '"what\'s on my plate?"'
+    assert section.count(question) == 1
+    step = steps[steps.index(question) :].split(" 4. ")[0]
+    # Every open loop is weighed, by the schema's pattern, which the schema keeps.
+    find = "every open loop, or every closed one"
+    assert f'the open-loop pattern `wiki-schema.md` gives for "{find}"' in step
+    for pattern in searches[find][0].split(", "):
+        assert pattern.strip("`") not in section, "the schema's pattern was copied"
+    # Where the wiki keeps the loops, the root file of own tasks included.
+    _, where = searches["every own task, open or closed"]
+    for place in where.strip("`").split():
+        assert f"`{place}`" in step, place
+    # Which of them the owner owes, and that own tasks count.
+    assert "weigh every loop the owner owes: each whose first party is `me`" in step
+    assert "Own tasks count among them" in step
+    assert "`me → me`" in step
+    assert "on its topic's page, or else in `own-tasks.md` at its root" in step
+    # Before L0 is searched, as for what the owner awaits.
+    assert steps.index(question) < steps.index("Widen your searches of L0")
+
+
+def test_with_a_wiki_an_estimated_due_date_is_said_as_around_a_day_and_is_never_overdue(
+    tmp_path: Path, instance
+):
+    """An estimate is the librarian's reading, so the assistant doesn't present it as a
+    deadline (#183, story 95)."""
+    section = _wiki_section(tmp_path, instance)
+
+    # The two kinds of date, as the schema writes them, and which one a loop is overdue by.
+    for value in (
+        "**A given date** (`due`)",
+        "**An estimated due date** (`due ~`)",
+        "the librarian's reading of when the thing will need doing",
+        "A loop is overdue once its given date has passed",
+    ):
+        assert value in section, value
+    # How to say an estimate, and what never to say of one.
+    rule = section[section.index("**An estimated due date**") :].split(" - **")[0]
+    assert 'Say "around" that day ("around Dec 12")' in rule
+    assert "never call a loop overdue by it" in rule
+    # What to say of an estimate that has passed.
+    assert "once the day has passed" in rule
+
+
+def _rule(section: str, opening: str) -> str:
+    """The one rule of `section`'s lists that opens with `opening`, in bold."""
+    assert section.count(f"- **{opening}") == 1, opening
+    return section[section.index(f"- **{opening}") :].split(" - **")[0]
+
+
+def test_with_a_wiki_a_check_off_is_an_episode_of_the_owners_that_says_a_loop_is_done(
+    tmp_path: Path, instance
+):
+    """The owner's tick on the action items page is in L0 before any page shows it, and it is
+    evidence like any episode of theirs (#183, stories 97 and 98)."""
+    section = _wiki_section(tmp_path, instance)
+
+    # What the page is, and where its marks land: the source and the kind, as L0 names them.
+    assert "their action items page" in section
+    assert f"the source `{Source.ACTION_ITEMS}`" in section
+    assert f"`kind` `{Kind.CHECK_OFF}`" in section
+    # A check-off holds no text of its loop: the loop is found by what the body names.
+    named = _rule(section, "A check-off names its loop by reference")
+    for value in ("the loop's page", "its parties", "the episodes that opened it"):
+        assert value in named, value
+    assert "Find the loop on that page by those episodes" in named
+    # A tick is the owner's word that the thing is done, and a note is their word too.
+    ticked = _rule(section, "A ticked check-off is the owner saying the thing is done")
+    assert "whoever owed it" in ticked
+    assert "like their turn in a chat" in ticked
+    # The wiki shows it only after the next run.
+    assert "The librarian closes the loop on its next run" in ticked
+    # A later mark supersedes an earlier one, as a later version of a note does.
+    later = _rule(section, "A later mark on the same item is a new check-off")
+    assert "`thread_ref`" in later
+    assert "The one that happened last says where the item stands" in later
+
+
+def test_with_a_wiki_the_owners_word_on_when_something_is_due_is_restated_naming_the_item(
+    tmp_path: Path, instance
+):
+    """The librarian applies the owner's guidance from the captured exchange alone, so the
+    assistant's sentence names the item (#183, story 96)."""
+    section = _wiki_section(tmp_path, instance)
+
+    rule = _rule(section, "When the owner says when something is due")
+    # A date and a horizon, each with the spec's example.
+    for value in (
+        '"the gutters need doing before Christmas"',
+        '"the passport renewal is long term"',
+    ):
+        assert value in rule, value
+    for value in (
+        "restate it in one sentence that names the item",
+        '"Noted: the passport renewal is long term."',
+        "their action items page will show it after the next librarian run",
+        "stand on its own",
+    ):
+        assert value in rule, value
+    # As for a proposal: an answer that could be about two items is asked about first.
+    assert "ask before restating" in rule
+
+
+def test_with_a_wiki_a_wrong_tick_is_undone_by_telling_the_assistant(tmp_path: Path, instance):
+    """Reopening goes through chat, where it leaves an episode the librarian can cite (#183,
+    story 53)."""
+    section = _wiki_section(tmp_path, instance)
+
+    rule = _rule(section, "When the owner says a tick was wrong")
+    for value in (
+        "restate that the same way",
+        "telling you is how an item is reopened",
+        "after the next librarian run",
+    ):
+        assert value in rule, value
+    # Its example names the item, as the restated guidance does.
+    assert re.search(r'for example "Noted: [^"]+ is open again\."', rule)
+
+
+def test_with_a_wiki_the_action_items_page_is_never_evidence_and_isnt_among_the_directories(
+    tmp_path: Path, instance
+):
+    """The page is the host's rendering of the wiki's loop lines, in the owner's vault and
+    nowhere the assistant reads (#183, story 98)."""
+    target = _render(instance, wiki=tmp_path / "data" / "wiki", status=_status(tmp_path))
+    section = " ".join((target / "CLAUDE.md").read_text().split())
+
+    rule = _rule(section, "The action items page is never evidence")
+    assert "it isn't in any directory you read" in rule
+    # What the owner says of an item is answered from the wiki's loop and its episodes.
+    assert "find its loop in the wiki and answer from the episodes" in rule
+    # Episodes stay the only thing cited, and a check-off is one.
+    assert "Cite only episodes, a check-off among them" in rule
+    assert "never a page, a day log or a proposal" in section
+    # No directory of the rendered project is the view's or holds the page.
+    settings = json.loads((target / SETTINGS).read_text())
+    assert settings["permissions"]["additionalDirectories"] == [
+        str(instance["l0"]),
+        str(instance["scratch"]),
+        str(tmp_path / "data" / "wiki"),
+        str(_status(tmp_path).parent),
+    ]
+    assert not [path for path in _files(target) if "action-items" in path.name]
+
+
 def test_with_a_wiki_the_settings_attach_it_after_l0_and_scratch(tmp_path: Path, instance):
     wiki = tmp_path / "data" / "wiki"
     target = _render(instance, wiki=wiki)
@@ -340,6 +512,23 @@ def test_with_a_status_the_rendered_claude_md_says_to_read_it_and_scope_claims_b
     assert "${" not in text, "a placeholder was left unfilled"
 
 
+def test_with_a_status_every_collected_source_is_named_the_owners_check_offs_among_them(
+    tmp_path: Path, instance
+):
+    """The check-offs have a watermark like every collected source, so the assistant knows how
+    current they are (#183, story 65)."""
+    text = (_render(instance, status=_status(tmp_path)) / "CLAUDE.md").read_text()
+    claude_md = " ".join(text.split())
+    entries = claude_md[claude_md.index("`sources` has an entry") :].split(" Use it like this:")[0]
+
+    for source in COLLECTED_SOURCES:
+        assert f"`{source}`" in entries, source
+    assert f"`{Source.ACTION_ITEMS}`, the owner's check-offs" in entries
+    assert "An entry's `watermark` is the time through which that source is fully in L0" in entries
+    # With no page published there are no check-offs, which isn't a source gone quiet.
+    assert f"`{Source.ACTION_ITEMS}` has an entry only once the PA publishes that page" in entries
+
+
 def test_with_a_status_but_no_wiki_the_project_says_nothing_of_a_wiki(tmp_path: Path, instance):
     claude_md = (_render(instance, status=_status(tmp_path)) / "CLAUDE.md").read_text()
     claude_md = claude_md.replace(str(tmp_path), "")  # its name is the test's
@@ -356,6 +545,25 @@ def test_with_a_status_and_a_wiki_l0_is_searched_directly_past_the_wikis_current
 
     assert "`wiki.current_through`" in claude_md
     assert "search L0 directly" in claude_md
+
+
+def test_with_a_status_and_a_wiki_the_check_offs_are_searched_past_the_current_through_time(
+    tmp_path: Path, instance
+):
+    """A tick the owner made today is in L0 and on no page, so the assistant looks for it
+    before it calls a loop open (#183, story 97)."""
+    section = _wiki_status_section(tmp_path, instance)
+    newer = section[: section.index("`wiki.last_dreaming`")]
+
+    # The source is named as one to search, where L0 files it.
+    assert f"`episodes/{Source.ACTION_ITEMS}/`" in newer
+    assert "Before you say a loop is open" in newer
+    assert "a check-off captured after that time that names it" in newer
+    # How to find it: a check-off names the episodes that opened its loop.
+    assert "grep for the id of an episode that opened the loop" in newer
+    # What a ticked one means for the answer, and that it is cited.
+    for value in ("the owner has marked it done", "the wiki hasn't caught up", "cite"):
+        assert value in newer, value
 
 
 def _wiki_status_section(tmp_path: Path, instance) -> str:
@@ -382,18 +590,74 @@ def test_with_a_status_and_a_wiki_the_assistant_reports_the_last_dreaming_run(
     assert "`proposals.md`" in section
 
 
+def _status_names(model: type[BaseModel] = Status, prefix: str = "") -> set[str]:
+    """Every name the status file holds: each field by its own name and by its path from the
+    root, such as `overdue`, `view.action_items` and `sources.gmail.watermark`."""
+    names: set[str] = set()
+    for name, field in model.model_fields.items():
+        path, annotation, keys = prefix + name, field.annotation, [""]
+        names |= {name, path}
+        if get_origin(annotation) is dict:
+            key, annotation = get_args(annotation)
+            keys = [f".{member}" for member in key] if issubclass(key, Enum) else []
+        for inner in (annotation, *get_args(annotation)):
+            if isinstance(inner, type) and issubclass(inner, BaseModel):
+                for key in keys:
+                    names |= {path + key} | _status_names(inner, f"{path}{key}.")
+    return names
+
+
 def test_every_field_the_assistant_is_told_to_read_of_a_dreaming_run_is_in_the_status(
     tmp_path: Path, instance
 ):
     section = _wiki_status_section(tmp_path, instance)
     named = set(re.findall(r"`([a-z_.]+)`", section))
 
-    wiki = {f"wiki.{field}" for field in WikiStatus.model_fields}
     run = set(DreamingRun.model_fields)
     outcomes = set(OUTCOMES)
     assert {"wiki.last_dreaming", "wiki.open_proposals"} <= named
     assert run | outcomes <= named, "a field of the record isn't described"
-    assert named <= wiki | run | outcomes | {"captured_at", "proposals.md"}, named
+    # Every other name is a field of the status too, or of an episode's envelope.
+    known = _status_names() | outcomes | set(Envelope.model_fields) | {"proposals.md"}
+    assert named <= known, named - known
+
+
+def test_with_a_status_and_a_wiki_the_assistant_reports_the_action_items_in_counts(
+    tmp_path: Path, instance
+):
+    """Open by group, overdue, unsure, check-offs waiting and unplaced, and when the view was
+    last published (#183, story 99)."""
+    section = _wiki_status_section(tmp_path, instance)
+    counts = section[section.index("`view.last_published`") :]
+    named = set(re.findall(r"`([a-z_.]+)`", counts))
+
+    # Every field the status holds of the view, the page and the check-offs is described.
+    view = {f"view.{field}" for field in ViewStatus.model_fields}
+    check_offs = {f"check_offs.{field}" for field in CheckOffCounts.model_fields}
+    assert view | check_offs | set(ActionItemCounts.model_fields) <= named
+    # The count a librarian run leaves, and the check-offs' watermark.
+    assert "wiki.last_run.check_offs_unplaced" in named
+    assert f"sources.{Source.ACTION_ITEMS}.watermark" in named
+    # And every name is one the status holds.
+    assert named <= _status_names(), named - _status_names()
+    # What the assistant reports when asked: the spec's list, and how current the check-offs are.
+    report = counts[counts.index("When the owner asks how their action items stand") :]
+    for value in (
+        "the open items by group",
+        "how many are overdue",
+        "how many are unsure",
+        "the check-offs waiting for the librarian",
+        "the check-offs its last run left unplaced",
+        "when the page was last published",
+        "in the owner's local time",
+        "how current the check-offs are",
+    ):
+        assert value in report, value
+    # Before the first publish, after a failed one, and with a check-off left unplaced.
+    for value in ("hasn't been published yet", "give its reason", "tick those items again"):
+        assert value in report, value
+    # The status holds counts: what each item is is in the wiki.
+    assert "These are counts only" in report
 
 
 def test_without_both_a_status_and_a_wiki_the_project_says_nothing_of_dreaming_runs(
@@ -408,6 +672,9 @@ def test_without_both_a_status_and_a_wiki_the_project_says_nothing_of_dreaming_r
         shutil.rmtree(instance["target"])
 
         for value in ("last_dreaming", "open_proposals", "dreaming run"):
+            assert value not in claude_md, (wiki, status, value)
+        # Nor of the action items page's counts, which are the wiki's loops, counted.
+        for value in ("view.action_items", "check_offs", "last_published"):
             assert value not in claude_md, (wiki, status, value)
 
 

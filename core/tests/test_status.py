@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from pa_core.envelope import Source
 from pa_core.status import (
@@ -148,3 +149,44 @@ def test_the_assistants_login_is_ending_within_a_week_of_its_end():
 def test_a_logged_out_assistant_is_ending_and_one_never_checked_isnt():
     assert a_login(None).login_ending(now=NOW)
     assert not Status().login_ending(now=NOW)
+
+
+def free_text(node: dict[str, Any], definitions: dict[str, Any], path: str = "") -> list[str]:
+    """Where a status file can hold text that is no time and no duration, by the file's
+    schema: the path of each string value, and of each object whose names the schema doesn't
+    fix (`<path>.*`)."""
+    if "$ref" in node:
+        node = definitions[node["$ref"].rpartition("/")[2]]
+    found = [
+        place for option in node.get("anyOf", []) for place in free_text(option, definitions, path)
+    ]
+    timed = node.get("format") in ("date-time", "duration")
+    if node.get("type") == "string" and "enum" not in node and not timed:
+        found.append(path)
+    for name, value in node.get("properties", {}).items():
+        found += free_text(value, definitions, f"{path}.{name}" if path else name)
+    values = node.get("additionalProperties")
+    if isinstance(values, dict):
+        names = node.get("propertyNames")
+        if names is None or free_text(names, definitions):
+            found.append(f"{path}.*")
+        found += free_text(values, definitions, f"{path}.*")
+    return found
+
+
+def test_the_status_holds_counts_and_times_and_no_text_but_why_something_failed():
+    """A development session and the assistant both read the status, so it never holds
+    content (#183, story 100): a value is a count, a cost, a flag, a time or a duration. Its
+    one kind of text is a failure's reason, written without content, and the one name it
+    doesn't fix is a dreaming outcome's."""
+    schema = Status.model_json_schema()
+
+    text = free_text(schema, schema["$defs"])
+
+    assert {place for place in text if not place.endswith(".reason")} == {
+        "wiki.last_dreaming.outcomes.*"
+    }
+    # What the action items add (the view, the page's counts, the check-offs) is no exception.
+    assert [place for place in text if place.startswith(("view.", "check_offs."))] == [
+        "view.last_failure.reason"
+    ]

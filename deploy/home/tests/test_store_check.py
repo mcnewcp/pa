@@ -165,6 +165,32 @@ def test_the_store_check_fails_when_a_vm_is_shared_the_vault_copy(stand_ins, sha
     assert said == [f"  FAIL  pa-librarian is shared {vault} (as {source}, at /srv/pa/view)"]
 
 
+@pytest.mark.parametrize(
+    "shared", ["Wiki", "Wiki/action-items.md"], ids=["the view's folder", "the action items page"]
+)
+def test_the_store_check_fails_when_the_assistant_is_shared_the_view_or_its_action_items_page(
+    stand_ins, shared: str
+):
+    """The action items page belongs to the view, and the assistant reads the wiki and L0,
+    never the owner's copy (#183): either share fails as one the VM shouldn't have, and as a
+    share of the vault copy."""
+    home = stand_ins.home
+    vault = home / ".local" / "share" / "pa-vault"
+    devices = the_store(home) | {"pa-view": disk(vault / shared, "/srv/pa/view", True)}
+    vms = [{"name": "pa-home", "expanded_devices": devices}]
+    stand_ins.answer("incus", "query", "recursion=1", stdout=json.dumps(vms))
+    stand_ins.answer("incus", "query", stdout=json.dumps(vms[0]))
+
+    result = stand_ins.run(Path(LIB).parent / "check-store.sh")
+
+    assert result.returncode == 1
+    assert f"  FAIL  {vault / shared} is shared too, at /srv/pa/view\n" in result.stdout
+    assert (
+        f"  FAIL  pa-home is shared {vault} (as {vault / shared}, at /srv/pa/view)\n"
+        in result.stdout
+    )
+
+
 def test_the_store_check_passes_the_vault_copy_when_no_vm_is_shared_it(stand_ins):
     home = stand_ins.home
     vms = [{"name": "pa-home", "expanded_devices": the_store(home)}]
