@@ -12,14 +12,17 @@ from pa_core.envelope import Source
 from pa_core.status import (
     AssistantLogin,
     DreamingRun,
+    LibrarianRun,
     NightlyStatus,
     SourceStatus,
     Status,
     WikiStatus,
+    read_status,
     write_status,
 )
 from pa_home.cli import main
 from pa_home.config import DataRoot
+from pa_home.git_wiki import GitWikiRepository
 from pa_home.lock import data_root_lock
 
 # Distinctive text that must never reach the output, the logs, or the status file.
@@ -316,3 +319,83 @@ def test_pa_status_before_any_dreaming_run_says_so(
     lines = wiki_lines(data_root, capsys, WikiStatus())
 
     assert lines == {"dreaming": "last run never", "proposals": "not counted yet"}
+
+
+def a_page(kind: str, *loops: str) -> str:
+    """A wiki page of `kind` whose open loops are `loops`."""
+    fields = f"type: {kind}\naliases: []\nstatus: active\nsummary: A page.\nupdated: 2020-01-02"
+    return "\n".join([f"---\n{fields}\n---", "# A page", "", "## Open loops", *loops, ""])
+
+
+def test_pa_status_shows_every_count_of_the_action_items_and_nothing_of_an_item(
+    data_root: Path,
+    vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+):
+    """Open by group, overdue, unsure, check-offs waiting for the librarian and unplaced, when
+    the view was last published, and the check-offs' watermark (#183, stories 99 and 100)."""
+    caplog.set_level(logging.DEBUG)
+    root = DataRoot(data_root)
+    (vault / "Wiki").mkdir()
+    monkeypatch.setenv("PA_VAULT_VIEW", "Wiki")
+    in_a_month = (datetime.now(UTC) + timedelta(days=30)).date().isoformat()
+    wiki = {
+        "index.md": "# Index\n",
+        # Dates no clock is near: long overdue, an estimate long passed, and far ahead.
+        "orgs/summit-roofing.md": a_page(
+            "organization",
+            "- [ ] me → [[summit-roofing]]: pay the Bellwether loft deposit · promised 2020-01-02 "
+            "· due 2020-01-10 [ep:gmail_0001]",
+            "- [ ] me → [[summit-roofing]]: clear the gutters · promised 2020-01-02 "
+            "· due ~2020-01-20 [ep:gmail_0002]",
+            f"- [ ] [[summit-roofing]] → me: the permit · promised 2020-01-02 · due {in_a_month} "
+            "[ep:gmail_0003]",
+            "- [ ] [[summit-roofing]] → me: the warranty papers · promised 2020-01-02 "
+            "· due 2999-01-01 [ep:gmail_0004]",
+            "- [ ] [[summit-roofing]] → me: a call back · asked 2020-01-02 [ep:gmail_0005]",
+        ),
+        # An own task is an item like any other, counted with the rest.
+        "own-tasks.md": "# Own tasks\n\n"
+        "- [ ] me → me: schedule my next eye exam · promised 2020-01-02 [ep:obsidian_0006]\n",
+    }
+    repository = GitWikiRepository.open(root.wiki, root.wiki_git)
+    for name, text in wiki.items():
+        (root.wiki / name).parent.mkdir(parents=True, exist_ok=True)
+        (root.wiki / name).write_text(text)
+    repository.commit("a run")
+    assert main(["capture"]) == 0
+    # On a device the owner ticks the deposit, notes it, and types a line of their own.
+    page = vault / "Wiki" / "action-items.md"
+    lines = page.read_text().splitlines()
+    [deposit] = [number for number, line in enumerate(lines) if "Bellwether" in line]
+    lines[deposit] = "- [x]" + lines[deposit].removeprefix("- [ ]")
+    lines[deposit + 1 : deposit + 1] = ["    - paid by check at the Quillon office"]
+    page.write_text("".join(f"{line}\n" for line in [*lines, "- [ ] Buy stamps"]))
+    assert main(["capture"]) == 0
+    # The night's librarian run could place one check-off on no loop, recorded here as
+    # `pa librarian run` records it (`test_librarian_check_offs.py`).
+    status = read_status(root.status)
+    run = LibrarianRun(at=datetime.now(UTC), succeeded=True, cost_usd=1.5, check_offs_unplaced=1)
+    recorded = status.model_copy(update={"wiki": WikiStatus(last_run=run)})
+    write_status(root.status, recorded, at=datetime.now(UTC))
+    capsys.readouterr()
+
+    assert main(["status"]) == 0
+
+    output = capsys.readouterr()
+    shown = dict(line.split(": ", 1) for line in output.out.splitlines())
+    assert shown["action items"] == "near term 2 (1 overdue), mid term 1, long term 1, unsure 2"
+    assert shown["due dates"] == "given 3, estimated 1, neither 2"
+    assert re.fullmatch(rf"watermark {WHEN}, expected every 15 min; .*", shown["action_items"])
+    assert shown["action_items"].endswith(
+        "; check-offs waiting for the librarian 1; lines ignored 1"
+    )
+    assert shown["wiki"].endswith(" succeeded, cost $1.50, 1 check-offs unplaced")
+    assert re.fullmatch(rf"last published {WHEN}; last failure none", shown["view"])
+    # Counts and times only: nothing of an item, a note, a page's name, or an episode's id.
+    status_file = root.status.read_text()
+    for text in (output.out, output.err, caplog.text, status_file):
+        for content in ("Bellwether", "Quillon", "stamps", "summit", "eye exam", "gmail_000"):
+            assert content not in text, content

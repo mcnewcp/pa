@@ -4,11 +4,15 @@
 Read the status file, `${status}`, before you answer: it says how current L0 is. It's JSON,
 read-only, and its times are in UTC.
 
-- `sources` has an entry for each source a collector captures (`gmail`, `icloud_calendar`,
-  `obsidian`). Its `watermark` is the time through which that source is fully in L0:
-  everything the source held before then has been captured. Its `cadence` is how often the
-  watermark is expected to move (an ISO 8601 duration, such as `PT15M` for 15 minutes), and
+- `sources` has an entry for each source a collector captures: `gmail`, `icloud_calendar`,
+  `obsidian`, and `action_items`, the owner's check-offs (their ticks and notes on their
+  action items page, a list of what is open that the PA publishes to their devices). An
+  entry's `watermark` is the time through which that source is fully in L0: everything the
+  source held before then has been captured. Its `cadence` is how often the watermark is
+  expected to move (an ISO 8601 duration, such as `PT15M` for 15 minutes), and
   `last_failure`, if there is one, says when its collection last failed and why.
+- `action_items` has an entry only once the PA publishes that page. With no entry there are
+  no check-offs yet, and nothing to say of them.
 - Your sessions with the owner (`assistant_chat`) have no watermark: they're captured as they
   happen.
 
