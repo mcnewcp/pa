@@ -17,6 +17,9 @@ and the pages.
 - The page shows the owner's marks on its items: each item's latest check-off in L0, and the
   carry-over, which is whatever the page in the folder holds that L0 doesn't yet (`_kept`). So
   a mark made on a device is never written over, whenever it arrives.
+- A tick holds its item's box while its check-off waits for the librarian, and no longer. Once
+  a run has read it and the loop is open all the same, the tick is spent: the item is published
+  open again, with its note, and the record names it for the check-off collector.
 - A file is replaced by a rename over it. Its new bytes are first written whole under a hidden
   directory of the view's folder (`STAGING`), which the Sync client never scans, so no device
   ever gets part of a file or a temporary one.
@@ -174,10 +177,18 @@ def _publish(
     the page in the folder holds that L0 doesn't yet (`_kept`). They are put on the page as it
     is published, so a note stays as the owner wrote it.
 
+    A tick holds its item's box only while its check-off waits. A ticked check-off a run has
+    read closed its loop, and the item is under Closed. When the loop is open all the same (the
+    owner had the assistant reopen it, or the run left the check-off unplaced), the tick is
+    spent, and the item is published open again with its note, for the owner to tick afresh.
+
     The page's published-items record goes into the host's state before anything in the folder
     changes, so the view never holds an id the record lacks. A publish that then fails leaves
     the record ahead of the page, which costs nothing: an id is a digest of its loop's
-    reference, so every id the older page holds still names its loop.
+    reference, so every id the older page holds still names its loop. The spent ticks are the
+    one part of the record that follows the page: it names one only once the folder holds the
+    page that shows its item open, since the check-off collector reads a tick on an item the
+    record names as a new one.
     """
     folder, files = _folder(view), _wiki_files(data_root.wiki)
     page = action_items_page(read_loops(data_root.wiki), day=day, thresholds=view.thresholds)
@@ -186,15 +197,28 @@ def _publish(
     published = _published(files, view.path)
     check_offs = _check_offs(data_root)
     in_l0 = marks_of(check_off for _, check_off in check_offs)
+    captured = {check_off.reference.id: captured_at for captured_at, check_off in check_offs}
+    waiting = {
+        item for item, at in captured.items() if current_through is None or at > current_through
+    }
+    spent = {
+        item: captured[item]
+        for item in page.published.open
+        if item in in_l0 and in_l0[item].ticked and item not in waiting
+    }
     # The page in the folder is read before the record changes, so by the record it was
     # published with, as the check-off collector read it.
-    marks = _kept(in_l0, _held_marks(folder, data_root), page.published)
+    before = read_published_items(data_root.published_items)
+    marks = _kept(in_l0, _held_marks(folder, before), page.published, spent, before.spent)
     published[name] = with_marks(published[name].decode(), marks).encode()
-    write_published_items(data_root.published_items, page.published)
-    waiting = sum(
-        current_through is None or captured_at > current_through for captured_at, _ in check_offs
-    )
-    return replace(_mirror(folder, published), items=page.counts, waiting=waiting)
+    # Until the folder holds this page, the record names only the spent ticks an earlier
+    # publish took off: the collector reads a tick on an item the record names as a new one.
+    off_already = {item: at for item, at in spent.items() if before.spent.get(item) == at}
+    write_published_items(data_root.published_items, replace(page.published, spent=off_already))
+    done = _mirror(folder, published)
+    if spent != off_already:
+        write_published_items(data_root.published_items, replace(page.published, spent=spent))
+    return replace(done, items=page.counts, waiting=len(waiting))
 
 
 def _check_offs(data_root: DataRoot) -> list[tuple[datetime, CheckOff]]:
@@ -213,18 +237,22 @@ def _check_offs(data_root: DataRoot) -> list[tuple[datetime, CheckOff]]:
     return found
 
 
-def _held_marks(folder: Path, data_root: DataRoot) -> Mapping[str, Mark]:
-    """The owner's marks on the action items page as `folder` holds it, by the record of the
-    items it was published with. None before the first publish. A link is never followed."""
+def _held_marks(folder: Path, record: PublishedItems) -> Mapping[str, Mark]:
+    """The owner's marks on the action items page as `folder` holds it, by `record`, the
+    record of the items it was published with. None before the first publish. A link is never
+    followed."""
     page = folder / PAGE
     if page.is_symlink() or not page.is_file():
         return {}
-    record = read_published_items(data_root.published_items)
     return read_marks(page.read_bytes().decode(errors="replace"), record).marks
 
 
 def _kept(
-    in_l0: Mapping[str, Mark], held: Mapping[str, Mark], published: PublishedItems
+    in_l0: Mapping[str, Mark],
+    held: Mapping[str, Mark],
+    published: PublishedItems,
+    spent: Mapping[str, datetime],
+    spent_before: Mapping[str, datetime],
 ) -> dict[str, Mark]:
     """The marks a publish writes on the page: those `in_l0`, and the carry-over, which is
     whatever the page `held` on an item still open that L0 doesn't hold yet. A mark made on a
@@ -236,15 +264,25 @@ def _kept(
 
     - **A tick** on the page or in L0 is written ticked. An item is written unticked again
       only once its latest check-off in L0 says so, which is the collector's reading of a
-      device that unticked it.
+      device that unticked it, or once its tick is spent.
+    - **A spent tick** (`spent`: each item whose latest check-off is one, with when it was
+      captured) is written unticked, whatever the page holds: the tick there is the one this
+      publish takes off. Once the record says a publish took it off (`spent_before`), a tick
+      on the page is a new one, kept as any tick L0 doesn't hold yet. A device that brings the
+      old line back, as a merge may, reads the same as the owner ticking the item again.
     - **A note** on the page is written as the page has it, since it is L0's or newer. With
       none on the page, L0's note is written.
     """
-    kept = dict(in_l0)
+    kept = {
+        item: replace(mark, ticked=mark.ticked and item not in spent)
+        for item, mark in in_l0.items()
+    }
     for item, on_page in held.items():
         if item in published.open:
-            known = in_l0.get(item, Mark())
-            kept[item] = Mark(known.ticked or on_page.ticked, on_page.note or known.note)
+            known = kept.get(item, Mark())
+            taken_off = item in spent and spent_before.get(item) != spent[item]
+            ticked = known.ticked or (on_page.ticked and not taken_off)
+            kept[item] = Mark(ticked, on_page.note or known.note)
     return kept
 
 

@@ -522,6 +522,225 @@ def test_an_item_unticked_on_a_device_is_a_new_version_and_the_page_shows_it_ope
     assert latest_versions(envelopes(data_root)) == envelopes(data_root)[2:]
 
 
+# A tick holds its item's box while its check-off waits for the librarian, and no longer
+
+
+TICKED = "- [x] **Overdue** · Pay"
+OPEN = "- [ ] **Overdue** · Pay"
+"""How the deposit's line starts on the page, ticked and open."""
+NOTE = "    - paid by check\n"
+
+
+def test_a_tick_the_librarian_read_holds_the_box_no_longer_and_the_item_shows_open_with_its_note(
+    data_root: DataRoot, view: ViewConfig, clock: Clock
+):
+    write_wiki(data_root, WIKI)
+    cycle(data_root, clock)
+    on_the_device(view, "Pay the Bellwether", "- [x]", "    - paid by check")
+    next_cycle(data_root, clock)
+    assert TICKED in reading_view(view) and waiting(data_root) == 1
+
+    # The night's run read the check-off and left the loop open: it placed the tick on no
+    # loop, or the owner has since said the tick was wrong and the loop is open again.
+    read_by_the_librarian(data_root, clock)
+    released = next_cycle(data_root, clock)
+
+    assert OPEN in reading_view(view) and TICKED not in reading_view(view)
+    assert NOTE in reading_view(view)
+    assert waiting(data_root) == 0
+    # The owner unticked nothing, so no version says they did.
+    assert released.collected[Source.ACTION_ITEMS] == 0
+    page = the_page(view).read_bytes(), the_page(view).stat().st_mtime_ns
+
+    later = next_cycle(data_root, clock)
+
+    assert later.collected[Source.ACTION_ITEMS] == 0
+    assert later.view is not None and (later.view.written, later.view.removed) == (0, 0)
+    assert (the_page(view).read_bytes(), the_page(view).stat().st_mtime_ns) == page
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")]
+    assert DEPOSIT.id in read_published_items(data_root.published_items).open
+
+
+def spend_the_tick(data_root: DataRoot, view: ViewConfig, clock: Clock) -> None:
+    """The owner ticks the deposit's item with a note, a cycle captures it, a librarian run
+    reads it and leaves the loop open, and the next cycle publishes the item open again."""
+    write_wiki(data_root, WIKI)
+    cycle(data_root, clock)
+    on_the_device(view, "Pay the Bellwether", "- [x]", "    - paid by check")
+    next_cycle(data_root, clock)
+    read_by_the_librarian(data_root, clock)
+    next_cycle(data_root, clock)
+    assert OPEN in reading_view(view) and len(envelopes(data_root)) == 1
+
+
+def test_an_item_ticked_again_after_its_tick_was_spent_is_a_new_version_and_holds_the_box(
+    data_root: DataRoot, view: ViewConfig, clock: Clock
+):
+    spend_the_tick(data_root, view, clock)
+
+    rewrite_on_the_device(view, OPEN, TICKED)
+    again = next_cycle(data_root, clock)
+
+    assert again.collected[Source.ACTION_ITEMS] == 1
+    first, second = envelopes(data_root)
+    assert first.episode_id != second.episode_id and latest_versions([first, second]) == [second]
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")] * 2
+    # The new check-off waits for the librarian, so its tick holds the box through every
+    # later publish.
+    assert TICKED in reading_view(view) and NOTE in reading_view(view)
+    assert waiting(data_root) == 1
+    later = next_cycle(data_root, clock)
+    assert later.collected[Source.ACTION_ITEMS] == 0
+    assert later.view is not None and later.view.written == 0
+    assert TICKED in reading_view(view)
+
+
+def test_a_tick_made_after_the_collection_on_an_item_whose_tick_was_spent_is_kept_and_collected(
+    data_root: DataRoot, view: ViewConfig, clock: Clock
+):
+    spend_the_tick(data_root, view, clock)
+
+    # The owner ticks the item again once the cycle has collected: L0 doesn't hold this tick.
+    kept = next_cycle(data_root, clock, then=lambda: rewrite_on_the_device(view, OPEN, TICKED))
+
+    assert kept.collected[Source.ACTION_ITEMS] == 0
+    assert TICKED in reading_view(view) and NOTE in reading_view(view)
+
+    collected = next_cycle(data_root, clock)
+
+    assert collected.collected[Source.ACTION_ITEMS] == 1
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")] * 2
+    assert TICKED in reading_view(view) and waiting(data_root) == 1
+    assert next_cycle(data_root, clock).collected[Source.ACTION_ITEMS] == 0
+
+
+def both_lines(view: ViewConfig) -> None:
+    """A merge that keeps both sides leaves the item's line twice: the device's, ticked, and
+    the host's, open, each with the note under it."""
+    lines = the_page(view).read_text().splitlines(keepends=True)
+    [at] = [number for number, line in enumerate(lines) if line.startswith(OPEN)]
+    lines[at:at] = ["- [x]" + lines[at][len("- [ ]") :], NOTE]
+    the_page(view).write_text("".join(lines))
+
+
+STALE_TICK_ARRIVES = {
+    "in place of the open line": lambda view: rewrite_on_the_device(view, OPEN, TICKED),
+    "beside the open line": both_lines,
+}
+
+
+@pytest.mark.parametrize("arrives", STALE_TICK_ARRIVES, ids=list(STALE_TICK_ARRIVES))
+def test_a_device_that_brings_a_spent_tick_back_is_one_new_version_and_never_one_each_cycle(
+    data_root: DataRoot, view: ViewConfig, clock: Clock, arrives: str
+):
+    spend_the_tick(data_root, view, clock)
+
+    # A device held the ticked line unsynced when the host wrote it open, and Sync merged the
+    # two. The page can't tell that from the owner ticking the item again.
+    STALE_TICK_ARRIVES[arrives](view)
+    merged = next_cycle(data_root, clock)
+
+    assert merged.collected[Source.ACTION_ITEMS] == 1
+    assert reading_view(view).count("Pay the Bellwether") == 1
+    assert TICKED in reading_view(view) and reading_view(view).count(NOTE) == 1
+    page = the_page(view).read_bytes()
+    for _ in range(3):
+        settled = next_cycle(data_root, clock)
+        assert settled.collected[Source.ACTION_ITEMS] == 0
+        assert settled.view is not None and settled.view.written == 0
+    assert the_page(view).read_bytes() == page
+    assert check_offs(data_root) == [CheckOff(DEPOSIT, ticked=True, note="paid by check")] * 2
+    assert waiting(data_root) == 1
+
+
+def test_a_tick_after_a_spent_one_is_captured_once_while_no_publish_succeeds(
+    data_root: DataRoot, view: ViewConfig, clock: Clock
+):
+    spend_the_tick(data_root, view, clock)
+    # The wiki's filesystem isn't mounted: every publish fails, and the record stays as the
+    # last one left it, saying the item's tick is spent.
+    (data_root.wiki / "index.md").unlink()
+
+    rewrite_on_the_device(view, OPEN, TICKED)
+    outcomes = [next_cycle(data_root, clock) for _ in range(3)]
+
+    assert all(outcome.view and outcome.view.failure for outcome in outcomes)
+    assert [outcome.collected[Source.ACTION_ITEMS] for outcome in outcomes] == [1, 0, 0]
+    assert len(envelopes(data_root)) == 2
+
+
+def test_a_note_changed_under_an_item_whose_tick_was_spent_is_a_version_that_isnt_ticked(
+    data_root: DataRoot, view: ViewConfig, clock: Clock
+):
+    spend_the_tick(data_root, view, clock)
+
+    rewrite_on_the_device(view, "paid by check", "not paid, the check bounced")
+    outcome = next_cycle(data_root, clock)
+
+    assert outcome.collected[Source.ACTION_ITEMS] == 1
+    assert check_offs(data_root)[1:] == [
+        CheckOff(DEPOSIT, ticked=False, note="not paid, the check bounced")
+    ]
+    assert OPEN in reading_view(view) and "    - not paid, the check bounced\n" in reading_view(
+        view
+    )
+    assert next_cycle(data_root, clock).collected[Source.ACTION_ITEMS] == 0
+
+
+def test_a_spent_tick_a_publish_couldnt_take_off_the_page_is_no_new_tick_and_comes_off_later(
+    data_root: DataRoot, view: ViewConfig, clock: Clock
+):
+    write_wiki(data_root, WIKI)
+    cycle(data_root, clock)
+    on_the_device(view, "Pay the Bellwether", "- [x]", "    - paid by check")
+    next_cycle(data_root, clock)
+    read_by_the_librarian(data_root, clock)
+
+    # The folder can't be written: the page still shows the tick the run read.
+    view.folder.chmod(0o500)
+    try:
+        failed = [next_cycle(data_root, clock) for _ in range(2)]
+    finally:
+        view.folder.chmod(0o700)
+
+    assert [outcome.collected[Source.ACTION_ITEMS] for outcome in failed] == [0, 0]
+    assert all(outcome.view and outcome.view.failure for outcome in failed)
+    assert TICKED in reading_view(view)
+
+    published = [next_cycle(data_root, clock) for _ in range(2)]
+
+    assert not any(outcome.failed for outcome in published)
+    assert [outcome.collected[Source.ACTION_ITEMS] for outcome in published] == [0, 0]
+    assert OPEN in reading_view(view) and NOTE in reading_view(view)
+    assert len(envelopes(data_root)) == 1
+
+
+def test_state_kept_before_a_tick_could_be_spent_is_read_and_the_tick_comes_off_all_the_same(
+    data_root: DataRoot, view: ViewConfig, clock: Clock
+):
+    write_wiki(data_root, WIKI)
+    cycle(data_root, clock)
+    on_the_device(view, "Pay the Bellwether", "- [x]", "    - paid by check")
+    next_cycle(data_root, clock)
+    # The record and the collector's state as they were kept before: no spent ticks, and no
+    # time of a capture.
+    record = json.loads(data_root.published_items.read_text())
+    del record["spent"]
+    data_root.published_items.write_text(json.dumps(record))
+    state = data_root.state / "action_items" / "check-offs.json"
+    kept = json.loads(state.read_text())
+    del kept["captured_at"]
+    state.write_text(json.dumps(kept))
+
+    read_by_the_librarian(data_root, clock)
+    outcomes = [next_cycle(data_root, clock) for _ in range(2)]
+
+    assert not any(outcome.failed for outcome in outcomes)
+    assert [outcome.collected[Source.ACTION_ITEMS] for outcome in outcomes] == [0, 0]
+    assert OPEN in reading_view(view) and NOTE in reading_view(view)
+    assert len(envelopes(data_root)) == 1
+
+
 # The status, and what a cycle leaves alone
 
 
@@ -550,6 +769,13 @@ def waiting(data_root: DataRoot) -> int | None:
     return read_status(data_root.status).check_offs.waiting
 
 
+def read_by_the_librarian(data_root: DataRoot, clock: Clock) -> None:
+    """A librarian run took everything captured up to now: the wiki is current through it."""
+    status = read_status(data_root.status)
+    wiki = status.wiki.model_copy(update={"current_through": clock.now})
+    write_status(data_root.status, status.model_copy(update={"wiki": wiki}), at=clock.now)
+
+
 def test_the_status_counts_the_items_whose_check_off_the_librarian_hasnt_read(
     data_root: DataRoot, view: ViewConfig, clock: Clock
 ):
@@ -567,10 +793,7 @@ def test_the_status_counts_the_items_whose_check_off_the_librarian_hasnt_read(
     assert len(envelopes(data_root)) == 3
     assert waiting(data_root) == 2
 
-    # A librarian run took everything captured up to now: the wiki is current through it.
-    status = read_status(data_root.status)
-    wiki = status.wiki.model_copy(update={"current_through": clock.now})
-    write_status(data_root.status, status.model_copy(update={"wiki": wiki}), at=clock.now)
+    read_by_the_librarian(data_root, clock)
     on_the_device(view, "The spare key")
     next_cycle(data_root, clock)
 
