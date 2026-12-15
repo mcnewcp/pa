@@ -329,12 +329,6 @@ DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$DEPLOY_DIR/../.." && pwd)
 # The `pa` the schedules run (capture.sh, nightly.sh): this checkout's venv's (uv sync makes it).
 PA_BIN=${PA_BIN:-$REPO_DIR/.venv/bin/pa}
-# The checkout whose code the schedules' units run: its capture.sh and nightly.sh, and so its
-# venv's `pa`. It's this one, unless PA_JOBS_CHECKOUT names another when install-schedules.sh
-# runs. The units' confinement is rendered from this checkout's schedules/ either way, so a
-# checkout ahead of the one the devbox keeps can install its fence while the jobs keep running
-# the code they ran (#194).
-PA_JOBS_CHECKOUT=${PA_JOBS_CHECKOUT:-$REPO_DIR}
 # The `pa-eval` diagnose.sh runs on the devbox (a wiki's history, the release check): this
 # checkout's venv's too.
 PA_EVAL_BIN=${PA_EVAL_BIN:-$REPO_DIR/.venv/bin/pa-eval}
@@ -789,15 +783,15 @@ vault_view_grant() {
 }
 
 # render_schedule_unit NAME prints the schedule's unit NAME (one of PA_SCHEDULE_UNITS, from
-# schedules/), for the devbox user, over the instance's data root, running the jobs' checkout
-# (PA_JOBS_CHECKOUT: this one, unless another is named). A service's @VAULT_VIEW@ line becomes
+# schedules/), for the devbox user, over the instance's data root, running this checkout. A
+# service's @VAULT_VIEW@ line becomes
 # the grant of the view's folder (vault_view_grant), or goes with no view.
 render_schedule_unit() {
   local mount_unit grant line
   [[ " ${PA_SCHEDULE_UNITS[*]} " == *" $1 "* ]] || die "no schedule unit $1"
   mount_unit=$(backup_mount_unit_name)
   grant=$(vault_view_grant) || exit 1
-  sed -e "s|@USER@|$USER|g" -e "s|@DEPLOY@|$PA_JOBS_CHECKOUT/deploy/home|g" \
+  sed -e "s|@USER@|$USER|g" -e "s|@DEPLOY@|$DEPLOY_DIR|g" \
     -e "s|@DATA@|$PA_DATA_ROOT|g" -e "s|@BACKUP_MOUNT_UNIT@|${mount_unit//\\/\\\\}|g" \
     -e "s|@BACKUP_REPOSITORY@|$PA_BACKUP_REPOSITORY|g" -e "s|@RESTIC_CACHE@|$PA_RESTIC_CACHE|g" \
     -e "s|@NIGHTLY_AT@|$PA_NIGHTLY_AT|g" "$DEPLOY_DIR/schedules/$1" |

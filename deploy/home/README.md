@@ -225,8 +225,6 @@ The counts are the episodes in L0 that occurred since the window start (with the
 
 Once the go-live backfill is replayed and the wiki seeded, the PA runs on its own, on two timers on the devbox (`setup-wizard.sh --schedules`, or `install-schedules.sh --enable`). They're system units, in `schedules/`, run as the devbox user with the code of the checkout they were installed from (its venv's `pa`, which `uv sync` makes), so install them from the checkout the devbox keeps, and run `install-schedules.sh` again after an update that changes them, and after naming, renaming or unsetting the view's folder ([The view's folder and the fence](#the-views-folder-and-the-fence)).
 
-To install the units of a checkout that is ahead of the one the devbox keeps, without changing the code the jobs run, name the kept checkout: `PA_JOBS_CHECKOUT=/path/to/kept/checkout deploy/home/install-schedules.sh`, run from the newer checkout. The units' confinement is rendered from the checkout the script runs in, and they run `capture.sh`, `nightly.sh` and the venv's `pa` of the one named.
-
 | Timer | When | Runs |
 |---|---|---|
 | `pa-capture.timer` | Every 15 minutes, on the quarter hour | `pa-capture.service` → `capture.sh` → `pa capture`: each configured source collected into the inbox, ingest, and each watermark published once its payloads have landed |
@@ -512,7 +510,7 @@ The wiki view (v0.14.2, [ADR-0011](../../docs/adr/0011-wiki-view-in-the-owners-v
 
 ### Moving the view into the vault
 
-`setup-wizard.sh --view` moves the wiki view into the owner's vault (#206). The owner runs it on the devbox, in a terminal (in tmux, so a dropped connection doesn't end it half-way), from the checkout the jobs run, with no `PA_JOBS_CHECKOUT`, and with Obsidian open on the phone and the Mac. It starts only from a pull-only copy whose Sync unit runs, with the wiki seeded, and asks before it changes anything. It prints counts, times, and yes or no: never a name or a line of a note, the folder's own name, or the client's configuration. The move and the way back hold one lock while they run (`~/.local/state/pa/vault-view.lock`), so a second of either, in another terminal, is refused with nothing changed.
+`setup-wizard.sh --view` moves the wiki view into the owner's vault (#206). The owner runs it on the devbox, in a terminal (in tmux, so a dropped connection doesn't end it half-way), from the checkout the jobs run, and with Obsidian open on the phone and the Mac. It starts only from a pull-only copy whose Sync unit runs, with the wiki seeded, and asks before it changes anything. It prints counts, times, and yes or no: never a name or a line of a note, the folder's own name, or the client's configuration. The move and the way back hold one lock while they run (`~/.local/state/pa/vault-view.lock`), so a second of either, in another terminal, is refused with nothing changed.
 
 Its order is the [two-way spike](#the-two-way-spike)'s, and is safe wherever it stops. Run again, it carries on and skips what is done:
 

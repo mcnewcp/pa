@@ -1845,8 +1845,7 @@ jobs_run() {
 # the units from this checkout, for this checkout's code: run from another, it would change the
 # code the live jobs run.
 jobs_run_this_checkout() {
-  [[ $PA_JOBS_CHECKOUT == "$REPO_DIR" &&
-    $(jobs_run) == "ExecStart=$DEPLOY_DIR/capture.sh"$'\n'"ExecStart=$DEPLOY_DIR/nightly.sh" ]]
+  [[ $(jobs_run) == "ExecStart=$DEPLOY_DIR/capture.sh"$'\n'"ExecStart=$DEPLOY_DIR/nightly.sh" ]]
 }
 # units_as_rendered: the schedules' units as installed are what this checkout renders now, the
 # view's folder granted or not as vault.env says.
@@ -2096,7 +2095,7 @@ client_at_its_pins ||
   stop "the view is of the real data root's wiki, which the jobs keep, not $PA_DATA_ROOT's: unset PA_DATA_ROOT"
 [[ -d $PA_WIKI_GIT ]] || stop "the wiki isn't seeded yet: there is nothing to publish"
 jobs_run_this_checkout ||
-  stop "the capture and nightly units aren't installed to run this checkout ($REPO_DIR): run the wizard from the checkout the jobs run, with no PA_JOBS_CHECKOUT"
+  stop "the capture and nightly units aren't installed to run this checkout ($REPO_DIR): run the wizard from the checkout the jobs run"
 VIEW=$(vault_view 2>/dev/null) ||
   stop "PA_VAULT_VIEW in $PA_VAULT_ENV names a folder that won't do: take the line out, or go back (setup-wizard.sh --view-back)"
 read -r mode conflicts < <(client_setup) || stop "no sync is set up for the copy (setup-wizard.sh --vault)"
@@ -2417,7 +2416,7 @@ local mode view folder left state files
 # ── WB1 ───────────────────────────────────────────────────────────────────
 stage "Back to pull-only"
 jobs_run_this_checkout ||
-  stop "the capture and nightly units aren't installed to run this checkout ($REPO_DIR): go back from the checkout the jobs run, with no PA_JOBS_CHECKOUT"
+  stop "the capture and nightly units aren't installed to run this checkout ($REPO_DIR): go back from the checkout the jobs run"
 view=$(vault_view 2>/dev/null) ||
   stop "PA_VAULT_VIEW in $PA_VAULT_ENV names a folder that won't do: going back from it is by hand"
 read -r mode _ < <(client_setup) || stop "no sync is set up for the copy (setup-wizard.sh --vault)"

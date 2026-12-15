@@ -183,33 +183,6 @@ def test_the_jobs_run_as_the_devbox_user_from_this_checkout(home: Path):
     assert nightly["ExecStart"] == [str(DEPLOY / "nightly.sh")]
 
 
-def a_checkout(tmp_path: Path) -> Path:
-    """Another checkout, as the devbox keeps one: its jobs' scripts and its venv's `pa`."""
-    checkout = tmp_path / "kept-checkout"
-    for script in ("deploy/home/capture.sh", "deploy/home/nightly.sh", ".venv/bin/pa"):
-        (checkout / script).parent.mkdir(parents=True, exist_ok=True)
-        executable(checkout / script, "#!/bin/sh\n")
-    return checkout
-
-
-@pytest.mark.parametrize("service", ["pa-capture.service", "pa-nightly.service"])
-def test_the_jobs_can_run_another_checkouts_code_under_this_ones_confinement(
-    tmp_path: Path, home: Path, service: str
-):
-    """PA_JOBS_CHECKOUT (#194): a checkout ahead of the one the devbox keeps installs its fence,
-    and the jobs keep running the code they ran."""
-    checkout = a_checkout(tmp_path)
-    name_a_view(home, "Wiki")
-    here = rendered(service, home)
-
-    there = lib(f"render_schedule_unit {service}", home, {"PA_JOBS_CHECKOUT": str(checkout)})
-
-    script = service.removeprefix("pa-").removesuffix(".service") + ".sh"
-    assert f"ExecStart={checkout}/deploy/home/{script}\n" in there
-    assert there == here.replace(str(DEPLOY), f"{checkout}/deploy/home")
-    assert str(DEPLOY) not in there
-
-
 # Confinement
 
 
@@ -863,29 +836,6 @@ def test_installing_needs_the_checkouts_venv(installer: Any, instance: dict[str,
     assert result.returncode == 1
     assert "run uv sync" in result.stderr
     assert installer.of("sudo") == []
-
-
-def test_installing_for_another_checkout_needs_that_checkouts_scripts_and_venv(
-    installer: Any, instance: dict[str, str], tmp_path: Path
-):
-    """The jobs run its `pa`, whatever this checkout's is."""
-    checkout = a_checkout(tmp_path)
-
-    whole = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
-    (checkout / ".venv" / "bin" / "pa").unlink()
-    no_venv = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
-    (checkout / "deploy" / "home" / "nightly.sh").unlink()
-    no_script = install(installer, {**instance, "PA_JOBS_CHECKOUT": str(checkout)})
-    relative = install(installer, {**instance, "PA_JOBS_CHECKOUT": "."})
-
-    assert whole.returncode == 0, whole.stderr
-    assert f"the jobs run {checkout}'s code" in whole.stderr
-    assert no_venv.returncode == 1
-    assert f"run uv sync in {checkout}" in no_venv.stderr
-    assert no_script.returncode == 1
-    assert "nightly.sh" in no_script.stderr
-    assert relative.returncode == 1
-    assert "PA_JOBS_CHECKOUT" in relative.stderr
 
 
 # Checking them
