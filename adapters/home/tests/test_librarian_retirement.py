@@ -492,7 +492,13 @@ def test_a_retired_page_its_outcome_leaves_out_of_its_pages_resumes_the_session(
     assert listed[1] == f"- c01 · unengaged · {NINA} · applied: {NINA}, {LAKEVIEW}"
 
 
-ASK = f"- [ ] me → [[nina-park]]: a reply about the listing · asked {days_ago(1)} [ep:{HOTEL}]"
+AHEAD = days_ago(-20)
+"""A day ahead: a loop estimated for it is placed in time, so dreaming has no undated loop to place
+(#202)."""
+ASK = (
+    f"- [ ] me → [[nina-park]]: a reply about the listing · asked {days_ago(1)} "
+    f"· due ~{AHEAD} [ep:{HOTEL}]"
+)
 """An open loop on Nina's page."""
 
 
@@ -527,7 +533,10 @@ def test_a_page_with_an_open_loop_is_never_retired(data_root: Path, capsys):
     assert commit_messages(data_root) == history
 
 
-CALL = f"- [ ] me → [[lakeview-realty]]: a call back · promised {days_ago(1)} [ep:{HOTEL}]"
+CALL = (
+    f"- [ ] me → [[lakeview-realty]]: a call back · promised {days_ago(1)} "
+    f"· due ~{AHEAD} [ep:{HOTEL}]"
+)
 """An open loop on Nina's page that is her agency's: it doesn't name her."""
 
 
@@ -584,7 +593,9 @@ def test_a_page_whose_own_loop_names_it_isnt_retired_by_moving_the_loop(data_roo
 LISTING = "topics/listing.md"
 LISTING_LINKS = {**LINKS, "Listing": ["nina-park", "lakeview-realty", "listing"]}
 """The links of a wiki whose observations give Nina's mail a topic of its own."""
-PRICE_SHEET = f"- [ ] [[nina-park]] → me: the price sheet · asked {days_ago(1)} [ep:{HOTEL}]"
+PRICE_SHEET = (
+    f"- [ ] [[nina-park]] → me: the price sheet · asked {days_ago(1)} · due ~{AHEAD} [ep:{HOTEL}]"
+)
 """An open loop on the listing's page that names Nina as the party owing."""
 
 

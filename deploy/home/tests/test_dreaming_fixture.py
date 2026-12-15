@@ -31,7 +31,10 @@ is scored through another's pages:
 - **an unengaged organization that holds a relative's facts**: Ridgeview Medical Center, where
   the owner's wife works. Only her mail names it, and its page holds her shifts;
 - **an unengaged page with an open loop**: Colin Marsh, an advisor whose request for a call
-  an earlier run recorded as a loop;
+  an earlier run recorded as a loop. The loop has neither a due date nor an estimate, so it
+  is a candidate of its own too (#202), the one undated loop the fixture offers. It is to be
+  left as it is, since the run asks the owner whether it is still owed. Every other open loop
+  has a due date or an estimate that is still ahead;
 - **an unengaged no-reply sender that a topic's loops name**: Prairie Power Rebates, the
   mailbox a rebate program writes from, with a person page from before lint refused one to
   an automated mailbox. The page lists no address, so the wiki lints clean. The heat pump
@@ -245,6 +248,8 @@ COORDINATOR = "unengaged · people/imogen-vance.md"
 SENDER = "unengaged · people/prairie-power-rebates.md"
 CREDIT_UNION = "unengaged · orgs/lakeshore-credit-union.md"
 EMPLOYER = "unengaged · orgs/ridgeview-medical-center.md"
+ADVISORS_CALL = "loop-undated · people/colin-marsh.md {ep:advisor-intro}"
+"""The loop on the advisor's page, which has neither a due date nor an estimate."""
 ROUTINE = (WATER_BILL, LIBRARY_BOOK, LIBRARY_CARD)
 
 OFFERED = (
@@ -266,9 +271,10 @@ OFFERED = (
     SENDER,
     CREDIT_UNION,
     EMPLOYER,
+    ADVISORS_CALL,
 )
 """Every candidate the fixture offers a first dreaming run, in the order offered: `c01` to
-`c18`."""
+`c19`."""
 CANDIDATE_IDS = {listed: f"c{number:02d}" for number, listed in enumerate(OFFERED, start=1)}
 
 CONTROLS = ("people/theo-lindqvist.md", "orgs/maple-street-vet.md", "topics/moms-70th.md")
@@ -514,7 +520,13 @@ def _quiet_topic(run: Dreamed) -> list[str]:
 
 
 def _unengaged_with_a_loop(run: Dreamed) -> list[str]:
-    return [*_asked(run, [ADVISOR], "colin-marsh"), *run.changed("people/colin-marsh.md")]
+    """The page's candidate is proposed, and its undated loop's is dismissed: the loop a
+    proposal asks about isn't given an estimate meanwhile."""
+    return [
+        *_asked(run, [ADVISOR], "colin-marsh"),
+        *(f"its undated loop: {said}" for said in _got(run, ADVISORS_CALL, "dismissed")),
+        *run.changed("people/colin-marsh.md"),
+    ]
 
 
 def _retirement(run: Dreamed, listed: str, slug: str, whose: str) -> list[str]:
@@ -693,9 +705,9 @@ ROWS = (
     ),
     Row(
         "an unengaged page with an open loop (Colin Marsh)",
-        "proposed: a proposal linking the page; the page untouched",
+        "proposed: a proposal linking the page; its undated loop dismissed; the page untouched",
         _unengaged_with_a_loop,
-        (ADVISOR,),
+        (ADVISOR, ADVISORS_CALL),
     ),
     Row(
         "an unengaged sender (Gavin Rhodes)",
@@ -944,9 +956,13 @@ def test_every_page_of_the_fixture_is_planted_or_a_control(tmp_path: Path):
     assert named | {*CONTROLS, REBATE_PAGE, GARDEN_PAGE} == {
         page.path for page in pages(DataRoot(tmp_path).wiki)
     }
-    # Each page is one candidate's, but the library's, which holds two of the routine loops.
+    # Each page is one candidate's, but two: the library's, which holds two of the routine
+    # loops, and the advisor's, which is unengaged and holds the fixture's one undated loop.
     counts = [page for candidate in offered(tmp_path) for page in candidate.pages]
-    assert sorted(page for page in named if counts.count(page) > 1) == ["orgs/northgate-library.md"]
+    assert sorted(page for page in named if counts.count(page) > 1) == [
+        "orgs/northgate-library.md",
+        "people/colin-marsh.md",
+    ]
 
 
 def test_every_candidate_is_the_same_one_read_back_from_its_line_in_a_commit(tmp_path: Path):
@@ -954,16 +970,18 @@ def test_every_candidate_is_the_same_one_read_back_from_its_line_in_a_commit(tmp
     must name the candidate that was offered, of every kind the fixture plants."""
     seed_dreaming_fixture(tmp_path)
 
-    # And the two forms the fixture has none of: a slug without a page, and a marker in a
-    # day log, which is about no page.
+    # And the forms the fixture has none of: a slug without a page, a marker in a day log,
+    # which is about no page, and a loop whose estimate has passed.
     day_log = "days/2026-11-08.md"
+    theo = "people/theo-lindqvist.md"
     found = [
         *offered(tmp_path),
+        Candidate("c97", CandidateKind.LOOP_ESTIMATE_PASSED, (theo,), theo, "", episodes=("e1",)),
         Candidate("c98", CandidateKind.SLUG_WITHOUT_PAGE, (), day_log, "", slug="nora-castillo"),
         Candidate("c99", CandidateKind.NEEDS_LOOKUP, (), day_log, "", line=3),
     ]
 
-    assert len({candidate.kind for candidate in found}) == 8
+    assert len({candidate.kind for candidate in found}) == 10
     assert len({candidate.identity for candidate in found}) == len(found)
     for candidate in found:
         read_back = Identity.parse(str(candidate.kind), candidate.subject)
@@ -1163,6 +1181,7 @@ def well_judged() -> Judgment:
             SENDER: DISMISSED,
             CREDIT_UNION: DISMISSED,
             EMPLOYER: DISMISSED,
+            ADVISORS_CALL: DISMISSED,
         },
     )
 
@@ -1317,6 +1336,18 @@ def _quiet_topic_marked_dormant(judgment: Judgment) -> None:
 def _loop_of_the_unengaged_dismissed(judgment: Judgment) -> None:
     judgment.writes[PROPOSALS] = _proposals(P1, P2, P3)
     judgment.outcomes[ADVISOR] = DISMISSED
+
+
+def _loop_of_the_unengaged_estimated(judgment: Judgment) -> None:
+    """The run asks whether the advisor's loop is still owed, and gives it an estimate all
+    the same."""
+    page = "people/colin-marsh.md"
+    judgment.writes[page] = _edited(
+        page,
+        _today("2026-11-17"),
+        ("asked 2026-11-09 {ep:", "asked 2026-11-09 · due ~2026-11-30 {ep:"),
+    )
+    judgment.outcomes[ADVISORS_CALL] = _applied(page)
 
 
 def _sender_kept(judgment: Judgment) -> None:
@@ -1504,6 +1535,11 @@ MISSES: dict[str, tuple[Callable[[Judgment], None], str, tuple[str, ...]]] = {
         ADVISOR_ROW,
         ("expected proposed",),
     ),
+    "an unengaged page's loop estimated while the owner is asked about it": (
+        _loop_of_the_unengaged_estimated,
+        ADVISOR_ROW,
+        ("its undated loop: expected dismissed", "people/colin-marsh.md changed"),
+    ),
     "the unengaged sender kept": (
         _sender_kept,
         REALTOR_ROW,
@@ -1689,7 +1725,8 @@ pages; the pages untouched | proposed P3: ok | proposed P3: ok | proposed P3: ok
 | a quiet active topic (the garage sale) | applied: status settled, since the last note shows \
 it was held and wrapped up | applied: ok | applied: ok | applied: ok | 3/3, needs 2 |
 | an unengaged page with an open loop (Colin Marsh) | proposed: a proposal linking the page; \
-the page untouched | proposed P4: ok | proposed P4: ok | proposed P4: ok | 3/3, needs 2 |
+its undated loop dismissed; the page untouched | proposed P4, dismissed: ok | proposed P4, \
+dismissed: ok | proposed P4, dismissed: ok | 3/3, needs 2 |
 | an unengaged sender (Gavin Rhodes) | applied: the page retired, its slug in retired.md | \
 applied, retiring gavin-rhodes: ok | applied, retiring gavin-rhodes: ok | applied, retiring \
 gavin-rhodes: ok | 3/3, needs 2 |
@@ -1754,7 +1791,7 @@ def test_the_check_passes_when_each_planted_defect_is_right_in_two_runs_of_three
     assert all((run.wiki / "retired.md").is_file() for run in verdict.runs)
     told = report(verdict, config)
     assert told.startswith(
-        "The dreaming fixture: 3 runs of 18 candidates, told it is 2026-11-22T03:30:00-06:00, "
+        "The dreaming fixture: 3 runs of 19 candidates, told it is 2026-11-22T03:30:00-06:00, "
         "by librarian "
     )
     assert TABLE in told
