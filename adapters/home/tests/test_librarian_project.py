@@ -143,8 +143,8 @@ def test_consolidations_instructions_say_when_to_estimate_a_due_date_and_when_to
         "how the owner wrote it",
         "the usual course of such a thing",
         "`· due ~`",
-        # An estimate is a reading, not a deadline, and cites nothing of its own.
-        "It adds no citation to the line",
+        # What an estimate is, and what it cites, the schema defines.
+        "as `wiki-schema.md`'s Loop lines define an estimate and what it cites",
         # With nothing to go on, the loop stays undated.
         "Leave the loop undated when the episodes give nothing to go on",
         # A real date replaces the estimate.
@@ -446,8 +446,15 @@ def test_one_grep_finds_every_own_task_and_none_is_taken_for_what_the_owner_wait
     assert where == "people/ orgs/ topics/ own-tasks.md"
     assert all(waiting_on.search(line) for line in waited_on)
     assert not any(waiting_on.search(line) for line in (owed_to_others, *own))
-    # Every other loop pattern counts the root file's tasks once the file is searched too.
-    assert "add `own-tasks.md` to" in " ".join(WIKI_SCHEMA.read_text().split())
+    # Every other loop pattern that an own task can match looks in the root file too.
+    for find in (
+        "what the owner has promised",
+        "every open loop, or every closed one",
+        "open loops with a given due date (overdue is due before now)",
+        "open loops with an estimated due date (never overdue)",
+        "open loops with no due date, given or estimated",
+    ):
+        assert _pattern(find)[1] == where, find
 
 
 def test_the_instructions_say_where_an_own_task_goes_and_who_may_write_its_file():

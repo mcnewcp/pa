@@ -203,11 +203,11 @@ and the identity table, and may give lint warnings and the batch's check-offs.
      the due date and the promise's citation to that loop rather than opening another.
    - Write `· due` only for a date that was given, or that follows from one. When you open a
      loop that has no given date, estimate one if the episodes support it, and write it
-     `· due ~`: your reading of when the thing will need doing. What supports an estimate is
-     an event the thing must come before (a trip, a visit, a hearing), a season it belongs
-     to, how the owner wrote it ("soon", "this winter", "sometime next year"), or the usual
-     course of such a thing (a renewal ahead of its expiry, a thank-you within days). An
-     estimate is a reading, never a deadline. It adds no citation to the line.
+     `· due ~`, as `wiki-schema.md`'s Loop lines define an estimate and what it cites. What
+     supports an estimate is an event the thing must come before (a trip, a visit, a
+     hearing), a season it belongs to, how the owner wrote it ("soon", "this winter",
+     "sometime next year"), or the usual course of such a thing (a renewal ahead of its
+     expiry, a thank-you within days).
    - An estimate is a day still ahead when you write it: today or later, never a day that
      has already gone. When the reading puts the day in the past (a thank-you due within
      days of a gift that came two weeks ago), the thing is still owed, so write the soonest

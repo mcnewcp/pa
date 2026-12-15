@@ -322,10 +322,12 @@ def test_with_a_wiki_the_owners_plate_holds_every_loop_they_owe_own_tasks_among_
     assert f'the open-loop pattern `wiki-schema.md` gives for "{find}"' in step
     for pattern in searches[find][0].split(", "):
         assert pattern.strip("`") not in section, "the schema's pattern was copied"
-    # Where the wiki keeps the loops, the root file of own tasks included.
-    _, where = searches["every own task, open or closed"]
-    for place in where.strip("`").split():
-        assert f"`{place}`" in step, place
+    # Where the wiki keeps the loops, the root file of own tasks included: the schema names
+    # every place, and the step looks in each.
+    assert "in every place it names" in step
+    _, own_tasks_are = searches["every own task, open or closed"]
+    _, looked_in = searches[find]
+    assert set(own_tasks_are.strip("`").split()) <= set(looked_in.strip("`").split())
     # Which of them the owner owes, and that own tasks count.
     assert "weigh every loop the owner owes: each whose first party is `me`" in step
     assert "Own tasks count among them" in step

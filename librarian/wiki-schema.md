@@ -311,20 +311,19 @@ writes.
 ## Searching the wiki
 
 Every format above is one line, so one grep finds it. Patterns are extended regular
-expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root. Loop lines are on
-pages and, for own tasks with no topic, in `own-tasks.md`: add `own-tasks.md` to where a loop
-pattern looks, to count those too.
+expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root, in the places
+"Where" names.
 
 | To find | Pattern | Where |
 |---|---|---|
 | what the owner is waiting on | `^- \[ \] \[\[[^]]*\]\] → me: ` | `people/ orgs/ topics/` |
-| what the owner has promised | `^- \[ \] me → .*· promised ` | `people/ orgs/ topics/` |
+| what the owner has promised | `^- \[ \] me → .*· promised ` | `people/ orgs/ topics/ own-tasks.md` |
 | every own task, open or closed | `^- \[[ x]\] me → me: ` | `people/ orgs/ topics/ own-tasks.md` |
-| waits nobody promised in words | `^- \[ \] .*\(implied\) · ` | `people/ orgs/ topics/` |
-| every open loop, or every closed one | `^- \[ \] `, `^- \[x\] ` | `people/ orgs/ topics/` |
-| open loops with a given due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/` |
-| open loops with an estimated due date (never overdue) | `^- \[ \] .*· due ~[0-9-]{10} ` | `people/ orgs/ topics/` |
-| open loops with no due date, given or estimated | `^- \[ \] .*ed [0-9-]{10} \[ep:` | `people/ orgs/ topics/` |
+| waits nobody promised in words | `^- \[ \] .*\(implied\) · ` | `people/ orgs/ topics/ own-tasks.md` |
+| every open loop, or every closed one | `^- \[ \] `, `^- \[x\] ` | `people/ orgs/ topics/ own-tasks.md` |
+| open loops with a given due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/ own-tasks.md` |
+| open loops with an estimated due date (never overdue) | `^- \[ \] .*· due ~[0-9-]{10} ` | `people/ orgs/ topics/ own-tasks.md` |
+| open loops with no due date, given or estimated | `^- \[ \] .*ed [0-9-]{10} \[ep:` | `people/ orgs/ topics/ own-tasks.md` |
 | decisions still only proposed | `^- [0-9-]{10} · [^:]+: proposed ` | `topics/` |
 | what the librarian is waiting on the owner for | `^- \[ \] P[0-9]+ · ` | `proposals.md` |
 | what the owner has answered, and how | `^- \[x\] P[0-9]+ · ` | `proposals-answered.md` |
