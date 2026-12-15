@@ -954,7 +954,7 @@ def test_the_copy_is_levelled_and_the_fence_proved_before_it_goes_two_way(devbox
     sudo = devbox.sudo_calls()
     stopped = sudo.index("systemctl stop pa-vault-sync.service")
     probed = sudo.index("systemctl start pa-view-fenced.service")
-    started = sudo.index("systemctl restart pa-vault-sync.service")
+    started = sudo.index("systemctl start pa-vault-sync.service")
     assert stopped < probed < started
     said = run.said
     stages = [
@@ -1044,7 +1044,7 @@ def nothing_changed(devbox: Devbox) -> bool:
         ("Alma[nac]", "holds a character a link can't"),
         ("Alma$nac", "holds a $ or a backquote, which vault.env can't carry"),
         ("Stand-in folder", "is already in the copy, and isn't empty (1 files)"),
-        ("stand-in folder", "differs only by case from something the copy holds"),
+        ("stand-in folder", "differs only by case, or by how its letters are encoded"),
         ("Stand-in folder/stand-in-page.md", "is already in the copy, and isn't a folder"),
     ],
 )
@@ -1075,13 +1075,71 @@ def test_a_folder_that_wont_do_is_refused_before_anything_changes(
         assert kept_out not in run.said
 
 
-def test_a_folder_already_there_and_empty_will_do(devbox: Devbox):
+def test_a_folder_already_there_is_refused_even_empty(devbox: Devbox):
+    """An empty folder the owner made is theirs all the same: going back would have them delete
+    it on their devices."""
     devbox.view.mkdir()
 
-    run = the_move(devbox)
+    run = Run(devbox)
+    play(run, the_owner(), to="name the folder")
+    status = run.ends()
 
-    assert run.status == 0, run.said
-    assert devbox.has_moved()
+    assert status == 1
+    assert "that folder is already in the copy, as an empty folder" in run.said
+    assert nothing_changed(devbox)
+    assert devbox.view.is_dir()
+
+
+# The same name to the Mac's filesystem: é as one character, and as e and an accent.
+COMPOSED, DECOMPOSED = "Café", "Café"
+
+
+def test_a_folder_that_differs_only_by_how_its_letters_are_encoded_is_refused(devbox: Devbox):
+    (devbox.vault / DECOMPOSED).mkdir()
+    (devbox.vault / DECOMPOSED / "stand-in-page.md").write_text("a stand-in line\n")
+    steps = the_owner()
+    steps["name the folder"].reply = COMPOSED
+
+    run = Run(devbox)
+    play(run, steps, to="name the folder")
+    status = run.ends()
+
+    assert status == 1
+    assert "differs only by case, or by how its letters are encoded" in run.said
+    assert nothing_changed(devbox)
+
+
+def test_a_folder_in_the_daily_notes_folder_as_the_mac_compares_names_is_refused(
+    devbox: Devbox,
+):
+    daily = devbox.vault / DECOMPOSED
+    (devbox.vault / "Daily").rename(daily)
+    devbox.vault_env.write_text(
+        devbox.vault_env.read_text().replace('"Daily"', f'"{DECOMPOSED}"')
+    )
+    steps = the_owner()
+    steps["name the folder"].reply = f"{COMPOSED.lower()}/{VIEW}"
+
+    run = Run(devbox)
+    play(run, steps, to="name the folder")
+    status = run.ends()
+
+    assert status == 1
+    assert "that folder is the daily-notes folder, holds it, or is in it" in run.said
+    assert not (daily / VIEW).exists()
+
+
+def test_the_stage_starts_only_once_vault_env_names_the_daily_notes_folder(devbox: Devbox):
+    """Without it the stage couldn't tell a folder in the daily-notes folder from any other."""
+    devbox.vault_env.write_text(f'PA_VAULT_DIR="{devbox.vault}"\n')
+
+    run = Run(devbox)
+    status = run.ends()
+
+    assert status == 1
+    assert "names no daily-notes folder" in run.said
+    assert devbox.sudo_calls() == []
+    assert not devbox.state_dir.exists()
 
 
 def test_a_folder_in_a_folder_with_a_space_in_its_name_is_fenced_and_published_as_one_path(
@@ -1129,6 +1187,43 @@ def test_the_stage_says_what_the_first_two_way_pass_can_do_before_it_asks(devbox
         "a change made in the copy by hand, outside the PA's units, reaches your devices" in opening
     )
     assert f"{WIZARD} --view-back" in opening
+
+
+def installed(devbox: Devbox, name: str) -> Path:
+    return devbox.home / ".local" / "share" / "pa" / "vault-sync" / name
+
+
+@pytest.mark.parametrize(
+    ("unpinned", "env"),
+    [
+        (lambda devbox: None, {"STAND_IN_NODE_VERSION": "20.0.0"}),
+        (lambda devbox: None, {"STAND_IN_CLIENT_VERSION": "0.0.13"}),
+        (lambda devbox: installed(devbox, "package-lock.json").write_text("{}\n"), {}),
+        (lambda devbox: installed(devbox, "bin/pa-vault-sync").write_text("#!/bin/sh\n"), {}),
+    ],
+    ids=["another Node", "another client", "another lockfile", "another runner"],
+)
+def test_the_stage_starts_only_with_the_client_at_its_pins(
+    devbox: Devbox, unpinned: Callable[[Devbox], object], env: dict[str, str]
+):
+    """The client levels the copy and makes the first two-way pass: the same client, at the
+    checkout's pins, from start to end. install-vault-sync.sh would install another between."""
+    unpinned(devbox)
+
+    run = Run(devbox, **env)
+    status = run.ends()
+
+    assert status == 1
+    assert "isn't as this checkout pins it: run install-vault-sync.sh" in run.said
+    assert devbox.sudo_calls() == []
+    assert not devbox.state_dir.exists()
+
+
+def test_nothing_is_installed_between_levelling_and_the_first_two_way_pass(devbox: Devbox):
+    run = the_move(devbox)
+
+    assert run.status == 0, run.said
+    assert "install-vault-sync.sh" not in run.said
 
 
 def another_checkouts_units(devbox: Devbox) -> None:

@@ -1310,6 +1310,7 @@ VIEW=""
 read -r -d '' VIEW_PY <<'PY' || true
 import os
 import sys
+import unicodedata
 
 action, vault, view = sys.argv[1:4]
 folder = os.path.join(vault, view) if view else None
@@ -1352,11 +1353,18 @@ def compared(before, after):
     )
 
 
+def as_the_mac_compares(name):
+    """A name as the Mac's filesystem compares it: without case, and with é one character
+    whether it's written as one or as e and an accent."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def taken():
     """What the copy holds where the view's folder would go, as a word and a count of files:
     `free`; `empty`, a folder with nothing in it; `holds`, a folder with something in it;
-    `case`, something whose name differs from the folder's only by case, which the Mac's
-    filesystem takes for the same; `not-a-folder`, a file or a link."""
+    `case`, something whose name differs from the folder's only by case or by how its letters
+    are encoded, which the Mac's filesystem takes for the same; `not-a-folder`, a file or a
+    link."""
     at = vault
     for part in view.split("/"):
         try:
@@ -1365,7 +1373,7 @@ def taken():
             print("not-a-folder 0")
             return
         if part not in names:
-            clash = part.casefold() in (name.casefold() for name in names)
+            clash = as_the_mac_compares(part) in map(as_the_mac_compares, names)
             print("case 0" if clash else "free 0")
             return
         at = os.path.join(at, part)
@@ -1379,9 +1387,18 @@ def taken():
     print("empty 0" if files + folders == 0 else f"holds {files}")
 
 
-{"outside": outside, "counted": counted, "compared": compared, "taken": taken}[action](
-    *sys.argv[4:]
-)
+def compares_as(name):
+    """NAME as the Mac's filesystem compares it."""
+    print(as_the_mac_compares(name), end="")
+
+
+{
+    "outside": outside,
+    "counted": counted,
+    "compared": compared,
+    "taken": taken,
+    "compares-as": compares_as,
+}[action](*sys.argv[4:])
 PY
 
 view_py() { python3 -I -c "$VIEW_PY" "$1" "$PA_VAULT" "$VIEW" "${@:2}"; }
@@ -1501,6 +1518,19 @@ client_set() {
 
 sync_running() { systemctl is-active --quiet "$PA_VAULT_SYNC_UNIT"; }
 
+# client_at_its_pins: the client, its Node, its packages, the runner and the Sync unit are
+# installed as this checkout pins them, so install-vault-sync.sh would install none of them again
+# (as check-vault-sync.sh checks the first two).
+client_at_its_pins() {
+  local node=$PA_VAULT_SYNC_DIR/node/bin/node
+  local client=$PA_VAULT_SYNC_DIR/node_modules/obsidian-headless/cli.js
+  [[ $("$node" --version 2>/dev/null || true) == "v$PA_NODE_VERSION" &&
+    $("$node" "$client" --version 2>/dev/null || true) == "$PA_VAULT_SYNC_VERSION" ]] &&
+    cmp -s "$DEPLOY_DIR/vault-sync/package-lock.json" "$PA_VAULT_SYNC_DIR/package-lock.json" &&
+    cmp -s "$DEPLOY_DIR/vault-sync/pa-vault-sync" "$PA_VAULT_SYNC_DIR/bin/pa-vault-sync" &&
+    cmp -s <(render_vault_sync_unit) "$PA_SYSTEMD_DIR/$PA_VAULT_SYNC_UNIT"
+}
+
 # mirror_pass runs the client once over the copy, with the Sync unit stopped and the client set
 # to mirror-remote. In that mode (the client's `_sync`, 0.0.14) it restores what the server
 # holds and the copy lacks, removes what only the copy holds, reverts what differs, and returns
@@ -1616,13 +1646,15 @@ view_folder_problem() {
     return
   fi
   problem=$(vault_view_problem "$name" "$daily")
-  [[ -n $problem ]] || problem=$(vault_view_problem "${name,,}" "${daily,,}")
+  [[ -n $problem ]] ||
+    problem=$(vault_view_problem "$(view_py compares-as "$name")" "$(view_py compares-as "$daily")")
   if [[ -z $problem ]]; then
     read -r state files < <(VIEW=$name view_py taken)
     case $state in
-      free | empty) ;;
+      free) ;;
+      empty) problem="is already in the copy, as an empty folder: the move makes the view's folder, since going back has you delete it on your devices" ;;
       holds) problem="is already in the copy, and isn't empty ($files files): the view's folder is the host's alone, and a publish removes whatever else it holds" ;;
-      case) problem="differs only by case from something the copy holds, which the Mac's filesystem takes for the same" ;;
+      case) problem="differs only by case, or by how its letters are encoded, from something the copy holds, which the Mac's filesystem takes for the same" ;;
       *) problem="is already in the copy, and isn't a folder" ;;
     esac
   fi
@@ -1791,7 +1823,13 @@ stage "Before anything changes"
   stop "going back from the move isn't finished: finish it first ($VIEW_WIZARD --view-back), then move the view again"
 [[ -x $PA_VAULT_SYNC_DIR/bin/ob && -x $PA_VAULT_SYNC_DIR/bin/pa-vault-sync ]] ||
   stop "the Sync client isn't installed here (setup-wizard.sh --vault)"
+# The client that levels the copy makes its first two-way pass: nothing is installed between.
+client_at_its_pins ||
+  stop "the Sync client (its Node, its version, its packages, its runner or its unit) isn't as this checkout pins it: run install-vault-sync.sh, then this again"
 [[ -d $PA_VAULT && -f $PA_VAULT_ENV ]] || stop "no vault copy is set up here (setup-wizard.sh --vault)"
+# Without it no folder could be told apart from the daily-notes folder.
+[[ -n $(vault_daily_notes) ]] ||
+  stop "$PA_VAULT_ENV names no daily-notes folder (PA_VAULT_DAILY_NOTES): set the vault copy up first (setup-wizard.sh --vault)"
 # The jobs publish the wiki of the data root they run on, whatever this terminal names.
 [[ $PA_DATA_ROOT == "$PA_REAL_DATA_ROOT" ]] ||
   stop "the view is of the real data root's wiki, which the jobs keep, not $PA_DATA_ROOT's: unset PA_DATA_ROOT"
@@ -1966,7 +2004,6 @@ else
       stop "the client doesn't report two-way with conflicts merged"
     ok "the client reports two-way, conflicts merged"
   fi
-  run "$DEPLOY_DIR/install-vault-sync.sh"
   vault_set_up || stop "the Sync wrapper refuses the copy as it's set up now, so nothing syncs"
   sync_running || run sudo systemctl start "$PA_VAULT_SYNC_UNIT"
   wait_for 60 sync_running || stop "$PA_VAULT_SYNC_UNIT didn't start"
