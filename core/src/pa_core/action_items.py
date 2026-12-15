@@ -26,11 +26,13 @@ the line format and the ids:
   wherever it is.
 - **The published-items record** (`PublishedItems`) maps each id on the page to its reference,
   for the check-off collector. An id is a digest of its reference, so a record never maps one
-  to another loop, however old the page a device still shows.
-- **The owner's marks** (`Mark`). The page shows the owner's latest check-off of each item: a
+  to another loop, however old the page a device still shows. It also names the open items
+  whose tick is spent, which the publisher works out.
+- **The owner's marks** (`Mark`). The page shows the marks it is given, each on its item: a
   ticked item checked, in place, and a note under its item (`with_marks`). `read_marks` reads
   them back from the page as a device left it, for the check-off collector and for a publish,
-  and says how many lines it ignored.
+  and says how many lines it ignored. Which marks a page is given is the publisher's to say
+  (`pa_home.view`): a tick holds its item's box while its check-off waits for the librarian.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -154,21 +156,30 @@ class PublishedItems:
     """The open items, which take a tick."""
     closed: Mapping[str, LoopReference] = field(default_factory=dict)
     """The lines of the closed section, which the host wrote checked: no tick of the owner's."""
+    spent: Mapping[str, datetime] = field(default_factory=dict)
+    """The open items whose latest check-off is a spent tick, each with when that check-off
+    was captured. A tick is spent once a librarian run has read it and its loop is open all the
+    same: the page shows the item open again, by the host's hand and not the owner's. The
+    publisher says which are (`pa_home.view`); a page generated here names none."""
 
     def to_json(self) -> dict[str, Any]:
         return {
             "version": _RECORD_VERSION,
             "open": {item: reference.to_json() for item, reference in self.open.items()},
             "closed": {item: reference.to_json() for item, reference in self.closed.items()},
+            "spent": {item: captured.isoformat() for item, captured in self.spent.items()},
         }
 
     @classmethod
     def from_json(cls, value: Mapping[str, Any]) -> PublishedItems:
         if value.get("version") != _RECORD_VERSION:
             raise ValueError("a published-items record of another version")
+        # A record written before a tick could be spent names none.
+        spent = value.get("spent", {})
         return cls(
             open={item: LoopReference.from_json(ref) for item, ref in value["open"].items()},
             closed={item: LoopReference.from_json(ref) for item, ref in value["closed"].items()},
+            spent={item: datetime.fromisoformat(captured) for item, captured in spent.items()},
         )
 
 
@@ -214,10 +225,10 @@ def action_items_page(
     """The action items page for the wiki's `loops`, open and closed, generated on `day`: the
     day of the publish in the owner's time zone.
 
-    `check_offs` are the owner's latest mark on each item, as L0 holds them: an item they
-    ticked is checked, in place, and their note is under it (`with_marks`). The same loops,
-    check-offs, day and thresholds give the same page and the same record. A loop line the wiki
-    holds twice is one item, and an open one where the wiki holds it both open and closed.
+    `check_offs` are the marks to show, each the owner's on one item: a ticked item is
+    checked, in place, and its note is under it (`with_marks`). The same loops, check-offs, day
+    and thresholds give the same page and the same record. A loop line the wiki holds twice is
+    one item, and an open one where the wiki holds it both open and closed.
     """
     items: dict[str, _Item] = {}
     for found in sorted(loops, key=lambda found: not found.loop.is_open):
