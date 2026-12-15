@@ -184,7 +184,10 @@ and the identity table, and may give lint warnings and the batch's check-offs.
      - A ticked box (`- [x]`) opens no loop. When the wiki already holds the task's loop,
        opened from an earlier version of the note, the box was ticked in a later version,
        and the tick closes the loop: mark it `- [x]` and add `· closed`, with the day that
-       version was captured (its envelope's `captured_at`) and that version's citation.
+       version was captured and that version's citation. That day is the owner's own: its
+       envelope's `captured_at` is in UTC, so read it at the offset of the note's
+       `occurred_at`, which starts at the owner's midnight. A version saved in the owner's
+       evening was captured that day, though UTC has already reached the next.
        When the note's first captured version already shows the box ticked, there is no
        loop to close and none to open: the task was never open.
      - A checklist that isn't a set of tasks opens no loop: a packing list, a shopping
