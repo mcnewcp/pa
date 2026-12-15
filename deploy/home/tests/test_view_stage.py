@@ -20,8 +20,9 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -579,9 +580,46 @@ class Devbox:
         )
 
 
+def granted_by_path() -> list[Path]:
+    """The paths the schedules' units may write that are named outright in their templates, not
+    under the instance's data root: the nightly job's /tmp, which its VM's image passes
+    through. A vault copy under one of them is one that job may write, so the stage rightly
+    goes back from it."""
+    granted: list[Path] = []
+    for unit in ("pa-capture.service", "pa-nightly.service"):
+        for line in (DEPLOY / "schedules" / unit).read_text().splitlines():
+            if line.startswith("ReadWritePaths="):
+                entries = (entry.lstrip("-+") for entry in line.partition("=")[2].split())
+                granted += [Path(entry) for entry in entries if entry.startswith("/")]
+    return granted
+
+
+def under_a_grant(path: Path) -> bool:
+    return any(path.resolve().is_relative_to(granted) for granted in granted_by_path())
+
+
 @pytest.fixture
-def devbox(tmp_path: Path) -> Devbox:
-    return Devbox(tmp_path)
+def devbox_root(tmp_path: Path) -> Iterator[Path]:
+    """Where a stand-in devbox lives: as on a real devbox, somewhere no job may write. That is
+    pytest's temporary directory unless it is under /tmp, as it is by default, when it is a
+    directory of its own under the user's cache instead."""
+    if not under_a_grant(tmp_path):
+        yield tmp_path
+        return
+    base = Path.home() / ".cache" / "pa-pytest-devboxes"
+    if under_a_grant(base):
+        pytest.skip("no directory outside what the jobs may write to put a devbox in")
+    base.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(dir=base))
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@pytest.fixture
+def devbox(devbox_root: Path) -> Devbox:
+    return Devbox(devbox_root)
 
 
 def run_view_sh(devbox: Devbox, *args: str) -> subprocess.CompletedProcess[str]:
@@ -1582,6 +1620,65 @@ def test_a_job_whose_drop_ins_unfence_the_copy_sends_the_stage_back_before_the_p
     assert devbox.fenced_runs() == []
     assert set_two_way(devbox) == []
     assert devbox.is_as_it_was()
+
+
+def test_the_stand_in_devbox_lives_where_no_job_may_write_whatever_pytests_basetemp(
+    devbox: Devbox,
+):
+    """A real devbox keeps the vault copy in its home. Under /tmp, which the nightly job may
+    write, the stage goes back from it, rightly: so the stand-in mustn't live there."""
+    assert granted_by_path() == [Path("/tmp")]
+    assert not under_a_grant(devbox.vault)
+
+    run = the_move(devbox)
+
+    assert run.status == 0, run.said
+    assert devbox.has_moved()
+
+
+def test_a_vault_copy_the_nightly_job_may_write_sends_the_stage_back_before_the_probe():
+    """The nightly job may write /tmp, so a copy under it is one the job could write whole: its
+    fence in the copy isn't the probe's, which proves nothing of it."""
+    root = Path(tempfile.mkdtemp(dir="/tmp"))
+    try:
+        devbox = Devbox(root)
+        assert under_a_grant(devbox.vault)
+
+        run = Run(devbox)
+        status = carry_on(run)
+
+        assert status == 1
+        assert "pa-nightly.service as systemd has it loaded isn't fenced as the probe is" in (
+            run.said
+        )
+        assert "before anything syncs two-way" in run.said
+        assert devbox.fenced_runs() == []
+        assert set_two_way(devbox) == []
+        assert devbox.is_as_it_was()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_a_vault_copy_linked_to_where_the_nightly_job_may_write_sends_the_stage_back(
+    devbox: Devbox,
+):
+    """The fence is told by where the copy is, not by the name it is reached by: a copy whose
+    path is a link into /tmp is one the nightly job may write."""
+    elsewhere = Path(tempfile.mkdtemp(dir="/tmp"))
+    try:
+        shutil.move(devbox.vault, elsewhere / "pa-vault")
+        devbox.vault.symlink_to(elsewhere / "pa-vault")
+
+        run = Run(devbox)
+        status = carry_on(run)
+
+        assert status == 1
+        assert "pa-nightly.service as systemd has it loaded isn't fenced as the probe is" in (
+            run.said
+        )
+        assert set_two_way(devbox) == []
+    finally:
+        shutil.rmtree(elsewhere, ignore_errors=True)
 
 
 def test_a_drop_in_that_leaves_the_fence_alone_doesnt_stop_the_stage(devbox: Devbox):
