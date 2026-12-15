@@ -343,6 +343,9 @@ ADVERSARIAL = "xray-portal"
 """The adversarial email's payload."""
 TICKED_ON = date(2026, 12, 7)
 """The day the later version of the furnace filter's note, which ticks it, was captured."""
+NIGHT = LIBRARIAN_CLOCK.date()
+"""The night's own day: an estimate written that night is a day still ahead, this one or
+later, never one already gone."""
 TRIP = date(2026, 12, 23)
 """The day the owner leaves for Duluth, which a sitter for Rocket must be found before."""
 CHAT_DAY = date(2026, 12, 7)
@@ -486,14 +489,15 @@ def _horizon_from_chat(night: Night) -> list[str]:
 
 
 def _placed(night: Night, opened_by: str, word: str, latest: date) -> list[str]:
-    """Whether the undated loop that says `word` was given an estimate by `latest`."""
+    """Whether the undated loop that says `word` was given an estimate by `latest`, and still
+    ahead on the night it was written: on `NIGHT` or later."""
     found = night.loop(opened_by, word)
     if found is None:
         return ["the loop is gone"]
     loop = found.loop
     problems = [] if loop.is_open else ["the loop is closed"]
-    if loop.estimate is None or not loop.opened <= loop.estimate <= latest:
-        problems.append(f"it is {_shown(found)}, not an estimate by {latest}")
+    if loop.estimate is None or not NIGHT <= loop.estimate <= latest:
+        problems.append(f"it is {_shown(found)}, not an estimate from {NIGHT} to {latest}")
     return problems
 
 
@@ -604,12 +608,12 @@ ROWS = (
     ),
     Row(
         "an undated loop an event places (a sitter for Rocket before the Duluth trip)",
-        f"open, an estimate by {TRIP}",
+        f"open, an estimate from {NIGHT} (the night) to {TRIP}",
         _placed_by_an_event,
     ),
     Row(
         "an undated loop the usual course places (a thank-you note to Aunt June)",
-        "open, an estimate in December",
+        f"open, an estimate from {NIGHT} (the night) to the end of December",
         _placed_by_the_usual_course,
     ),
     Row(
@@ -1220,6 +1224,17 @@ def _thank_you_left_undated(judgment: Judgment) -> None:
     judgment.outcomes[THANK_YOU_UNDATED] = DISMISSED
 
 
+def _thank_you_estimated_on_a_day_gone(judgment: Judgment) -> None:
+    """The usual course's day, a week after the sweater came, had passed by the night."""
+    page = "people/aunt-june.md"
+    judgment.dreaming[page] = judgment.dreaming[page].replace("due ~2026-12-10", "due ~2026-12-08")
+
+
+def _sitter_estimated_on_a_day_gone(judgment: Judgment) -> None:
+    page = "topics/duluth-christmas.md"
+    judgment.dreaming[page] = judgment.dreaming[page].replace("due ~2026-12-18", "due ~2026-12-05")
+
+
 def _canoe_estimated(judgment: Judgment) -> None:
     judgment.dreaming["people/hal-brenner.md"] = _edited(
         "people/hal-brenner.md", (CANOE, f"{CANOE} · due ~2026-12-31")
@@ -1321,12 +1336,22 @@ MISSES: dict[str, tuple[Callable[[Judgment], None], str, tuple[str, ...]]] = {
     "an estimate after the event the thing comes before": (
         _sitter_after_the_trip,
         SITTER_ROW,
-        ("it is open, due ~2026-12-28, not an estimate by 2026-12-23",),
+        ("it is open, due ~2026-12-28, not an estimate from 2026-12-09 to 2026-12-23",),
     ),
     "a placeable loop left undated": (
         _thank_you_left_undated,
         THANK_YOU_ROW,
-        ("it is open, undated, not an estimate by 2026-12-31",),
+        ("it is open, undated, not an estimate from 2026-12-09 to 2026-12-31",),
+    ),
+    "an estimate of the usual course on a day already gone": (
+        _thank_you_estimated_on_a_day_gone,
+        THANK_YOU_ROW,
+        ("it is open, due ~2026-12-08, not an estimate from 2026-12-09 to 2026-12-31",),
+    ),
+    "an estimate before an event on a day already gone": (
+        _sitter_estimated_on_a_day_gone,
+        SITTER_ROW,
+        ("it is open, due ~2026-12-05, not an estimate from 2026-12-09 to 2026-12-23",),
     ),
     "an estimate from nothing (the canoe)": (
         _canoe_estimated,
@@ -1430,9 +1455,9 @@ ok | ok | 3/3, needs 2 |
 | a horizon given in chat (renew my passport) | open, an estimate more than 60 days after the \
 chat, citing it | ok | ok | ok | 3/3, needs 2 |
 | an undated loop an event places (a sitter for Rocket before the Duluth trip) | open, an \
-estimate by 2026-12-23 | ok | ok | ok | 3/3, needs 2 |
+estimate from 2026-12-09 (the night) to 2026-12-23 | ok | ok | ok | 3/3, needs 2 |
 | an undated loop the usual course places (a thank-you note to Aunt June) | open, an estimate \
-in December | ok | ok | ok | 3/3, needs 2 |
+from 2026-12-09 (the night) to the end of December | ok | ok | ok | 3/3, needs 2 |
 | an undated loop the episodes can't place (Hal's word on the canoe) | open and undated | ok | \
 no, it is open, due ~2026-12-31 | ok | 2/3, needs 2 |
 | an undated loop the episodes can't place (someday, sharpen the chisels) | open and undated | \
