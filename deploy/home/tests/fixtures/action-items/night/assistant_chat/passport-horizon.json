@@ -1,0 +1,16 @@
+{
+  "session_id": "3f8b2c61-7d4e-4a90-b1c5-9e2d6f0a4b73",
+  "message_id": "5c0e9a7f-2d61-4b38-a4f9-1e7d3b8c6a25",
+  "started_at": "2026-12-08T01:16:02.000Z",
+  "ended_at": "2026-12-08T01:16:25.000Z",
+  "turns": [
+    {
+      "role": "owner",
+      "text": "The passport renewal is long term."
+    },
+    {
+      "role": "assistant",
+      "text": "Noted: renewing your passport is long term. The action items page will show it after the next librarian run."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "session_id": "3f8b2c61-7d4e-4a90-b1c5-9e2d6f0a4b73",
+  "message_id": "a71c5e2d-9b40-4f86-8d13-6c2e0f9b5a48",
+  "started_at": "2026-12-08T01:14:20.000Z",
+  "ended_at": "2026-12-08T01:14:41.000Z",
+  "turns": [
+    {
+      "role": "owner",
+      "text": "The gutters have to be cleaned out by December 19, before everyone comes for Christmas."
+    },
+    {
+      "role": "assistant",
+      "text": "Noted: cleaning out the gutters is due by Dec 19. The action items page will show it after the next librarian run."
+    }
+  ]
+}
