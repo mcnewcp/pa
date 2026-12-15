@@ -25,6 +25,8 @@ GROUPS = {
     "backup_stages": "BACKUP_STAGES",
     "schedule_stages": "SCHEDULE_STAGES",
     "go_live_stages": "GO_LIVE_STAGES",
+    "view_stages": "VIEW_STAGES",
+    "view_back_stages": "VIEW_BACK_STAGES",
 }
 
 
@@ -130,7 +132,7 @@ def test_an_unknown_option_is_refused_with_the_usage():
     assert result.returncode == 2
     assert (
         "usage: setup-wizard.sh [--owner | --go-live | --librarian | --vault | --gmail | "
-        "--icloud | --backup | --schedules]" in result.stderr
+        "--icloud | --backup | --schedules | --view | --view-back]" in result.stderr
     )
 
 

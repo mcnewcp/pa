@@ -1,6 +1,6 @@
 # Two-way Sync spike (#194)
 
-Run on 2026-12-14 from 09:04 to 09:31 CST on the devbox, by the owner, with `deploy/home/spike-vault-two-way.sh`. It was the first two-way use of Obsidian's headless Sync client here (obsidian-headless 0.0.14 on Node 22.23.4), and it ran on the owner's one real vault, since their Sync plan has no room for a throwaway.
+Run on 2026-12-14 from 09:04 to 09:31 CST on the devbox, by the owner, with `deploy/home/spike-vault-two-way.sh`. It was the first two-way use of Obsidian's headless Sync client here (obsidian-headless 0.0.14 on Node 22.23.4), and it ran on the owner's one real vault, since their Sync plan has no room for a throwaway. The script is retired since (#206): its levelling, its fence test, its check of the first two-way pass and its way back are the wizard's now (`setup-wizard.sh --view` and `--view-back`), and the script itself is in the repository's history.
 
 The script named a scratch folder, `pa-two-way-spike`, as the view's folder, installed the wrapper and the units from #193, switched the vault copy to two-way with conflicts merged, and went back at the end. The capture and nightly units kept running the main checkout throughout. Every finding is a number, a yes or no, or one of the script's fixed words. Nothing here was read from a note. Times are in seconds. A time "to the owner's Enter" includes their reaction.
 

@@ -195,7 +195,9 @@ finish() {
 # client), --gmail for Gmail's Cloud project and consent (#86), the re-auth too, --icloud for
 # iCloud Calendar's app-specific password and calendars (#97), a new password too, --backup
 # for the backup drive alone (#89), or --schedules to turn on the schedules alone (#98), once the
-# go-live backfill is replayed and the wiki seeded.
+# go-live backfill is replayed and the wiki seeded. --view moves the wiki view into the owner's
+# vault (#206, for #183): the vault copy goes two-way behind the fence, and the old clone is
+# retired. --view-back is its way back.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -208,8 +210,10 @@ ICLOUD_STAGES=3
 BACKUP_STAGES=2
 SCHEDULE_STAGES=2
 GO_LIVE_STAGES=10
+VIEW_STAGES=9
+VIEW_BACK_STAGES=3
 only_librarian=false only_vault=false only_gmail=false only_icloud=false only_backup=false
-only_schedules=false only_owner=false only_go_live=false
+only_schedules=false only_owner=false only_go_live=false only_view=false only_view_back=false
 case ${1:-} in
   "") TOTAL_STAGES=$((OWNER_STAGES + ASSISTANT_STAGES + LIBRARIAN_STAGES + VAULT_STAGES + GMAIL_STAGES + ICLOUD_STAGES + BACKUP_STAGES + SCHEDULE_STAGES)) ;;
   --owner) TOTAL_STAGES=$OWNER_STAGES; only_owner=true ;;
@@ -220,7 +224,9 @@ case ${1:-} in
   --icloud) TOTAL_STAGES=$ICLOUD_STAGES; only_icloud=true ;;
   --backup) TOTAL_STAGES=$BACKUP_STAGES; only_backup=true ;;
   --schedules) TOTAL_STAGES=$SCHEDULE_STAGES; only_schedules=true ;;
-  *) printf 'usage: setup-wizard.sh [--owner | --go-live | --librarian | --vault | --gmail | --icloud | --backup | --schedules]\n' >&2; exit 2 ;;
+  --view) TOTAL_STAGES=$VIEW_STAGES; only_view=true ;;
+  --view-back) TOTAL_STAGES=$VIEW_BACK_STAGES; only_view_back=true ;;
+  *) printf 'usage: setup-wizard.sh [--owner | --go-live | --librarian | --vault | --gmail | --icloud | --backup | --schedules | --view | --view-back]\n' >&2; exit 2 ;;
 esac
 
 # run CMD... shows a command, then runs it; a failure stops the wizard.
@@ -1243,11 +1249,920 @@ fi
 pause
 }
 
+# The wiki view's move into the owner's vault (#206, for #183; ADR-0011): the view becomes one
+# folder of the vault the owner already syncs, the vault copy goes two-way behind the fence, and
+# the old clone is retired. The owner runs it on the devbox, in a terminal (in tmux), from the
+# checkout the jobs run, with the phone and the Mac at hand:
+#
+#   setup-wizard.sh --view        the move; run again, it carries on and skips what's done
+#   setup-wizard.sh --view-back   the way back: pull-only, no view named, the folder out
+#
+# Its order is the two-way spike's, which ran on the real vault (#194,
+# docs/research/vault-two-way-spike.md), and is safe wherever it stops:
+# 1. The folder is asked for and checked before anything changes: lib.sh's rules, the daily-notes
+#    folder without case too, and the copy holding nothing by that name.
+# 2. The copy is brought level with the server, with the Sync unit stopped: the client runs once
+#    in its mirror-remote mode, which sends nothing, until a pass finds nothing to restore,
+#    remove or revert. A first two-way pass sends every difference between the copy and the
+#    server, so a copy that can't be shown level goes back and never goes two-way.
+# 3. The view is named in vault.env, held back (lib.sh vault_view_held), and the units installed
+#    with the fence. A process confined as the capture unit is installed writes inside the folder
+#    and must be refused outside it. A fence that doesn't hold goes back.
+# 4. Only then the client is set two-way with conflicts merged, and the Sync unit started.
+# 5. The first two-way pass is checked before anything is published: the copy outside the folder
+#    by counts, and Sync's activity by the owner. Anything this devbox sent goes back at once.
+#    Held, the jobs publish nothing however long that takes, and across a stage that stopped.
+# 6. The hold comes off, the wiki is published once by a fenced process, and the owner sees the
+#    folder on the phone and the Mac. The old clone goes last.
+#
+# It prints counts, times, and yes or no: never a name or a line of a file in the vault copy,
+# never the folder's own name, and never the client's configuration. Where only the owner can
+# see an answer it asks, and takes one of a fixed set of words. What it keeps of a move under
+# way is in VIEW_DIR, outside the repository and the copy, each value a number or one of those
+# words. A stage that stops says how to carry on and how to go back, and keeps that in VIEW_DIR
+# (`way-back`), since a dropped connection shows nothing.
+
+# The unit its fenced process runs as, in systemd's runtime directory, so a reboot clears it
+# (overridable for the tests, as PA_SYSTEMD_DIR is).
+VIEW_UNIT=pa-view-fenced.service
+VIEW_UNIT_DIR=${PA_VIEW_UNIT_DIR:-/run/systemd/system}
+VIEW_DIR=$HOME/.local/state/pa/vault-view-move
+VIEW_STATE=$VIEW_DIR/state
+VIEW_BEFORE=$VIEW_DIR/outside-before
+VIEW_WAY_BACK=$VIEW_DIR/way-back
+# The folder going back takes out, kept while it does: vault.env no longer names it by then.
+VIEW_LEAVING=$VIEW_DIR/leaving
+# How long it waits for a change to arrive, how often it looks, how long it gives Sync for its
+# first two-way pass, and how long one mirror pass may take, in seconds (overridable for the
+# tests), and how many passes the copy is given to come level with the server.
+VIEW_WAIT=${PA_VIEW_WAIT:-300}
+VIEW_POLL=${PA_VIEW_POLL:-1}
+VIEW_SETTLE=${PA_VIEW_SETTLE:-60}
+VIEW_PASS=${PA_VIEW_PASS:-900}
+VIEW_PASSES=3
+# The action items page, at the folder's root: a publish that worked wrote it.
+VIEW_PAGE=action-items.md
+VIEW_WIZARD=$DEPLOY_DIR/setup-wizard.sh
+# The view's folder, relative to the vault, once it's known: named in vault.env, or just typed.
+VIEW=""
+
+# How the stage reads the vault copy: counts and fixed words, never a name.
+read -r -d '' VIEW_PY <<'PY' || true
+import os
+import sys
+
+action, vault, view = sys.argv[1:4]
+folder = os.path.join(vault, view) if view else None
+
+
+def outside():
+    """Every file in the copy outside the view's folder, hidden ones too, as numbers alone: its
+    inode, its size, when its bytes changed and when its inode did (a rename changes that). It
+    is what a later count is compared with. Nothing in it is made from a name, so a guess at a
+    note's name can't be checked against it."""
+    for directory, folders, names in os.walk(vault):
+        folders[:] = [name for name in folders if os.path.join(directory, name) != folder]
+        for name in names:
+            try:
+                found = os.lstat(os.path.join(directory, name))
+            except OSError:
+                continue
+            print(found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+
+
+def manifest(path):
+    with open(path, encoding="ascii") as lines:
+        return {inode: (int(size), *times) for inode, size, *times in map(str.split, lines)}
+
+
+def counted(path):
+    files = manifest(path)
+    print(len(files), sum(size for size, *_ in files.values()))
+
+
+def compared(before, after):
+    """How many files `after` has that `before` hadn't, lacks that it had, and holds changed.
+    A file is known by its inode, so one replaced by a rename over it counts as one added and
+    one removed, and one renamed or written over in place as changed."""
+    before, after = manifest(before), manifest(after)
+    print(
+        len(after.keys() - before.keys()),
+        len(before.keys() - after.keys()),
+        sum(before[name] != after[name] for name in before.keys() & after.keys()),
+    )
+
+
+def taken():
+    """What the copy holds where the view's folder would go, as a word and a count of files:
+    `free`; `empty`, a folder with nothing in it; `holds`, a folder with something in it;
+    `case`, something whose name differs from the folder's only by case, which the Mac's
+    filesystem takes for the same; `not-a-folder`, a file or a link."""
+    at = vault
+    for part in view.split("/"):
+        try:
+            names = os.listdir(at)
+        except OSError:
+            print("not-a-folder 0")
+            return
+        if part not in names:
+            clash = part.casefold() in (name.casefold() for name in names)
+            print("case 0" if clash else "free 0")
+            return
+        at = os.path.join(at, part)
+        if os.path.islink(at) or not os.path.isdir(at):
+            print("not-a-folder 0")
+            return
+    files = folders = 0
+    for _, inner, names in os.walk(at):
+        folders += len(inner)
+        files += len(names)
+    print("empty 0" if files + folders == 0 else f"holds {files}")
+
+
+{"outside": outside, "counted": counted, "compared": compared, "taken": taken}[action](
+    *sys.argv[4:]
+)
+PY
+
+view_py() { python3 -I -c "$VIEW_PY" "$1" "$PA_VAULT" "$VIEW" "${@:2}"; }
+
+bad() { printf '  %s✗ %s%s\n' "$RED" "$1" "$RESET"; }
+# stop "why" ends the wizard there. Once the move has changed anything, its exit says how to
+# carry on and how to go back.
+stop() { bad "$1"; exit 1; }
+
+view_dir() { mkdir -p "$VIEW_DIR" && chmod 700 "$VIEW_DIR"; }
+
+# mark KEY VALUE keeps what a move under way needs to carry on or go back, and what it counted:
+# a number, or one of the stage's own fixed words. Nothing the owner types and nothing read from
+# the copy is ever kept itself, so the state can't hold a name or a line of a note. `started` is
+# set before the first change, `switched` before the client is first set two-way, and `finished`
+# once the stage has run to its end.
+mark() {
+  local kept=""
+  [[ $2 =~ ^[a-z0-9][a-z0-9-]*$ ]] || stop "$1 has no number or fixed word to keep"
+  view_dir
+  [[ -f $VIEW_STATE ]] && kept=$(grep -v "^$1=" "$VIEW_STATE" || true)
+  printf '%s%s=%s\n' "${kept:+$kept$'\n'}" "$1" "$2" >"$VIEW_STATE"
+}
+marked() { [[ ! -f $VIEW_STATE ]] || sed -n "s/^$1=//p" "$VIEW_STATE"; }
+
+# reply reads one line the owner types into REPLY. Input that ends stops the wizard.
+reply() { IFS= read -r REPLY || stop "the input ended before an answer"; }
+
+# pick "question" WORD:MEANING... asks until the owner types one of the words, and sets PICKED
+# to it: the stage's own word, never what was typed.
+pick() {
+  local question=$1 option
+  shift
+  while true; do
+    printf '  %s? %s%s\n' "$YELLOW" "$question" "$RESET"
+    for option in "$@"; do
+      printf '      %s%-10s%s %s\n' "$BOLD" "${option%%:*}" "$RESET" "${option#*:}"
+    done
+    printf '  %sType one of them:%s ' "$BOLD" "$RESET"
+    reply
+    for option in "$@"; do
+      if [[ $REPLY == "${option%%:*}" ]]; then
+        PICKED=${option%%:*}
+        return
+      fi
+    done
+    warn "that isn't one of them"
+  done
+}
+
+# yes_or_no "question" asks until the owner answers y or n, and succeeds on yes.
+yes_or_no() {
+  while true; do
+    printf '  %s? %s [y/n]%s ' "$YELLOW" "$1" "$RESET"
+    reply
+    case $REPLY in
+      y | Y | yes) return 0 ;;
+      n | N | no) return 1 ;;
+    esac
+    warn "y or n"
+  done
+}
+
+# wait_for SECONDS CMD... looks every VIEW_POLL seconds until CMD succeeds, and sets WAITED to
+# how long that took. Fails after SECONDS.
+wait_for() {
+  local limit=$1 started
+  shift
+  started=$(date +%s)
+  until "$@"; do
+    if (($(date +%s) - started >= limit)); then
+      WAITED=$limit
+      return 1
+    fi
+    sleep "$VIEW_POLL"
+  done
+  WAITED=$(($(date +%s) - started))
+}
+
+# client_setup prints how the client says the copy syncs, in its own fixed words and no other:
+# its mode, then its conflict strategy (`unset` when it reports none, `unknown` for a word its
+# help doesn't list). Fails with no sync set up. The configuration itself names the remote
+# vault, and is never printed.
+client_setup() {
+  local config
+  config=$(ob sync-config --path "$PA_VAULT" --json 2>/dev/null) || return 1
+  python3 -I -c '
+import json, sys
+config = json.load(sys.stdin)
+def said(value, words):
+    return "unset" if value is None else value if value in words else "unknown"
+print(
+    said(config.get("syncMode"), ("bidirectional", "pull-only", "mirror-remote")),
+    said(config.get("conflictStrategy"), ("merge", "conflict")),
+)' <<<"$config"
+}
+
+# client_set OPTIONS... changes how the copy syncs, and drops what the client prints back: the
+# configuration.
+client_set() {
+  printf '  %s$ ob sync-config --path %s %s  (its output dropped)%s\n' "$DIM" "$PA_VAULT" "$*" "$RESET"
+  ob sync-config --path "$PA_VAULT" "$@" >/dev/null 2>&1 ||
+    stop "the client refused: ob sync-config --path $PA_VAULT $*"
+}
+
+sync_running() { systemctl is-active --quiet "$PA_VAULT_SYNC_UNIT"; }
+
+# mirror_pass runs the client once over the copy, with the Sync unit stopped and the client set
+# to mirror-remote. In that mode (the client's `_sync`, 0.0.14) it restores what the server
+# holds and the copy lacks, removes what only the copy holds, reverts what differs, and returns
+# before each of its four pushes: it sends nothing. Those three are just what a two-way pass
+# would send instead, as a deletion or an upload.
+#
+# It sets LEVEL_PASS to how the pass went:
+#   clean      the client ran to "Fully synced", did none of the three, and the copy is as it was
+#   drifted    it did some of the three
+#   changed    it did none, and the copy changed all the same (a device's change arrived)
+#   failed, timed-out
+# and adds what it did to LEVEL_RESTORED, LEVEL_REMOVED and LEVEL_REVERTED, counted from the
+# client's own lines. Those lines name the remote vault and every file touched, so they are
+# counted here and neither printed nor kept.
+mirror_pass() {
+  local said status=0 before=$VIEW_DIR/pass-before after=$VIEW_DIR/pass-after
+  local restored removed reverted
+  view_py outside >"$before"
+  # The Sync unit's own umask, so a file it restores is as the unit would have written it.
+  said=$(umask 077 && timeout -k 10 "$VIEW_PASS" "$PA_VAULT_SYNC_DIR/bin/ob" sync --path "$PA_VAULT" 2>&1) ||
+    status=$?
+  view_py outside >"$after"
+  restored=$(grep -c '^Restoring ' <<<"$said" || true)
+  removed=$(grep -c '^Removing local-only ' <<<"$said" || true)
+  reverted=$(grep -c '^Reverting ' <<<"$said" || true)
+  LEVEL_RESTORED=$((LEVEL_RESTORED + restored))
+  LEVEL_REMOVED=$((LEVEL_REMOVED + removed))
+  LEVEL_REVERTED=$((LEVEL_REVERTED + reverted))
+  if ((status == 124)); then
+    LEVEL_PASS=timed-out
+  elif ((status != 0)) || ! grep -qx 'Fully synced' <<<"$said"; then
+    LEVEL_PASS=failed
+  elif ((restored + removed + reverted > 0)); then
+    LEVEL_PASS=drifted
+  elif [[ $(view_py compared "$before" "$after") != "0 0 0" ]]; then
+    LEVEL_PASS=changed
+  else
+    LEVEL_PASS=clean
+  fi
+  rm -f "$before" "$after"
+}
+
+# level_the_copy brings the copy level with the server and shows that it is, VIEW_PASSES passes
+# at most, and leaves the client pull-only again. LEVEL_PASS says how the last pass went: only
+# `clean` is a copy that can go two-way.
+level_the_copy() {
+  local pass=0 start=$VIEW_DIR/level-start now=$VIEW_DIR/level-now added removed changed
+  view_dir
+  view_py outside >"$start"
+  client_set --mode mirror-remote
+  LEVEL_PASS="" LEVEL_RESTORED=0 LEVEL_REMOVED=0 LEVEL_REVERTED=0
+  while ((pass < VIEW_PASSES)); do
+    pass=$((pass + 1))
+    note "Pass $pass: the client syncs once, mirroring (what it prints names files, and is dropped)…"
+    mirror_pass
+    case $LEVEL_PASS in
+      clean) ok "pass $pass found nothing to do, and left the copy as it was" ;;
+      drifted) ok "pass $pass brought the copy nearer the server" ;;
+      changed) ok "pass $pass found no difference, and a change arrived from a device meanwhile" ;;
+      *) bad "pass $pass $LEVEL_PASS" ;;
+    esac
+    [[ $LEVEL_PASS == drifted || $LEVEL_PASS == changed ]] || break
+  done
+  client_set --mode pull-only
+  view_py outside >"$now"
+  read -r added removed changed < <(view_py compared "$start" "$now")
+  rm -f "$start" "$now"
+  ok "in $pass passes the client restored $LEVEL_RESTORED, removed $LEVEL_REMOVED and reverted $LEVEL_REVERTED, by its own count; outside the view's folder $added files were added to the copy, $removed removed, $changed changed"
+}
+
+# count_outside WHEN keeps how many files the copy holds outside the view's folder and their
+# size, hidden ones too, and, after `before`, how many were added, removed and changed since.
+count_outside() {
+  local now=$VIEW_DIR/outside-now files bytes added removed changed
+  view_dir
+  view_py outside >"$now"
+  read -r files bytes < <(view_py counted "$now")
+  mark "outside_files_$1" "$files"
+  mark "outside_bytes_$1" "$bytes"
+  if [[ $1 == before ]]; then
+    mv -f "$now" "$VIEW_BEFORE"
+    ok "outside the view's folder the copy holds $files files, $bytes bytes"
+    return
+  fi
+  if [[ ! -f $VIEW_BEFORE ]]; then
+    rm -f "$now"
+    ok "outside the view's folder the copy holds $files files, $bytes bytes (its count when level wasn't kept: nothing to compare it with)"
+    return
+  fi
+  read -r added removed changed < <(view_py compared "$VIEW_BEFORE" "$now")
+  rm -f "$now"
+  mark "outside_added_$1" "$added"
+  mark "outside_removed_$1" "$removed"
+  mark "outside_changed_$1" "$changed"
+  ok "outside the view's folder the copy holds $files files, $bytes bytes ($(marked outside_files_before) files, $(marked outside_bytes_before) bytes when it was level): $added added, $removed removed, $changed changed"
+  note "What your devices changed since then counts among them."
+}
+
+# files_in DIR prints how many files DIR holds, hidden ones and what hidden folders hold aside,
+# as check-vault-sync.sh counts them.
+files_in() { { find "$1" -mindepth 1 -name '.*' -prune -o -type f -print 2>/dev/null || true; } | wc -l; }
+page_published() { [[ -f $PA_VAULT/$VIEW/$VIEW_PAGE ]]; }
+
+# view_folder_problem NAME prints why NAME won't do as the view's folder, and nothing when it
+# will: lib.sh's rules (vault_view_problem), the daily-notes folder without case too, as pa
+# refuses it and the Mac's filesystem compares them, and the copy holding nothing by that name.
+# It never prints NAME, and looks in the copy without listing it: a word and a count come back.
+view_folder_problem() {
+  local name=$1 daily problem state files
+  daily=$(vault_daily_notes)
+  if [[ $name == *[\$\`]* ]]; then
+    printf '%s' "holds a \$ or a backquote, which vault.env can't carry"
+    return
+  fi
+  problem=$(vault_view_problem "$name" "$daily")
+  [[ -n $problem ]] || problem=$(vault_view_problem "${name,,}" "${daily,,}")
+  if [[ -z $problem ]]; then
+    read -r state files < <(VIEW=$name view_py taken)
+    case $state in
+      free | empty) ;;
+      holds) problem="is already in the copy, and isn't empty ($files files): the view's folder is the host's alone, and a publish removes whatever else it holds" ;;
+      case) problem="differs only by case from something the copy holds, which the Mac's filesystem takes for the same" ;;
+      *) problem="is already in the copy, and isn't a folder" ;;
+    esac
+  fi
+  printf '%s' "$problem"
+}
+
+# jobs_run prints what the capture and nightly units run, as installed.
+jobs_run() {
+  grep -h '^ExecStart=' "$PA_SYSTEMD_DIR/pa-capture.service" "$PA_SYSTEMD_DIR/$PA_NIGHTLY_SERVICE" 2>/dev/null || true
+}
+# jobs_run_this_checkout: both are installed, and run this checkout's code. The stage installs
+# the units from this checkout, for this checkout's code: run from another, it would change the
+# code the live jobs run.
+jobs_run_this_checkout() {
+  [[ $PA_JOBS_CHECKOUT == "$REPO_DIR" &&
+    $(jobs_run) == "ExecStart=$DEPLOY_DIR/capture.sh"$'\n'"ExecStart=$DEPLOY_DIR/nightly.sh" ]]
+}
+# units_as_rendered: the schedules' units as installed are what this checkout renders now, the
+# view's folder granted or not as vault.env says.
+units_as_rendered() {
+  local unit
+  for unit in "${PA_SCHEDULE_UNITS[@]}"; do
+    cmp -s <(render_schedule_unit "$unit") "$PA_SYSTEMD_DIR/$unit" || return 1
+  done
+}
+
+hold_the_view() { set_env_value "$PA_VAULT_ENV" PA_VAULT_VIEW_HOLD yes; }
+release_the_view() {
+  if vault_view_held; then sed -i '/^PA_VAULT_VIEW_HOLD=/d' "$PA_VAULT_ENV"; fi
+}
+
+# fenced_unit ACTION prints the unit that runs view.sh ACTION: the capture unit as it is
+# installed, word for word, but for what it runs and what it's called. So the process is
+# confined by whatever confines the capture cycle, and nothing here restates it.
+fenced_unit() {
+  local line
+  while IFS= read -r line; do
+    case $line in
+      ExecStart=*) printf 'ExecStart=%s/view.sh %s\n' "$DEPLOY_DIR" "$1" ;;
+      Description=*) printf 'Description=PA: the wiki view, fenced as the capture cycle is (%s)\n' "$1" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done <"$PA_SYSTEMD_DIR/pa-capture.service"
+}
+
+# fenced ACTION runs view.sh ACTION as a unit of its own, takes the unit out again, and returns
+# the process's exit status. It stops the wizard instead unless the capture unit as installed is
+# the one this checkout renders with the view's folder fenced.
+fenced() {
+  local grant unit status=0
+  [[ $DEPLOY_DIR =~ ^[A-Za-z0-9_./-]+$ ]] ||
+    stop "this checkout's path holds a space or a mark a unit can't run as written: run the wizard from a plainer path"
+  grant=$(vault_view_grant) || stop "vault.env's view won't do"
+  [[ -n $grant ]] && grep -Fx -- "$grant" "$PA_SYSTEMD_DIR/pa-capture.service" >/dev/null &&
+    cmp -s <(render_schedule_unit pa-capture.service) "$PA_SYSTEMD_DIR/pa-capture.service" ||
+    stop "the capture unit as installed isn't the one this checkout renders with the view's folder fenced: nothing was run"
+  unit=$(mktemp)
+  fenced_unit "$1" >"$unit"
+  printf '  %s$ sudo systemctl start %s  (view.sh %s)%s\n' "$DIM" "$VIEW_UNIT" "$1" "$RESET"
+  sudo install -m 0644 "$unit" "$VIEW_UNIT_DIR/$VIEW_UNIT" || stop "couldn't install $VIEW_UNIT"
+  rm -f "$unit"
+  sudo systemctl daemon-reload || stop "systemd didn't reload"
+  if ! sudo systemctl start "$VIEW_UNIT"; then
+    status=$(systemctl show "$VIEW_UNIT" -p ExecMainStatus --value 2>/dev/null || true)
+    [[ $status =~ ^[0-9]+$ ]] && ((status > 0 && status < 256)) || status=1
+  fi
+  remove_the_fenced_unit
+  return "$status"
+}
+remove_the_fenced_unit() {
+  [[ -e $VIEW_UNIT_DIR/$VIEW_UNIT ]] || return 0
+  sudo rm -f "$VIEW_UNIT_DIR/$VIEW_UNIT" || stop "couldn't remove $VIEW_UNIT_DIR/$VIEW_UNIT"
+  sudo systemctl daemon-reload || stop "systemd didn't reload"
+}
+
+# what_the_devbox_sent asks the owner what Sync's activity shows from this devbox outside the
+# view's folder, and sets PICKED to one of the stage's words for it.
+what_the_devbox_sent() {
+  step "On the Mac, open Obsidian's Sync activity log: click the Sync icon in the status bar, or"
+  step "  Settings → Sync → Activity log (Sync activity → View in some versions)."
+  step "Look for anything since the move began that isn't in the view's folder, above all from"
+  step "  the device $PA_VAULT_DEVICE_NAME: an upload, a deletion, a rename. The log starts afresh"
+  step "  each time Obsidian opens: if it was closed meanwhile, answer unsure."
+  pick "What did this devbox send outside the view's folder?" \
+    "nothing:nothing outside the folder came from $PA_VAULT_DEVICE_NAME" \
+    "something:something outside the folder came from it" \
+    "unsure:the activity doesn't say"
+}
+
+# remove_the_view_folder FOLDER removes the folder from the copy, with whatever is left in it.
+# Only once the copy is pull-only again with no view named, when nothing done here reaches a
+# device, and only a real folder inside the copy.
+remove_the_view_folder() {
+  [[ -d $1 && ! -L $1 && $1 == "$PA_VAULT"/* ]] || return 0
+  ! vault_view_named && vault_set_up ||
+    stop "the copy isn't pull-only with no view named: the view's folder stays"
+  rm -rf -- "$1"
+}
+view_folder_emptied() { [[ ! -d $1 ]] || (($(files_in "$1") == 0)); }
+
+# The way back, by the wizard and by hand.
+view_way_back() {
+  cat <<WAY_BACK
+To go back, run this. It's safe to run again:
+    $VIEW_WIZARD --view-back
+Or go back by hand, in this order (note the folder PA_VAULT_VIEW names first):
+    sudo systemctl stop $PA_VAULT_SYNC_UNIT
+    $PA_VAULT_SYNC_DIR/bin/ob sync-config --path $PA_VAULT --mode pull-only >/dev/null
+    sed -i -e '/^PA_VAULT_VIEW=/d' -e '/^PA_VAULT_VIEW_HOLD=/d' $PA_VAULT_ENV
+    $DEPLOY_DIR/install-schedules.sh
+    sudo rm -f $VIEW_UNIT_DIR/$VIEW_UNIT && sudo systemctl daemon-reload
+    $DEPLOY_DIR/install-vault-sync.sh    # restarts $PA_VAULT_SYNC_UNIT
+    $DEPLOY_DIR/check-vault-sync.sh
+Then delete the view's folder on the Mac or the phone, if it's there, and remove what is left
+of it from the copy ($PA_VAULT) once the copy is pull-only.
+WAY_BACK
+}
+
+# view_ends: a move that stops with something changed and not yet finished says how to carry on
+# and how to go back, and so does going back that stops once it has begun. Both are kept in
+# VIEW_WAY_BACK too: a terminal that hung up shows nothing.
+view_ends() {
+  local status=$? line
+  ((status != 0)) || return 0
+  if [[ -n ${BACK_BEGUN:-} ]]; then
+    printf '\n'
+    warn "Going back stopped part-way. $PA_VAULT_SYNC_UNIT may be stopped, and the copy not yet pull-only."
+  elif [[ -n $(marked started) && -z $(marked finished) ]]; then
+    printf '\n'
+    warn "The move stopped part-way. $PA_VAULT_SYNC_UNIT may be stopped, or the copy two-way with the"
+    warn "view held back. Held, the jobs publish nothing, and capture goes on."
+    say "To carry on, run this. It skips what's done:"
+    say "    $VIEW_WIZARD --view"
+  else
+    return 0
+  fi
+  while IFS= read -r line; do
+    say "$line"
+  done < <(view_way_back)
+  { view_dir && view_way_back >"$VIEW_WAY_BACK"; } 2>/dev/null || true
+}
+
+# view_stopped_by_a_signal: Ctrl-C, a kill, or the terminal hanging up (a dropped SSH session)
+# all end the wizard through view_ends, so none leaves a move half done without a word.
+view_stopped_by_a_signal() {
+  trap view_ends EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+}
+
+# view_goes_back goes back from a move that can't go on, and ends the wizard as failed.
+view_goes_back() {
+  _STAGE_INDEX=0 TOTAL_STAGES=$VIEW_BACK_STAGES
+  view_back_stages
+  exit 1
+}
+
+view_stages() {
+local mode conflicts named problem state files jobs_before status wrong attempt since page
+
+# ── W1 ────────────────────────────────────────────────────────────────────
+stage "Before anything changes"
+[[ -x $PA_VAULT_SYNC_DIR/bin/ob && -x $PA_VAULT_SYNC_DIR/bin/pa-vault-sync ]] ||
+  stop "the Sync client isn't installed here (setup-wizard.sh --vault)"
+[[ -d $PA_VAULT && -f $PA_VAULT_ENV ]] || stop "no vault copy is set up here (setup-wizard.sh --vault)"
+# The jobs publish the wiki of the data root they run on, whatever this terminal names.
+[[ $PA_DATA_ROOT == "$PA_REAL_DATA_ROOT" ]] ||
+  stop "the view is of the real data root's wiki, which the jobs keep, not $PA_DATA_ROOT's: unset PA_DATA_ROOT"
+[[ -d $PA_WIKI_GIT ]] || stop "the wiki isn't seeded yet: there is nothing to publish"
+jobs_run_this_checkout ||
+  stop "the capture and nightly units aren't installed to run this checkout ($REPO_DIR): run the wizard from the checkout the jobs run, with no PA_JOBS_CHECKOUT"
+VIEW=$(vault_view 2>/dev/null) ||
+  stop "PA_VAULT_VIEW in $PA_VAULT_ENV names a folder that won't do: take the line out, or go back (setup-wizard.sh --view-back)"
+read -r mode conflicts < <(client_setup) || stop "no sync is set up for the copy (setup-wizard.sh --vault)"
+if [[ -n $VIEW ]]; then
+  ok "carrying on with the move: $PA_VAULT_ENV names the view's folder already, and what's done is skipped"
+else
+  [[ $mode != bidirectional ]] ||
+    stop "the copy syncs two-way with no view named, which this stage never leaves: setup-wizard.sh --view-back sets it pull-only"
+  [[ -n $(marked started) ]] || sync_running ||
+    stop "$PA_VAULT_SYNC_UNIT isn't running: the move starts from a copy that syncs"
+  say "This moves the wiki view into your own vault: one folder of it, which the PA publishes"
+  say "the wiki into and Obsidian Sync carries to the phone and the Mac. Your ticks on its action"
+  say "items page come back the same way. For that the vault copy on this devbox goes two-way."
+  printf '\n'
+  say "What the first two-way pass can do: the client sends every difference it finds between"
+  say "the copy and the server. A file it once downloaded that the copy now lacks is deleted on"
+  say "your devices, and a file only in the copy, or changed in it, is uploaded. So, in order:"
+  say "  1. The copy is brought level with the server, in the client's mirror mode, which sends"
+  say "     nothing: whatever in the copy isn't on the server is removed from the copy, and a"
+  say "     file that differs is replaced by the server's. The move goes on only once a pass in"
+  say "     that mode finds nothing left to do."
+  say "  2. The PA's jobs are fenced to the view's folder, and the fence is tested."
+  say "  3. Right after the switch you look at Sync's activity, and the move goes back at once if"
+  say "     this devbox sent anything outside the folder. Nothing is published before that."
+  say "From then on a change made in the copy by hand, outside the PA's units, reaches your"
+  say "devices. If something in your notes does go wrong, Sync's version history is the way back."
+  printf '\n'
+  say "Keep the phone and the Mac at hand, with Obsidian open on the vault, and leave it open on"
+  say "the Mac until you're asked what the first two-way pass sent: Sync's activity log is"
+  say "cleared when Obsidian closes. Run this in tmux, so a dropped connection doesn't end it"
+  say "half-way. If it does stop, running it again carries on, and this goes back:"
+  say "    $VIEW_WIZARD --view-back"
+  say "It prints counts, times, and yes or no, never a name or a line of a note."
+  printf '\n'
+  if ! confirm "Move the wiki view into your vault, and switch the vault copy to two-way?"; then
+    # A move that stopped earlier may have left the Sync unit stopped: its exit says how to go back.
+    [[ -z $(marked started) ]] || exit 1
+    say "Nothing was changed."
+    exit 0
+  fi
+fi
+run sudo -v
+pause
+
+# ── W2 ────────────────────────────────────────────────────────────────────
+stage "Name the view's folder"
+if [[ -n $VIEW ]]; then
+  if [[ $mode != bidirectional ]]; then
+    # Not two-way yet, so nothing was published: the folder is still to start empty.
+    read -r state files < <(view_py taken)
+    [[ $state == free || $state == empty ]] ||
+      stop "the view's folder isn't empty ($files files), and the copy never went two-way: go back first (setup-wizard.sh --view-back)"
+  fi
+  ok "$PA_VAULT_ENV names the view's folder"
+else
+  say "The view is one folder of your vault, and the PA's alone: a publish mirrors the wiki into"
+  say "it and removes whatever else it holds. So name a folder the vault doesn't have yet, by"
+  say "its path in the vault, such as Wiki. It can't be the daily-notes folder, hold it, or be in"
+  say "it, and it can't be hidden. Nothing is changed until it's checked."
+  printf '\n  %sThe view'"'"'s folder, relative to the vault%s ' "$BOLD" "$RESET"
+  read -r named || true
+  named=${named%/}
+  problem=$(view_folder_problem "$named")
+  [[ -z $problem ]] || stop "that folder $problem: nothing was named"
+  VIEW=$named
+  ok "the folder will do, and the copy holds nothing by that name"
+fi
+pause
+
+# ── W3 ────────────────────────────────────────────────────────────────────
+stage "Bring the copy level with the server"
+if [[ $mode == bidirectional ]]; then
+  ok "done already: the copy went two-way from a copy shown level"
+else
+  say "Two-way, the client sends every difference between the copy and the server. So it runs"
+  say "first in its mirror mode, which only downloads: it brings back what the copy lacks,"
+  say "removes what only the copy holds, and puts back what differs, until a pass finds nothing"
+  say "to do. The Sync unit stays stopped from here until the copy goes two-way."
+  [[ -n $(marked started) ]] || mark started "$(date +%s)"
+  run sudo systemctl stop "$PA_VAULT_SYNC_UNIT"
+  # The folder an earlier run made, still empty: out of the copy while it's levelled.
+  rmdir "$PA_VAULT/$VIEW" 2>/dev/null || true
+  level_the_copy
+  if [[ $LEVEL_PASS != clean ]]; then
+    bad "the copy can't be shown level with the server, so a two-way pass could send something of its own"
+    say "Going back now: the copy never went two-way."
+    pause
+    view_goes_back
+  fi
+  count_outside before
+fi
+pause
+
+# ── W4 ────────────────────────────────────────────────────────────────────
+stage "Fence the view's folder"
+if [[ $mode == bidirectional && $(marked fence) == held ]] && units_as_rendered; then
+  ok "done already: the fence held, and the units are as they were installed then"
+else
+  say "The Sync unit stays stopped while the fence goes in: nothing syncs two-way until it has"
+  say "held. The view is named in $PA_VAULT_ENV and held back, so the jobs publish nothing yet."
+  [[ $mode == bidirectional ]] || run sudo systemctl stop "$PA_VAULT_SYNC_UNIT"
+  jobs_before=$(jobs_run)
+  [[ $(marked first_pass) == nothing ]] || hold_the_view
+  set_env_value "$PA_VAULT_ENV" PA_VAULT_VIEW "$VIEW"
+  ok "named the view's folder in $PA_VAULT_ENV"
+  run "$DEPLOY_DIR/install-schedules.sh"
+  [[ $(jobs_run) == "$jobs_before" ]] || stop "the capture and nightly units no longer run what they ran"
+  ok "the capture and nightly units run what they ran, and may write the view's folder"
+  say "Now a process confined as the capture unit is writes one file in the folder, and tries"
+  say "one outside it, at the root of the copy. Both are hidden, and neither is left behind."
+  status=0
+  fenced probe-fence || status=$?
+  case $status in
+    0) wrong=0 ;;
+    6[5-9] | 7[01]) wrong=$((status - 64)) ;;
+    *) stop "the fenced process didn't run as written (status $status): the fence is untested" ;;
+  esac
+  if ((wrong & 2)); then
+    attempt="written: there is no fence"
+  elif ((wrong & 4)); then
+    attempt="stopped, but not as a read-only filesystem stops it"
+  else
+    attempt="refused"
+  fi
+  if ((wrong)); then
+    bad "the fence didn't hold: inside the folder it wrote: $( ((wrong & 1)) && echo no || echo yes); its write outside: $attempt"
+    say "Going back now, before anything syncs two-way."
+    pause
+    view_goes_back
+  fi
+  mark fence held
+  ok "it wrote inside the view's folder, and was refused outside it"
+fi
+pause
+
+# ── W5 ────────────────────────────────────────────────────────────────────
+stage "Switch the copy to two-way"
+if [[ $mode == bidirectional && $conflicts == merge ]] && vault_set_up && sync_running; then
+  ok "done already: $PA_VAULT_SYNC_UNIT syncs the copy two-way, conflicts merged"
+else
+  if [[ $mode != bidirectional || $conflicts != merge ]]; then
+    # Before the client is set two-way: from here on the folder may reach a device.
+    mark switched "$(date +%s)"
+    client_set --mode bidirectional --conflict-strategy merge
+    read -r mode conflicts < <(client_setup) || stop "the client no longer reports how the copy syncs"
+    [[ $mode == bidirectional && $conflicts == merge ]] ||
+      stop "the client doesn't report two-way with conflicts merged"
+    ok "the client reports two-way, conflicts merged"
+  fi
+  run "$DEPLOY_DIR/install-vault-sync.sh"
+  vault_set_up || stop "the Sync wrapper refuses the copy as it's set up now, so nothing syncs"
+  sync_running || run sudo systemctl start "$PA_VAULT_SYNC_UNIT"
+  wait_for 60 sync_running || stop "$PA_VAULT_SYNC_UNIT didn't start"
+  ok "$PA_VAULT_SYNC_UNIT syncs the copy two-way, conflicts merged"
+  note "Giving Sync $VIEW_SETTLE seconds for its first two-way pass…"
+  sleep "$VIEW_SETTLE"
+fi
+pause
+
+# ── W6 ────────────────────────────────────────────────────────────────────
+stage "What the first two-way pass sent"
+if [[ $(marked first_pass) == nothing ]]; then
+  ok "checked already: this devbox sent nothing outside the view's folder"
+else
+  # Before anything is published: the copy by counts, which can't show what was sent, and
+  # Sync's own activity, which can.
+  count_outside first_pass
+  printf '\n'
+  say "The first two-way pass is done, and the view's folder is still empty. Before anything is"
+  say "published, look at what that pass sent."
+  what_the_devbox_sent
+  mark first_pass "$PICKED"
+  case $PICKED in
+    something)
+      bad "this devbox sent something outside the view's folder"
+      say "Going back now. Sync's version history, in Obsidian on the Mac or the phone, restores"
+      say "a note it changed (the note's menu → Open version history), and Settings → Sync →"
+      say "Deleted files → View one it deleted."
+      pause
+      view_goes_back
+      ;;
+    unsure)
+      stop "nothing is published until that's answered: the view stays held. Look again and carry on, or go back"
+      ;;
+  esac
+  ok "this devbox sent nothing outside the view's folder"
+fi
+release_the_view
+pause
+
+# ── W7 ────────────────────────────────────────────────────────────────────
+stage "Publish the wiki into the folder"
+if page_published; then
+  ok "published already"
+else
+  say "One publish now, by a process confined as the capture unit is. From here on every capture"
+  say "cycle ends with one, and the nightly job publishes after its librarian and dreaming steps."
+  status=0
+  fenced publish || status=$?
+  ((status == 0)) ||
+    stop "the fenced publish failed (status $status): pa status gives its reason, without content"
+  wait_for "$VIEW_WAIT" page_published ||
+    stop "no action items page yet: another job held the data root's lock, and the next capture cycle publishes. Run this again in a few minutes"
+fi
+page=$(stat -c %Y "$PA_VAULT/$VIEW/$VIEW_PAGE")
+ok "the view's folder holds $(files_in "$PA_VAULT/$VIEW") files; its action items page was written $(date -d "@$page" '+%F %T %Z')"
+printf '\n'
+"$DEPLOY_DIR/check-vault-sync.sh" ||
+  stop "check-vault-sync.sh doesn't pass: fix what it names, then run this again"
+ok "check-vault-sync.sh passes"
+pause
+
+# ── W8 ────────────────────────────────────────────────────────────────────
+stage "See the folder on the phone and the Mac"
+if [[ $(marked seen_on_devices) == yes ]]; then
+  ok "seen already, on both"
+else
+  since=$(date +%s)
+  step "On the phone, open the vault in Obsidian and find the view's folder in the file list."
+  step "Open its page Action items (action-items): every open loop, with a box to tick."
+  printf '  %sPress Enter the moment the action items page shows on the phone (type n first if it hasn'"'"'t after a few minutes):%s ' "$BOLD" "$RESET"
+  reply
+  [[ $REPLY != [nN]* ]] ||
+    stop "the folder hasn't reached the phone: check Sync there (Settings → Sync), then run this again. The copy stays two-way meanwhile"
+  ok "the phone shows it, $(($(date +%s) - since)) seconds after this stage began"
+  yes_or_no "Does the Mac show the folder too?" ||
+    stop "the folder hasn't reached the Mac: check Sync there (Settings → Sync), then run this again. The copy stays two-way meanwhile"
+  mark seen_on_devices yes
+  ok "the Mac shows it"
+  note "To leave the folder out of Obsidian's search, graph and task queries: deploy/home/README.md,"
+  note "\"Leaving the folder out of search, the graph and task queries\"."
+fi
+pause
+
+# ── W9 ────────────────────────────────────────────────────────────────────
+stage "Retire the old view"
+if [[ $(marked old_view) == retired ]]; then
+  ok "retired already"
+else
+  say "The old view is the git clone on the Mac, pa-wiki, which iCloud Drive carried to the"
+  say "phone. With the folder on both devices it goes, so two copies of the wiki don't drift."
+  say "The wiki's own git directory stays on the devbox: it is the operations log."
+  step "On the Mac, close the pa-wiki vault's window in Obsidian, then in Terminal:"
+  note "    rm -rf \"\$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/pa-wiki\" ~/.pa-wiki.git"
+  step "That removes the clone, which is its iCloud folder, and its git directory. iCloud then"
+  step "  takes pa-wiki off the phone."
+  step "In Obsidian's vault switcher, on the Mac and the phone, remove pa-wiki if it's still listed."
+  if confirm "Are the clone, its git directory and its iCloud folder gone?"; then
+    mark old_view retired
+    ok "the old view is retired"
+  else
+    SKIPPED+=("retire the old view: delete the pa-wiki clone and ~/.pa-wiki.git on the Mac (setup-wizard.sh --view asks again)")
+  fi
+fi
+pause
+}
+
+# The way back from the move: pull-only, no view named or held, the units as they were, the
+# view's folder out of the copy, and check-vault-sync.sh passing. Each step looks at how things
+# are, so it's safe from any point of the move, and again.
+view_back_stages() {
+local mode view folder left
+
+# ── WB1 ───────────────────────────────────────────────────────────────────
+stage "Back to pull-only"
+jobs_run_this_checkout ||
+  stop "the capture and nightly units aren't installed to run this checkout ($REPO_DIR): go back from the checkout the jobs run, with no PA_JOBS_CHECKOUT"
+view=$(vault_view 2>/dev/null) ||
+  stop "PA_VAULT_VIEW in $PA_VAULT_ENV names a folder that won't do: going back from it is by hand"
+read -r mode _ < <(client_setup) || stop "no sync is set up for the copy (setup-wizard.sh --vault)"
+# A copy found two-way may have sent the folder to a device, whatever was kept of the move.
+[[ $mode != bidirectional || -n $(marked switched) ]] || mark switched "$(date +%s)"
+# From here it changes things, so stopping part-way says how to finish by hand.
+BACK_BEGUN=yes
+run sudo systemctl stop "$PA_VAULT_SYNC_UNIT"
+client_set --mode pull-only
+if [[ -n $view ]]; then
+  view_dir
+  (umask 077 && printf '%s\n' "$view" >"$VIEW_LEAVING")
+fi
+if grep -q '^PA_VAULT_VIEW' "$PA_VAULT_ENV"; then
+  sed -i -e '/^PA_VAULT_VIEW=/d' -e '/^PA_VAULT_VIEW_HOLD=/d' "$PA_VAULT_ENV"
+  ok "took the view out of $PA_VAULT_ENV"
+fi
+run "$DEPLOY_DIR/install-schedules.sh"
+remove_the_fenced_unit
+run "$DEPLOY_DIR/install-vault-sync.sh"
+sync_running || run sudo systemctl start "$PA_VAULT_SYNC_UNIT"
+read -r mode _ < <(client_setup) || mode=unknown
+[[ $mode == pull-only ]] && ! vault_view_named && vault_set_up ||
+  stop "the copy isn't back to pull-only with no view named"
+wait_for 60 sync_running || stop "$PA_VAULT_SYNC_UNIT didn't start"
+ok "the copy syncs pull-only again with no view named, and $PA_VAULT_SYNC_UNIT is running"
+pause
+
+# ── WB2 ───────────────────────────────────────────────────────────────────
+stage "Take the view's folder out"
+if [[ ! -f $VIEW_LEAVING ]]; then
+  ok "no view was named: there is no folder to take out"
+else
+  view=$(<"$VIEW_LEAVING")
+  [[ -n $view && -z $(vault_view_problem "$view" "$(vault_daily_notes)") ]] ||
+    stop "the folder kept in $VIEW_LEAVING won't do as a view's folder: nothing was removed"
+  folder=$PA_VAULT/$view
+  if [[ ! -d $folder || -L $folder ]]; then
+    ok "the view's folder isn't in the copy"
+  elif [[ -z $(marked switched) ]]; then
+    # `switched` is set before the client is first set two-way, so without it nothing here
+    # ever synced the folder.
+    remove_the_view_folder "$folder"
+    ok "removed the view's folder from the copy: the copy never went two-way, so no device has it"
+  else
+    say "The copy is pull-only again, so the deletion arrives as any change of yours does."
+    step "On the Mac or the phone, delete the view's folder in Obsidian."
+    printf '  %sPress Enter once you'"'"'ve deleted it (type s first to leave that for later):%s ' "$BOLD" "$RESET"
+    reply
+    # Whatever the answer, the folder leaves the copy: a file in it that never reached a
+    # device gets no deletion from one, and left here it would be sent by a later two-way.
+    if [[ $REPLY == [sS]* ]]; then
+      left=$(files_in "$folder")
+      remove_the_view_folder "$folder"
+      warn "removed the view's folder from the copy, with the $left files in it. It stays on your"
+      warn "devices until you delete it there: delete the view's folder on the Mac or the phone"
+    elif wait_for "$VIEW_WAIT" view_folder_emptied "$folder"; then
+      remove_the_view_folder "$folder"
+      ok "the deletion reached the copy after $WAITED seconds, and the folder is out of it"
+    else
+      left=$(files_in "$folder")
+      remove_the_view_folder "$folder"
+      warn "no deletion emptied the folder in $VIEW_WAIT seconds, so it was removed from the copy with"
+      warn "the $left files in it. If it's still on a device, delete the view's folder on the Mac or the phone"
+    fi
+  fi
+  rm -f "$VIEW_LEAVING"
+fi
+pause
+
+# ── WB3 ───────────────────────────────────────────────────────────────────
+stage "The copy after going back"
+VIEW=$view
+if [[ -f $VIEW_BEFORE ]]; then
+  count_outside after_back
+fi
+printf '\n'
+"$DEPLOY_DIR/check-vault-sync.sh" ||
+  stop "check-vault-sync.sh doesn't pass: fix what it names, then run $VIEW_WIZARD --view-back again"
+ok "check-vault-sync.sh passes"
+BACK_BEGUN=""
+# Nothing is kept of a move that was undone: the stage starts afresh.
+rm -rf -- "$VIEW_DIR"
+note "The wiki is no longer on your devices. Its git directory on the devbox is as it was: the"
+note "old clone can be made again from it (deploy/home/README.md, The old view)."
+pause
+}
+
+# view_move is the whole move, and view_back the way back alone. Each is called once, from a
+# command bash has read to its end, so an edit to this file mid-run can't break either.
+view_move() {
+  view_stopped_by_a_signal
+  view_stages
+  mark finished "$(date +%s)"
+  rm -f "$VIEW_BEFORE" "$VIEW_WAY_BACK"
+  finish
+  note "The view is a folder of your vault now. deploy/home/check-vault-sync.sh checks it, and"
+  note "pa status shows when it was last published. The way back: setup-wizard.sh --view-back."
+  printf '\n'
+}
+view_back() {
+  view_stopped_by_a_signal
+  view_back_stages
+  printf '\n  %s✓ Back to pull-only, with no view%s\n\n' "$GREEN" "$RESET"
+}
+
 if $only_go_live && synthetic_data_root "$PA_DATA_ROOT" >/dev/null; then
   printf 'error: the go-live moves onto the real data root, not %s: unset PA_DATA_ROOT\n' "$PA_DATA_ROOT" >&2
   exit 2
 fi
 banner "PA setup"
+if $only_view; then view_move; exit 0; fi
+if $only_view_back; then view_back; exit 0; fi
 if $only_go_live; then
   owner_stages
   go_live_stages

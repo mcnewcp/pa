@@ -23,6 +23,8 @@ deploy/home/setup-wizard.sh --gmail      # Gmail's Cloud project and consent, or
 deploy/home/setup-wizard.sh --icloud     # iCloud Calendar's app-specific password and calendars
 deploy/home/setup-wizard.sh --backup     # the backup drive and its repository alone
 deploy/home/setup-wizard.sh --schedules  # turn on the schedules, once the wiki is seeded
+deploy/home/setup-wizard.sh --view       # move the wiki view into the owner's vault (Moving the view into the vault)
+deploy/home/setup-wizard.sh --view-back  # its way back: pull-only, no view named, the folder out
 ```
 
 The scripts that both VMs share take `--vm assistant|librarian`, and work on the assistant's VM without it.
@@ -56,7 +58,7 @@ The scripts that both VMs share take `--vm assistant|librarian`, and work on the
 | `check-librarian.sh` | Checks the librarian VM's fences from inside it |
 | `install-vault-sync.sh [--enable]` | Installs Obsidian's headless Sync client at its pinned version on a pinned Node 22, and `pa-vault-sync.service`; `--enable` starts it once the vault is set up in the mode `vault.env` expects: pull-only, or two-way once a view is named ([The vault copy](#the-vault-copy)) |
 | `check-vault-sync.sh` | Checks the vault copy: the pins, the service, the mode it syncs in against the one `vault.env` expects, no VM shared it, the jobs' units fenced to the view's folder, and the daily notes, the copy and the view's folder by counts and times |
-| `spike-vault-two-way.sh [--back \| --findings]` | The two-way Sync spike (#194), run by the owner with the phone and the Mac at hand: fences a scratch folder of its own, proves the fence, syncs two-way, times each change, and goes back to pull-only; `--back` goes back alone ([The two-way spike](#the-two-way-spike)) |
+| `view.sh publish\|probe-fence` | `publish` runs `pa view publish` on the devbox with the instance's configuration, as the capture cycle's last step does, and refuses while the view is held; `probe-fence` writes one file inside the view's folder and tries one outside it, for the wizard's fenced process ([The view's folder and the fence](#the-views-folder-and-the-fence)) |
 | `gmail.sh auth\|dry-run …` | Runs `pa gmail` on the devbox: the consent (and re-auth), and the dry run's counts ([Gmail](#gmail)) |
 | `install-backup-drive.sh <UUID>` | Mounts the USB SSD with that filesystem UUID at `/mnt/pa-backup`, at every boot, and makes its `restic/` directory the owner's (needs sudo) |
 | `backup.sh` | Runs `pa backup` on the devbox: one restic snapshot of L0, the wiki's git directory, the private eval directory and the private diagnoses directory, on the USB SSD ([The backup](#the-backup)) |
@@ -404,13 +406,25 @@ wiki revert --no-edit 1a2b3c4d > /dev/null
 
 ### The Obsidian view
 
-The owner browses the wiki read-only in Obsidian, on the Mac and the phone. The Mac pulls a clone of `wiki.git` over SSH on the tailnet, and iCloud Drive carries the clone's files to the phone. Nothing is ever pushed back to the devbox, and the librarian is the wiki's only writer. Citations are plain `[ep:…]` text, so the graph view shows only people, organizations, topics and day logs.
+The owner reads the wiki in Obsidian, on the Mac and the phone, as one folder of their own vault (v0.14.2, [ADR-0011](../../docs/adr/0011-wiki-view-in-the-owners-vault.md)). The host publishes the wiki into the view's folder of the vault copy, and Obsidian Sync carries it to the devices. Citations are plain `[ep:…]` text, so the graph shows only people, organizations, topics and day logs.
 
-iCloud is a two-way sync off the owner's devices, which the spec first ruled out (#56, story 109). The owner chose it on 2026-10-22, over Working Copy Pro (#75):
-- Apple holds an encrypted copy. It's end-to-end encrypted only if Advanced Data Protection is on.
-- An edit made on the phone syncs back only as far as the Mac's clone, never to the devbox.
+- **The folder is a mirror.** The librarian is still the wiki's only writer. A page edited on a device is put back by the next publish, and anything else kept in the folder is removed.
+- **The action items page** is the one place a mark comes back from: a ticked box, or a note indented under an item, is captured as a check-off, and the librarian closes or updates the loop it names.
+- **Set up** with `setup-wizard.sh --view` ([Moving the view into the vault](#moving-the-view-into-the-vault)). What the folder holds, the fence around it and the checks are under [The view's folder and the fence](#the-views-folder-and-the-fence), and Obsidian's own settings for it under [Leaving the folder out of search, the graph and task queries](#leaving-the-folder-out-of-search-the-graph-and-task-queries).
 
-On the Mac, clone into Obsidian's iCloud folder, with the git directory outside iCloud, since iCloud's sync can corrupt one:
+A committed eval wiki opens from any clone of this repo: open `evals/wikis/<corpus>/<librarian version>/wiki/` as a vault.
+
+#### The old view
+
+Until v0.14.2 the view was a vault of its own, `pa-wiki`: a git clone of `wiki.git` on the Mac, pulled over SSH on the tailnet, which iCloud Drive carried to the phone, read-only by convention (#56, #75). The move's last stage retires it, once the folder shows on both devices. On the Mac, with the `pa-wiki` vault's window closed:
+
+```sh
+rm -rf "$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/pa-wiki" ~/.pa-wiki.git
+```
+
+That removes the clone, which is its iCloud folder, and its git directory; iCloud then takes `pa-wiki` off the phone. Remove `pa-wiki` from Obsidian's vault switcher on both if it is still listed. The wiki's git directory on the devbox stays: it is the operations log.
+
+After going back (`setup-wizard.sh --view-back`) the clone can be made again. On the Mac, clone into Obsidian's iCloud folder, with the git directory outside iCloud, since iCloud's sync can corrupt one:
 
 ```sh
 vault="$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/pa-wiki"
@@ -424,14 +438,13 @@ git pull --ff-only                            # to refresh, on the Mac
 - **Mac:** `pa-wiki` shows up among Obsidian's iCloud vaults.
 - **Phone:** Obsidian lists the same vault once iCloud has synced it. The phone sees a refresh only after the Mac pulls.
 - **Reading view:** set Obsidian's Settings → Editor → Default view for new tabs to Reading view on both, so an accidental edit doesn't dirty the clone. If `git pull --ff-only` fails because of one, `git checkout -- .` puts the clone back.
-
-To repoint it at the go-live, from the synthetic data root's wiki to the real one: the two wikis share no history, so clone again. On the Mac, quit Obsidian, delete the old clone and its git directory (`rm -rf "$vault" ~/.pa-wiki.git`), and clone as above. Obsidian on both devices opens the new `pa-wiki` in its place once iCloud has synced it; the old pages are gone from the phone too.
-
-A committed eval wiki opens the same way from any clone of this repo: open `evals/wikis/<corpus>/<librarian version>/wiki/` as a vault.
+- **What it costs:** Apple holds a copy of every page, end-to-end encrypted only with Advanced Data Protection on, and an edit made on the phone syncs back only as far as the Mac's clone.
 
 #### Advanced Data Protection
 
-The phone's view of the wiki travels through iCloud Drive, so Apple holds a copy of every page. With Advanced Data Protection on, that copy is end-to-end encrypted: only the owner's devices hold the keys, and Apple can't read it. Without it, Apple holds the keys (stories 111 and 128). Nothing in the PA depends on it either way: the Obsidian view, the vault copy and capture all work the same.
+The view no longer travels through iCloud Drive. It travels through Obsidian Sync with the rest of the owner's vault, end-to-end encrypted under the vault's encryption password, so Obsidian holds a copy it can't read, and Apple holds none once the old view is retired. Until the `pa-wiki` clone and its iCloud folder are deleted ([The old view](#the-old-view)), Apple still holds that copy of every page: end-to-end encrypted only with Advanced Data Protection on, and under keys Apple holds without it (stories 111 and 128).
+
+Advanced Data Protection is the owner's choice for what else they keep in iCloud. Nothing in the PA depends on it: the view, the vault copy and capture all work the same.
 
 To turn it on, on the iPhone: Settings → your name → iCloud → Advanced Data Protection. Apple asks for a recovery contact or a recovery key first, since it can no longer help recover the data; every device signed in to the Apple ID must run a recent enough OS. It also turns off web access to iCloud data unless it's allowed again in the same place.
 
@@ -461,14 +474,14 @@ To check it, run `check-vault-sync.sh`. It checks the pins, the mode the vault s
 - a daily note edited on the phone reaches the copy within minutes;
 - a file written into the copy (`pa-pull-only-check.md`, removed afterwards) never shows on the phone or the Mac.
 
-Re-auth: if the client's login is revoked, the unit stops with status 2. Run `ob login`, then `sudo systemctl restart pa-vault-sync`. If the vault's encryption password changes, run `ob sync-unlink --path ~/.local/share/pa-vault`, then `setup-wizard.sh --vault` again: its sync stage sets the vault up afresh, pull-only.
+Re-auth: if the client's login is revoked, the unit stops with status 2. Run `ob login`, then `sudo systemctl restart pa-vault-sync`. If the vault's encryption password changes, run `ob sync-unlink --path ~/.local/share/pa-vault`, then `setup-wizard.sh --vault` again: its sync stage sets the vault up afresh, pull-only. With a view named, go back first (`setup-wizard.sh --view-back`) and move the view again afterwards (`--view`), since that stage sets up nothing but pull-only.
 
 ### The view's folder and the fence
 
 The wiki view (v0.14.2, [ADR-0011](../../docs/adr/0011-wiki-view-in-the-owners-vault.md)) is one folder of the vault copy, which the client carries to the owner's devices. The host publishes the wiki into it once a view is named:
 
 - **The setting.** `PA_VAULT_VIEW` in `~/.config/pa/vault.env`, beside `PA_VAULT_DAILY_NOTES`: the folder's path relative to the vault, such as `PA_VAULT_VIEW="Wiki"`. Unset means there is no view, and everything is as above. A folder is refused, without being printed, when it is empty, absolute, climbs out of the vault (`..`), isn't a plain path (a `.` part, a doubled or trailing slash), is hidden or in a hidden folder (`.obsidian` holds Obsidian's settings and its plugins' code), is the daily-notes folder or holds it or is in it, holds a quote, a backslash or a control character, or holds a character a link can't carry (`# ^ | [ ]`), since every link in the view names its file by the folder's path.
-- **The Sync wrapper follows it.** `pa-vault-sync` reads `vault.env` at every start. With no view the vault must sync pull-only. With a view it must sync two-way (the client's `bidirectional` mode) with its conflict strategy `merge`. Any other setup, and a `PA_VAULT_VIEW` set to nothing, is refused with status 78. The unit itself doesn't change: it alone writes the rest of the copy, and only what the owner's devices changed.
+- **The Sync wrapper follows it.** `pa-vault-sync` reads `vault.env` at every start. With no view the vault must sync pull-only. With a view it must sync two-way (the client's `bidirectional` mode) with its conflict strategy `merge`. Any other setup, and a `PA_VAULT_VIEW` set to nothing, is refused with status 78. Merged, a note changed on two sides before they synced is combined with Google's diff-match-patch, which can duplicate text, and any other file takes the last change ([Troubleshoot Obsidian Sync](https://obsidian.md/help/sync/troubleshoot)); the spike's ticks on a page the host rewrote meanwhile were merged with no conflict copy. The unit itself doesn't change: it alone writes the rest of the copy, and only what the owner's devices changed.
 - **The fence.** `install-schedules.sh` renders `pa-capture.service` and `pa-nightly.service` with write access to the view's folder alone (`ReadWritePaths`, the path quoted so a name with a space is one path), and makes the folder, since the jobs can't. The rest of the copy stays read-only to them, as the whole copy is with no view. The units follow `vault.env` only when they're rendered, so run `install-schedules.sh` after changing the setting; `check-vault-sync.sh` fails while the installed units grant anything else.
 - **Publishing.** With a view named, every capture cycle ends by publishing the wiki into the folder, and the nightly job publishes again after its librarian step and after its dreaming step. `pa view publish` does it once by hand, under the data root's lock.
   - A publish mirrors the wiki's layout: the index, the root files, the day logs and the pages. It writes what changed, leaves an unchanged file alone so the client has nothing to send, puts back a published file that was edited, and removes whatever else the folder holds, hidden files aside. So the folder is the host's alone: a note kept there is deleted, on the owner's devices too.
@@ -490,23 +503,79 @@ The wiki view (v0.14.2, [ADR-0011](../../docs/adr/0011-wiki-view-in-the-owners-v
   - A publish writes each item's latest check-off in L0 onto the page, and keeps any tick or note the page holds that L0 doesn't yet, so a mark made between a collection and a publish stays and the next cycle collects it. A page that shows no tick never unticks an item: only a check-off in L0 that says so does. A note is published as the owner wrote it.
   - A tick holds its box while its check-off waits for the librarian. Once a run has read it and the loop is open all the same (the owner had the assistant reopen it, or the run left the check-off unplaced), the publish shows the item open again, with its note, and the owner can tick it afresh. No check-off is captured for that: the owner unticked nothing. A device that still held the ticked line unsynced can bring it back, and that is captured once, as a new tick.
   - The source's cadence is `PA_ACTION_ITEMS_CADENCE_MINUTES` (15). `pa status` shows its watermark with how many check-offs wait for the librarian and how many lines the last collection ignored (`check_offs` in `status.json`): counts, never a mark.
-- **To name a view:** set `PA_VAULT_VIEW`, run `install-schedules.sh`, set the client two-way (`ob sync-config --path ~/.local/share/pa-vault --mode bidirectional --conflict-strategy merge`), then `sudo systemctl restart pa-vault-sync` and `check-vault-sync.sh`.
-- **What the first two-way pass sends.** Every difference the client finds between the copy and the server, not the view's folder alone: it deletes on the owner's devices a file it once took that the copy now lacks, and uploads a file only the copy holds, or holds changed. The spike brings the copy level first, in the client's `mirror-remote` mode, and goes two-way only once a pass in that mode finds nothing to do ([The two-way spike](#the-two-way-spike)). Naming a real view needs the same first.
-- **The way back:** take the `PA_VAULT_VIEW` line out, set the client pull-only (`ob sync-config --path ~/.local/share/pa-vault --mode pull-only`), restart the unit, run `install-schedules.sh` and `check-vault-sync.sh`.
-- **What two-way costs.** Under pull-only nothing done on the devbox reaches the owner's notes. Two-way, a change made in the copy by hand, outside the units, syncs to their devices. The fence covers the PA's jobs, the development session's rules cover a session, and Sync's version history is the way back. `setup-wizard.sh --vault` writes its pull-only probe into the copy only while no view is named.
+- **To name a view:** run `setup-wizard.sh --view` ([Moving the view into the vault](#moving-the-view-into-the-vault)). Don't set `PA_VAULT_VIEW` and the client's mode by hand: the copy has to be shown level with the server before it goes two-way, and the fence proven.
+- **What the first two-way pass sends.** Every difference the client finds between the copy and the server, not the view's folder alone: it deletes on the owner's devices a file it once took that the copy now lacks, and uploads a file only the copy holds, or holds changed. So the move brings the copy level first, in the client's `mirror-remote` mode, and goes two-way only once a pass in that mode finds nothing to do.
+- **The hold.** `PA_VAULT_VIEW_HOLD="yes"` in `vault.env`, beside `PA_VAULT_VIEW`, holds a named view back: the jobs run as with no view (`lib.sh job_environment`), so nothing is collected from the folder or published into it, while the Sync wrapper and the units' fence follow the view as named. The move sets it when it names the view and takes it out once the first two-way pass is checked, so a move that stopped in between publishes nothing however long it waits. `view.sh publish` refuses while it is set, and `check-vault-sync.sh` fails.
+- **A publish by hand:** `view.sh publish`, which loads the instance's configuration as `capture.sh` does. Run from a terminal it is not fenced: it runs as the devbox user, who can write the whole copy. A fenced publish is a capture cycle's last step: `sudo systemctl start pa-capture.service`.
+- **The way back:** `setup-wizard.sh --view-back`.
+- **What two-way costs.** Under pull-only nothing done on the devbox reaches the owner's notes. Two-way, a change made in the copy by hand, outside the units, syncs to their devices: a file written, edited or deleted there is written, edited or deleted on the phone and the Mac. The fence covers the PA's jobs, the development session's rules cover a session ([CLAUDE.md](../../CLAUDE.md)), and Sync's version history is the way back for a note: the note's menu → Open version history, or Settings → Sync → Deleted files → View for one deleted. It keeps a note's versions for a month on the Standard plan and twelve on Plus ([Version history](https://obsidian.md/help/sync/version-history)). `setup-wizard.sh --vault` writes its pull-only probe into the copy only while no view is named.
+
+### Moving the view into the vault
+
+`setup-wizard.sh --view` moves the wiki view into the owner's vault (#206). The owner runs it on the devbox, in a terminal (in tmux, so a dropped connection doesn't end it half-way), from the checkout the jobs run, with no `PA_JOBS_CHECKOUT`, and with Obsidian open on the phone and the Mac. It starts only from a pull-only copy whose Sync unit runs, with the wiki seeded, and asks before it changes anything. It prints counts, times, and yes or no: never a name or a line of a note, the folder's own name, or the client's configuration.
+
+Its order is the [two-way spike](#the-two-way-spike)'s, and is safe wherever it stops. Run again, it carries on and skips what is done:
+
+1. **Before anything changes.** It checks what it starts from and says what the first two-way pass can do. Declined here, nothing was changed.
+2. **The folder.** The owner types the folder's path in the vault. It is refused, before anything changes, when it breaks a rule of [the setting](#the-views-folder-and-the-fence), is the daily-notes folder, holds it or is in it (by case too), or is already in the copy with anything in it, as a file, or under a name that differs only by case. The copy is looked at without being listed: a word and a count come back.
+3. **The copy is levelled.** With the Sync unit stopped, the client runs in its `mirror-remote` mode, which only downloads: it restores what the copy lacks, removes what only the copy holds, and reverts what differs. The move goes on only once a pass finds none of the three and leaves the copy as it was (three passes at most). Otherwise it goes back, and the copy never syncs two-way. The client's output names files, so it is counted and dropped. The copy outside the folder is then counted.
+4. **The fence.** The view is named in `vault.env` and held, and `install-schedules.sh` installs the units with the fence. Then a process confined as the capture unit is writes one file in the folder and tries one outside it (`view.sh probe-fence`). That process is `pa-view-fenced.service`, in `/run/systemd/system`: the installed `pa-capture.service`, word for word, but for what it runs. Unless it is refused outside as a read-only filesystem refuses, the move goes back, and the copy never syncs two-way.
+5. **The switch.** The client is set two-way with conflicts merged, `install-vault-sync.sh` restarts the Sync unit, and Sync is given a minute for its first two-way pass.
+6. **The first two-way pass is checked**, before anything is published. The copy outside the folder is counted against its count when level, and the owner reads Sync's activity log on the Mac (the Sync icon in the status bar, or Settings → Sync → Activity log) for anything the device `pa-devbox` sent outside the folder, answering `nothing`, `something` or `unsure`. The log is cleared when Obsidian closes ([Sync activity log](https://obsidian.md/help/sync/messages)), so Obsidian stays open on the Mac from the start of the move; a log that was cleared meanwhile is `unsure`. On `something` the move goes back at once, and Sync's version history restores a note. On `unsure` it stops with the view still held. On `nothing` the hold comes off.
+7. **The first publish**, by the same fenced unit (`view.sh publish`), then `check-vault-sync.sh` must pass.
+8. **The devices.** The owner says when the action items page shows on the phone, and that the Mac shows the folder.
+9. **The old view is retired** by the owner, on the Mac ([The old view](#the-old-view)). Left for later, it is listed as still to do and asked again on the next run.
+
+Where it stops, and what holds meanwhile:
+
+| It stopped | The devbox is left | Run again |
+|---|---|---|
+| before or while levelling | pull-only, with the Sync unit perhaps stopped; no view named | it levels again |
+| after the fence, before the switch | pull-only, Sync unit stopped; the view named and held, the units fenced, the folder empty | it levels and proves the fence again |
+| after the switch, before the check | two-way; the view held, so capture goes on and nothing is published | it asks what the first pass sent |
+| after the check | two-way; the view named, so the next capture cycle publishes, fenced | it publishes if nothing has, and carries on |
+
+A move that stops part-way (a failed step, Ctrl-C, a terminal that hangs up) says how to carry on and how to go back, by the wizard and by hand, and keeps that in `~/.local/state/pa/vault-view-move/way-back`. What it keeps of a move under way is beside it in `state`: `key=value`, each a number or one of its own fixed words. While the Sync unit is stopped the owner's daily notes don't reach the copy, so don't leave a stopped move overnight: carry on, or go back.
+
+**The way back** is `setup-wizard.sh --view-back`, safe to run at any point of the move, after it, and again:
+
+1. **Back to pull-only.** The Sync unit stopped, the client set pull-only, the `PA_VAULT_VIEW` and `PA_VAULT_VIEW_HOLD` lines out of `vault.env`, the units installed again without the fence's grant, the Sync unit restarted. The folder's path is kept aside until the folder is out (`leaving` beside `state`, mode 0600), since `vault.env` no longer names it.
+2. **The folder out.** If the copy never went two-way the folder is removed. Otherwise the owner deletes the view's folder on a device, the deletion arrives as any change of theirs does, and what is left of the folder leaves the copy whether or not it arrives: a file in it that never reached a device would be sent by a later two-way.
+3. **The check.** `check-vault-sync.sh` must pass, and nothing is kept of the move.
+
+By hand, in this order, noting the folder `PA_VAULT_VIEW` names first:
+
+```sh
+sudo systemctl stop pa-vault-sync.service
+~/.local/share/pa/vault-sync/bin/ob sync-config --path ~/.local/share/pa-vault --mode pull-only >/dev/null
+sed -i -e '/^PA_VAULT_VIEW=/d' -e '/^PA_VAULT_VIEW_HOLD=/d' ~/.config/pa/vault.env
+deploy/home/install-schedules.sh
+sudo rm -f /run/systemd/system/pa-view-fenced.service && sudo systemctl daemon-reload
+deploy/home/install-vault-sync.sh    # restarts pa-vault-sync.service
+deploy/home/check-vault-sync.sh
+```
+
+Then delete the view's folder on the Mac or the phone, and remove what is left of it from the copy. Going back undoes neither the old view's retiring ([The old view](#the-old-view) makes the clone again) nor a check-off already captured, which stays in L0.
+
+The checks, afterwards:
+
+- `check-vault-sync.sh`: the copy syncs two-way with conflicts merged, as `vault.env` expects; the Sync unit runs; the capture and nightly units may write the view's folder and nothing else in the copy; the view isn't held; and the folder's files, by count and newest change.
+- `check-schedules.sh` and `pa status`: when the view was last published and its last failure, how many action items are open, and how many check-offs wait for the librarian.
+
+### Leaving the folder out of search, the graph and task queries
+
+In the owner's vault the wiki's pages come up in search, the graph and backlinks beside their own notes, and every open loop on the action items page is a checkbox line a task query finds. Each of these is the owner's choice, set in Obsidian. What follows was checked on 2026-12-15 against Obsidian's help ([Search](https://obsidian.md/help/plugins/search), [Graph view](https://obsidian.md/help/plugins/graph), [Sync settings](https://obsidian.md/help/sync/settings)) and the plugins' own documentation ([Tasks](https://publish.obsidian.md/tasks/Queries/Global+Query), [Dataview](https://blacksmithgu.github.io/obsidian-dataview/queries/data-commands/)). Below, `Wiki` stands for the view's folder.
+
+- **Search, the graph and unlinked mentions, together: Excluded files.** Settings → Files and links → Excluded files → Manage, and add the folder's path. The setting's own description, which Obsidian's help doesn't document further, says excluded files are hidden in Search, Graph view and Unlinked mentions, and less noticeable in the Quick switcher and link suggestions. The pages still open, link and sync, and a search that names a path or a file (`path:`, `file:`) still finds them, as users on Obsidian's forum report. Excluded, they no longer turn up in an ordinary search either, which may be more than wanted: the narrower settings below leave that alone. Whether Sync carries the setting to the other device isn't documented, so check it on both.
+- **One search.** Add `-path:"Wiki"`: `path:` finds text in a file's path, and a hyphen in front excludes what matches.
+- **The graph alone.** In Graph view, Filters → Search files filters the graph's notes by a search term, written as in Search: `-path:"Wiki"`.
+- **Tasks plugin queries.** In Tasks' settings, Global query, which Tasks adds to the start of every query in the vault (Tasks 3.5.0 and later): `path regex does not match /^Wiki\//`. A query that wants the action items back says `ignore global query` (4.6.0 and later). A global filter, in the same settings, is the other way: with one set, only checklist lines carrying it are tasks, so the page's items are none. With none, a box ticked through Tasks gets a done date (`✅` and the day, unless "Set done date on every completed task" is turned off), which the check-off collector reads past: it finds an item by its id wherever the line carries it.
+- **Dataview queries.** A query leaves the folder out in its `FROM`, as Dataview's documentation writes it for a folder: `FROM #tag and -"Wiki"`. A folder's path takes no trailing slash.
+- **Not Sync's own Excluded folders** (Settings → Sync → Excluded folders): that stops the folder syncing on that device, so the view never arrives there and no tick comes back. Sync's settings don't sync across devices, so it is set on each.
 
 ### The two-way spike
 
-`spike-vault-two-way.sh` is the client's first two-way use on the real vault (#194), before any view is built. The owner runs it in a terminal on the devbox (in tmux, so a dropped connection doesn't end it half-way), from the checkout that holds it, with Obsidian open on the phone and the Mac. It starts only from a pull-only copy with no view named, and asks before it changes anything. It ran on 2026-12-14, before the host published anything ([findings](../../docs/research/vault-two-way-spike.md)). Run again from a checkout that publishes (#195), the capture cycle would publish the wiki into its scratch folder and remove the spike's own files from it, so it is kept as the record of what was run, not to run again.
-
-- **The copy is levelled first.** A first two-way pass sends every difference the client finds between the copy and the server: a file the client once took and the copy now lacks is deleted on the owner's devices, and a file only in the copy, or changed in it, is uploaded. So, with the Sync unit stopped, the client first runs once in its `mirror-remote` mode, which only downloads: it restores what the copy lacks, removes what only the copy holds, and reverts what differs. The spike goes on only once such a pass finds none of the three and leaves the copy as it was (three passes at most). Otherwise it goes back, and the copy never syncs two-way. The client's output names files, so it's counted and dropped.
-- **The scratch folder.** It names `pa-two-way-spike`, a folder of its own, as the view's folder, and refuses if the copy already holds something by that name. Everything it writes there is fixed, fictional text.
-- **The jobs keep their code.** It installs the units with `PA_JOBS_CHECKOUT` set to the checkout the installed units already run, so only their confinement changes, and stops if they run anything else afterwards. A `PA_JOBS_CHECKOUT` the owner gives must name that same checkout, and is taken on its own only when the units don't say which they run.
-- **The fence comes first.** With the Sync unit stopped, a process confined as the capture unit is writes one file in the folder and tries one outside it. That process is `pa-spike-fenced.service`, in `/run/systemd/system`: the installed `pa-capture.service`, word for word, but for what it runs. If it isn't refused by a read-only filesystem, the spike goes back, and the copy never syncs two-way.
-- **The first two-way pass is looked at.** Right after the switch the owner reads Sync's activity on the Mac. If this devbox sent anything outside the scratch folder, the spike goes back at once, and Sync's version history is the way to restore a note.
-- **The measurements.** The fenced process writes, rewrites in place, replaces by rename and deletes, while the owner ticks boxes on the phone, online and offline. The script times what reaches the copy, and asks the owner what the devices show, taking one of a fixed set of words.
-- **Going back** is its last three stages, and `spike-vault-two-way.sh --back` alone: the unit stopped, the client pull-only, the `PA_VAULT_VIEW` line out, the units installed again, the Sync unit restarted, then the scratch folder deleted on a device and `check-vault-sync.sh`. The folder leaves the copy whether or not a device's deletion arrives, since a file in it that never reached a device would be sent by a later two-way. It's safe to run at any point, and again. A spike that stops part-way (a failed step, Ctrl-C, a terminal that hangs up) prints the same steps to run by hand and keeps them in `way-back` beside the findings, and run again it offers to carry on or go back.
-- **The findings** are in `~/.local/state/pa/vault-two-way-spike/`, outside the repository and the copy: `findings` (`key=value`, each a number or one of the script's fixed words) and `findings.md` (the same under the ticket's questions). `--findings` prints them. They hold no name or line of a note, and the script prints none, nor the client's configuration. While it runs it also keeps a count of the copy's files as numbers alone (inode, size, times), nothing made from a name.
+The client's first two-way use on the real vault was a spike (#194), run by the owner on 2026-12-14 over a scratch folder of its own, before the host published anything. [Its findings](../../docs/research/vault-two-way-spike.md) are what the move's order rests on: the copy levelled in `mirror-remote` mode first, the fence proven by a process confined as the capture unit is, the first two-way pass read in Sync's activity, and a way back that takes the folder out of the copy whether or not a device's deletion arrives. Its script, `spike-vault-two-way.sh`, is retired: run from a checkout that publishes, the capture cycle would have published the wiki into its scratch folder. What it proved lives on in `setup-wizard.sh --view` and `--view-back`, and the script itself is in the repository's history (#194).
 
 ## Gmail
 
