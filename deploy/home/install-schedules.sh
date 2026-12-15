@@ -48,7 +48,9 @@ view=$(vault_view)
 if [[ -n $view ]]; then
   [[ -d $PA_VAULT ]] ||
     die "vault.env names a view, and the vault copy ($PA_VAULT) is missing: run install-vault-sync.sh first"
-  mkdir -p "$PA_VAULT/$view"
+  # Its own words if it fails: mkdir's would name the folder.
+  mkdir -p "$PA_VAULT/$view" 2>/dev/null ||
+    die "the view's folder can't be made in the vault copy ($PA_VAULT): is the copy the devbox user's to write?"
 fi
 
 changed=false
