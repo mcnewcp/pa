@@ -37,3 +37,5 @@ class CandidateKind(StrEnum):
     """An open loop whose estimated due date has passed. It is never past due by it."""
     LOOP_UNDATED = "loop-undated"
     """An open loop with neither a due date nor an estimate."""
+    NOTE_TASKS = "note-tasks"
+    """A daily note whose latest version has more unticked checkboxes than loops cite it."""

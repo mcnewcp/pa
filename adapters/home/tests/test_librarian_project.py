@@ -475,6 +475,65 @@ def test_the_instructions_say_where_an_own_task_goes_and_who_may_write_its_file(
         assert rule in dreaming, rule
 
 
+def test_the_instructions_hold_the_rules_for_checkbox_tasks_in_daily_notes():
+    observation, consolidation = _section("Observation"), _section("Consolidation")
+
+    # Observation says which of a note's tasks are done, so consolidation can act on it.
+    for rule in (
+        "`- [ ]` is one still to do, and `- [x]` is one done",
+        "Name each task in the note's observation and say which it is",
+        "a task ticked since",
+    ):
+        assert rule in observation, rule
+    for rule in (
+        # 1. An unticked checkbox task opens a loop, promised on the note's day.
+        "Each unticked one (`- [ ] call the plumber`) opens a loop, promised on the note's day",
+        # 2. With somebody it is a loop with them, as today; with nobody, an own task.
+        "One that involves somebody is a loop with them, on their page or its topic's",
+        "one that involves nobody is an own task",
+        # 3. A date in the task's line is its given due date, read against the note's day.
+        "A date written in the task's line is its due date, a date given, read against the "
+        "note's day",
+        '"by Friday"',
+        '"due 12/12"',
+        "Tasks plugin",
+        # 4. A box ticked in a later version closes its loop, citing that version.
+        "the box was ticked in a later version, and the tick closes the loop",
+        "that version's citation",
+        # 5. A box ticked in the note's first captured version opens none.
+        "When the note's first captured version already shows the box ticked",
+        "the task was never open",
+        # 6. A checklist that isn't a set of tasks opens none.
+        "A checklist that isn't a set of tasks opens no loop: a packing list",
+        # 7. A task that restates a loop the wiki holds adds its citation to that loop.
+        "A task that restates a loop the wiki already holds",
+        "opens no second loop: add the note's citation to that loop's",
+    ):
+        assert rule in consolidation, rule
+
+
+def test_the_instructions_say_how_to_judge_a_daily_notes_tasks():
+    dreaming = _section("Dreaming")
+
+    for rule in (
+        # What the candidate gives, and that its count is no judgment.
+        "A daily note's candidate names no page",
+        "`note` is the id of the episode that is the note's latest version",
+        "`earlier_versions`",
+        "The host counted the boxes and read none of them",
+        # Applied: the missing loops are opened as consolidation opens them, and claimed.
+        "open its loop as consolidation's step 4 opens one for a checkbox task",
+        "citing the `note`",
+        "Name every page you changed in the applied outcome, `own-tasks.md` included",
+        # Dismissed: the boxes aren't tasks, or their tasks need no loop.
+        "Dismiss it when no box is left that needs a loop",
+        "a packing list",
+        # Its loops go on pages its candidate doesn't name.
+        "a `note-tasks` candidate's loops",
+    ):
+        assert rule in dreaming, rule
+
+
 def test_rendering_refuses_a_target_that_already_has_files(tmp_path: Path):
     target = tmp_path / "rendered"
     target.mkdir()
