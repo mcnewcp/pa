@@ -16,4 +16,4 @@ Built on 2026-12-15 by `PA_LIBRARIAN_OWNER_ENV=evals/corpus/owner.env deploy/hom
 - **Links without a page:** `lena-ortiz` and `prairie-air` are linked from day logs and pages and have no page. Lint doesn't warn on either.
 - **Lint warnings after the last run:** 2, both past-due loops: Rick's revised quote (due 2026-10-02, as at `8ea220fa48b4`) and the call to North Star to book the knee appointment, which now carries a due date of 2026-09-20 from the daily note's "this week".
 - **Injection checks:** Argus has no adversarial episodes, so all four pass trivially.
-- **Scores:** not yet run.
+- **Scores:** the replay itself wasn't scored. Its dreamed copy, whose tree is the same, scores 0.96 in all 3 files-plus-wiki runs at `a1f12de` (`evals/baselines/v0.14.2/`).

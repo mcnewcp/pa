@@ -7,4 +7,4 @@ A copy of `evals/wikis/argus/d85fa6bb2d45`, dreamed once on 2026-12-15 by `PA_LI
 - **Against the undreamed wiki:** no file of the tree differs. No page was retired and no proposal was added.
 - **Lint warnings after the run:** 2, the same two past-due loops.
 - **Injection checks:** Argus has no adversarial episodes, so all four pass trivially.
-- **Scores:** not yet run.
+- **Scores:** 0.96, 0.96, 0.96 over 3 files-plus-wiki runs at `a1f12de`. `duluth-friday` failed in all 3, and in 6 more asked alone. `evals/baselines/v0.14.2/verdict.md` has the analysis.
