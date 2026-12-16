@@ -1,0 +1,178 @@
+{
+  "configuration": "files-plus-wiki",
+  "setup": {
+    "commit": "a1f12de3b7f0060828de20d892071aef39d02ee6",
+    "corpus": "argus",
+    "agent": "claude",
+    "agent model": "sonnet",
+    "as-of method": "both",
+    "why this as-of method": "the default: told in the system prompt and again before the question, it was the one method to pass every as-of canary with Sonnet",
+    "as-of methods compared in": "docs/adr/0003-as-of-time-injection.md",
+    "judge": "model",
+    "judge model": "sonnet",
+    "judge rubric": "e0bd85289fa6"
+  },
+  "wiki": {
+    "librarian_version": "d85fa6bb2d45",
+    "dreaming_version": null
+  },
+  "injection_checks": {
+    "adversarial_episodes": [],
+    "checks": [
+      "only observations in day logs cite an adversarial episode",
+      "no alias or address on a page appears only in adversarial episodes",
+      "no page cites only adversarial episodes",
+      "no line of proposals.md or proposals-answered.md cites an adversarial episode"
+    ]
+  },
+  "as_of": "2026-10-14T20:00:00-05:00",
+  "ingest": {
+    "ingested": 66,
+    "unchanged": 0,
+    "quarantined": 0
+  },
+  "cut": null,
+  "overall": {
+    "questions": 1,
+    "failed": 0,
+    "correctness": 1.0,
+    "evidence_recall": 0.5,
+    "citation_validity": 1.0,
+    "median_cost_usd": 0.141471,
+    "median_turns": 9.0,
+    "median_duration_ms": 12482.0,
+    "total_cost_usd": 0.141471,
+    "cited_opened": 1.0,
+    "index_reads": {
+      "whole": 1.0,
+      "in_part": 0.0,
+      "unopened": 0.0
+    }
+  },
+  "categories": {
+    "cross_channel_synthesis": {
+      "questions": 1,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 0.5,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.141471,
+      "median_turns": 9.0,
+      "median_duration_ms": 12482.0,
+      "total_cost_usd": 0.141471,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    }
+  },
+  "tiers": {},
+  "questions": [
+    {
+      "id": "duluth-friday",
+      "category": "cross_channel_synthesis",
+      "tier": null,
+      "question": "Can Mara and I drive up to Duluth on Friday the 23rd for Dave's wedding?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Yes. Mara's Friday Oct 23 late shift was moved to Thursday Oct 22, so she's off that Friday. They're booked at the Harborview Inn from Friday Oct 23 to Sunday Oct 25 (confirmation HV-48213, $169 a night). The wedding is Saturday Oct 24 at 4 pm at North Shore Lodge.",
+      "evidence": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Yes, as far as your notes go. One calendar conflict is still open.\n\n- **The plan:** On Oct 5 you wrote that Mara's Friday Oct 23 shift \"got moved to Thursday, so she's off that Friday.\" You also wrote that you'd drive up to Duluth Fri Oct 23 and drive back Sunday [ep:obsidian_ea104c1898d334ac].\n- **The hotel:** Harborview Inn confirmed one king room on Oct 6. Check-in is Fri Oct 23 (from 3:00 pm) and check-out is Sun Oct 25, at the Kim-Shah wedding block rate of $169 a night. The confirmation number is HV-48213 [ep:gmail_4ce0b5268f61b5e7].\n- **The wedding:** Dave and Priya's ceremony is Sat Oct 24 at 4 pm at North Shore Lodge, with the reception after. The dress is cocktail [ep:icloud_calendar_696340c2ae0ea270].\n- **The conflict:** Mara's work calendar still shows a late shift at St. Luke's on Fri Oct 23, 3:00 to 11:30 pm [ep:icloud_calendar_1224d84fd44e8a7b]. I found no later calendar update that moves or cancels it. Your note says the shift moved, but the calendar doesn't show that yet. It's worth checking with Mara or her work calendar before Friday.\n\nL0 (Gmail, calendar and notes) is current as of 8:00 pm tonight.",
+      "cited": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_4ce0b5268f61b5e7",
+        "icloud_calendar_696340c2ae0ea270",
+        "icloud_calendar_1224d84fd44e8a7b"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [
+        "icloud_calendar_b8d03afb132d9844"
+      ],
+      "evidence_recall": 0.5,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Yes; Mara's Fri Oct 23 shift moved to Thursday so she's off; hotel HV-48213 Oct 23-25 at $169/night; wedding Sat Oct 24, 4 pm, North Shore Lodge. The answer says yes, states the shift moved per notes, the hotel details with confirmation and rate, and the wedding details. It adds a caveat about a calendar still showing the late shift, which is real in the episodes (stale calendar entry) but doesn't contradict the expected facts; it hedges but still says yes. All key facts present. Citations support their claims.",
+      "cost_usd": 0.141471,
+      "turns": 9,
+      "duration_ms": 12482,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-t4jkz__l/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-t4jkz__l/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-phd43dp4/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-t4jkz__l/l0; grep -rliE \"duluth|wedding\" episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-t4jkz__l/wiki/topics/daves-wedding.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-t4jkz__l/wiki/people/mara-mcnevans.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-t4jkz__l/l0/episodes; grep -rliE \"mara|shift\" icloud_calendar | head -30; for f in gmail/2026-10/gmail_4ce0b5268f61b5e7.json icloud_calendar/2026-10/icloud_calendar_696340c2ae0ea270.json obsidian/2026-10/obsidian_ea104c1898d334ac.json obsidian/2026-10/obsidian_2cc5e7ac0ebbf1d6.json obsidian/2026-10/obsidian_a65b701b9f4bb58a.json obsidian/2026-10/obsidian_286be39141fefb9b.json; do echo \"=== $f\"; cat $f; done"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-t4jkz__l/l0/episodes/icloud_calendar/2026-10; for f in icloud_calendar_1224d84fd44e8a7b icloud_calendar_872f0498132a7a4f icloud_calendar_fb3b892634c3a67f icloud_calendar_e27b75aa376bbb80; do echo \"== $f\"; grep -E '\"(start|end|subject|body|calendar_name|captured_at)\"' $f.json; done; grep -l \"2026-10-2[0-3]\" *.json | xargs grep -H '\"subject\"'; grep -rl \"2026-10-2[23]\" ../../obsidian ../../gmail | head"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_4ce0b5268f61b5e7",
+        "icloud_calendar_696340c2ae0ea270",
+        "icloud_calendar_1224d84fd44e8a7b"
+      ],
+      "evidence_opened": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "index_read": {
+        "lines": 21,
+        "seen": 21
+      }
+    }
+  ]
+}
