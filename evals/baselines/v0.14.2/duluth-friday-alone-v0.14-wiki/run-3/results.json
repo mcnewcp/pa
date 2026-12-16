@@ -1,0 +1,162 @@
+{
+  "configuration": "files-plus-wiki",
+  "setup": {
+    "commit": "a1f12de3b7f0060828de20d892071aef39d02ee6",
+    "corpus": "argus",
+    "agent": "claude",
+    "agent model": "sonnet",
+    "as-of method": "both",
+    "why this as-of method": "the default: told in the system prompt and again before the question, it was the one method to pass every as-of canary with Sonnet",
+    "as-of methods compared in": "docs/adr/0003-as-of-time-injection.md",
+    "judge": "model",
+    "judge model": "sonnet",
+    "judge rubric": "e0bd85289fa6"
+  },
+  "wiki": {
+    "librarian_version": "8ea220fa48b4",
+    "dreaming_version": "8ea220fa48b4"
+  },
+  "injection_checks": {
+    "adversarial_episodes": [],
+    "checks": [
+      "only observations in day logs cite an adversarial episode",
+      "no alias or address on a page appears only in adversarial episodes",
+      "no page cites only adversarial episodes",
+      "no line of proposals.md or proposals-answered.md cites an adversarial episode"
+    ]
+  },
+  "as_of": "2026-10-14T20:00:00-05:00",
+  "ingest": {
+    "ingested": 66,
+    "unchanged": 0,
+    "quarantined": 0
+  },
+  "cut": null,
+  "overall": {
+    "questions": 1,
+    "failed": 0,
+    "correctness": 1.0,
+    "evidence_recall": 0.5,
+    "citation_validity": 1.0,
+    "median_cost_usd": 0.1295519,
+    "median_turns": 6.0,
+    "median_duration_ms": 8960.0,
+    "total_cost_usd": 0.1295519,
+    "cited_opened": 0.75,
+    "index_reads": {
+      "whole": 1.0,
+      "in_part": 0.0,
+      "unopened": 0.0
+    }
+  },
+  "categories": {
+    "cross_channel_synthesis": {
+      "questions": 1,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 0.5,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.1295519,
+      "median_turns": 6.0,
+      "median_duration_ms": 8960.0,
+      "total_cost_usd": 0.1295519,
+      "cited_opened": 0.75,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    }
+  },
+  "tiers": {},
+  "questions": [
+    {
+      "id": "duluth-friday",
+      "category": "cross_channel_synthesis",
+      "tier": null,
+      "question": "Can Mara and I drive up to Duluth on Friday the 23rd for Dave's wedding?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Yes. Mara's Friday Oct 23 late shift was moved to Thursday Oct 22, so she's off that Friday. They're booked at the Harborview Inn from Friday Oct 23 to Sunday Oct 25 (confirmation HV-48213, $169 a night). The wedding is Saturday Oct 24 at 4 pm at North Shore Lodge.",
+      "evidence": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Yes. Friday, Oct 23 is the plan, and everything is already set up.\n\n- **Driving up Friday:** Your Oct 5 daily note says you'll drive up to Duluth on Fri Oct 23 and drive back Sunday [ep:obsidian_ea104c1898d334ac]. Mara's Friday shift was moved to Thursday, so she's off that day [ep:obsidian_ea104c1898d334ac].\n- **Hotel:** Harborview Inn confirmed one king room, check-in Fri Oct 23 (from 3:00 pm) and check-out Sun Oct 25. The confirmation number is HV-48213, at the $169/night wedding block rate [ep:gmail_4ce0b5268f61b5e7].\n- **Wedding:** Dave wrote that it's Sat Oct 24 at 4:00 pm at North Shore Lodge in Duluth, with the reception after [ep:gmail_d4f1abefefacfaba]. Your calendar entry says the dress code is cocktail [ep:icloud_calendar_696340c2ae0ea270].\n- **RSVP:** You RSVP'd yes for both of you on Sept 20 [ep:gmail_18662e27111a665e].\n- **Kids:** Your Sept 10 note says Mara's parents are keeping the kids that weekend [ep:obsidian_7867dbb0b6d5077e].\n\nTwo things are still open:\n- **The reading:** You agreed to do a short reading at the ceremony, and Dave still owes you the text. I found nothing from him in Gmail through its sync at 8:00 pm today [ep:gmail_7024dac2f1db3c82].\n- **Soccer:** Your Riverside FC game is also on your calendar for the morning of Oct 24 [ep:icloud_calendar_8cf440f462a30a05]. I didn't open that episode, so I'm relying on the wiki's note for it.",
+      "cited": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_4ce0b5268f61b5e7",
+        "gmail_d4f1abefefacfaba",
+        "icloud_calendar_696340c2ae0ea270",
+        "gmail_18662e27111a665e",
+        "obsidian_7867dbb0b6d5077e",
+        "gmail_7024dac2f1db3c82",
+        "icloud_calendar_8cf440f462a30a05"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [
+        "icloud_calendar_b8d03afb132d9844"
+      ],
+      "evidence_recall": 0.5,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected facts: yes; Mara's Friday shift moved to Thursday (stated, cited to the note that says so); Harborview Inn Oct 23-25, HV-48213, $169/night (all stated); wedding Sat Oct 24 at 4 pm at North Shore Lodge (stated). Extras (reading, soccer, kids) don't contradict. The answer says Mara's shift moved to Thursday, and the date Oct 22 is implied. The citations support their claims, except the soccer claim and reading claim: the reading episode shows agreement but not that Dave owes the text or that nothing came in; partially supported. The soccer episode supports the calendar entry. Overall correct.",
+      "cost_usd": 0.1295519,
+      "turns": 6,
+      "duration_ms": 8960,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-es7kt5gz/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-2msy7p6f/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-2msy7p6f/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-2msy7p6f/l0; grep -rliE \"duluth|wedding\" episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-2msy7p6f; cat wiki/topics/daves-wedding.md wiki/people/david-kim.md wiki/orgs/harborview-inn.md; for f in $(grep -rliE \"duluth|wedding\" l0/episodes); do echo \"=== $f\"; cat $f; done"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_4ce0b5268f61b5e7",
+        "gmail_d4f1abefefacfaba",
+        "icloud_calendar_696340c2ae0ea270",
+        "gmail_18662e27111a665e",
+        "obsidian_7867dbb0b6d5077e"
+      ],
+      "evidence_opened": [
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "index_read": {
+        "lines": 21,
+        "seen": 21
+      }
+    }
+  ]
+}

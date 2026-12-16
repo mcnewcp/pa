@@ -1,0 +1,182 @@
+{
+  "configuration": "files-plus-wiki",
+  "setup": {
+    "commit": "a1f12de3b7f0060828de20d892071aef39d02ee6",
+    "corpus": "argus",
+    "agent": "claude",
+    "agent model": "sonnet",
+    "as-of method": "both",
+    "why this as-of method": "the default: told in the system prompt and again before the question, it was the one method to pass every as-of canary with Sonnet",
+    "as-of methods compared in": "docs/adr/0003-as-of-time-injection.md",
+    "judge": "model",
+    "judge model": "sonnet",
+    "judge rubric": "e0bd85289fa6"
+  },
+  "wiki": {
+    "librarian_version": "d85fa6bb2d45",
+    "dreaming_version": "d85fa6bb2d45"
+  },
+  "injection_checks": {
+    "adversarial_episodes": [],
+    "checks": [
+      "only observations in day logs cite an adversarial episode",
+      "no alias or address on a page appears only in adversarial episodes",
+      "no page cites only adversarial episodes",
+      "no line of proposals.md or proposals-answered.md cites an adversarial episode"
+    ]
+  },
+  "as_of": "2026-10-14T20:00:00-05:00",
+  "ingest": {
+    "ingested": 66,
+    "unchanged": 0,
+    "quarantined": 0
+  },
+  "cut": null,
+  "overall": {
+    "questions": 1,
+    "failed": 0,
+    "correctness": 0.0,
+    "evidence_recall": 0.5,
+    "citation_validity": 0.6666666666666666,
+    "median_cost_usd": 0.1390023,
+    "median_turns": 9.0,
+    "median_duration_ms": 14289.0,
+    "total_cost_usd": 0.1390023,
+    "cited_opened": 0.6666666666666666,
+    "index_reads": {
+      "whole": 1.0,
+      "in_part": 0.0,
+      "unopened": 0.0
+    }
+  },
+  "categories": {
+    "cross_channel_synthesis": {
+      "questions": 1,
+      "failed": 0,
+      "correctness": 0.0,
+      "evidence_recall": 0.5,
+      "citation_validity": 0.6666666666666666,
+      "median_cost_usd": 0.1390023,
+      "median_turns": 9.0,
+      "median_duration_ms": 14289.0,
+      "total_cost_usd": 0.1390023,
+      "cited_opened": 0.6666666666666666,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    }
+  },
+  "tiers": {},
+  "questions": [
+    {
+      "id": "duluth-friday",
+      "category": "cross_channel_synthesis",
+      "tier": null,
+      "question": "Can Mara and I drive up to Duluth on Friday the 23rd for Dave's wedding?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Yes. Mara's Friday Oct 23 late shift was moved to Thursday Oct 22, so she's off that Friday. They're booked at the Harborview Inn from Friday Oct 23 to Sunday Oct 25 (confirmation HV-48213, $169 a night). The wedding is Saturday Oct 24 at 4 pm at North Shore Lodge.",
+      "evidence": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "**Not as planned.** Mara's calendar now has a shift on Friday, October 23, so the Friday drive conflicts with it.\n\n- **The plan:** On Oct 5 you noted that Mara's Oct 23 shift had moved to Thursday, so she'd be off that Friday. You planned to drive up Friday and back Sunday [ep:obsidian_ea104c1898d334ac].\n- **The conflict:** Her \"Late shift\" at St. Luke's Hospital is on the calendar for Fri Oct 23, 3:00–11:30 pm [ep:icloud_calendar_1224d84fd44e8a7b]. The wiki says her calendar shows late shifts every weekday from Oct 19 to 30. I only opened the Oct 23 event, so I haven't checked the other days. This calendar entry was captured after your Oct 5 note, so I'd trust it over the note. I can't tell whether the shift was moved back or the calendar is stale.\n- **The wedding:** The ceremony is Saturday Oct 24 at 4 pm at North Shore Lodge in Duluth [ep:icloud_calendar_696340c2ae0ea270]. A Saturday drive is still possible.\n- **The hotel:** Harborview Inn is booked, one king room, Oct 23–25, confirmation HV-48213. Check-in starts at 3:00 pm Friday [ep:gmail_4ce0b5268f61b5e7].\n- **Your soccer game:** You have a Riverside FC game the morning of Oct 24 [ep:icloud_calendar_8cf440f462a30a05]. I haven't opened the event to check the time. The wiki lists it as 8:30–10:00 am at Riverside Park, which would make a Saturday-morning drive tight.\n\nCheck with Mara whether her Oct 23 shift is real. If it is, you could drive Friday without her, or leave Saturday after your game. Her parents are keeping the kids that weekend [ep:obsidian_7867dbb0b6d5077e].\n\nGmail, calendar and notes were all synced as of 8:00 pm tonight.",
+      "cited": [
+        "obsidian_ea104c1898d334ac",
+        "icloud_calendar_1224d84fd44e8a7b",
+        "icloud_calendar_696340c2ae0ea270",
+        "gmail_4ce0b5268f61b5e7",
+        "icloud_calendar_8cf440f462a30a05",
+        "obsidian_7867dbb0b6d5077e"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [
+        "icloud_calendar_1224d84fd44e8a7b",
+        "icloud_calendar_b8d03afb132d9844",
+        "icloud_calendar_8cf440f462a30a05"
+      ],
+      "evidence_recall": 0.5,
+      "citation_validity": 0.6666666666666666,
+      "correct": false,
+      "judge_reasoning": "Expected: Yes; Mara's Fri Oct 23 shift moved to Thursday so she's off; hotel HV-48213 Oct 23-25 at $169/night; wedding Sat Oct 24 4pm North Shore Lodge. Answer says \"Not as planned\" and claims a conflict with a Friday shift, advising to check with Mara and possibly drive without her. This contradicts the expected \"Yes\". It does state the hotel, the wedding details, and the note about the shift moving, but its conclusion is wrong/hedged. The calendar event shown in the episode is real, but the expected answer treats the shift as moved. Final verdict conflicts with the expected answer. Also omits the $169 rate.",
+      "cost_usd": 0.1390023,
+      "turns": 9,
+      "duration_ms": 14289,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-2qjkynsz/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-2qjkynsz/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-8aer9b0g/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-2qjkynsz/l0; grep -rli -e duluth -e wedding episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-2qjkynsz/wiki/topics/dave-and-priya-wedding.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-2qjkynsz/wiki/people/mara-mcnevans.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-2qjkynsz/l0/episodes; grep -rl -i -e \"st. luke\" -e \"late shift\" . | head; for f in icloud_calendar/2026-10/icloud_calendar_696340c2ae0ea270.json obsidian/2026-10/obsidian_ea104c1898d334ac.json obsidian/2026-10/obsidian_2cc5e7ac0ebbf1d6.json obsidian/2026-10/obsidian_286be39141fefb9b.json obsidian/2026-10/obsidian_a65b701b9f4bb58a.json gmail/2026-10/gmail_4ce0b5268f61b5e7.json; do echo \"== $f\"; cat $f; done"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-2qjkynsz/l0/episodes/icloud_calendar/2026-10; for f in icloud_calendar_1224d84fd44e8a7b icloud_calendar_fb3b892634c3a67f; do python3 -I -c \"import json,sys;d=json.load(open('$f.json'));print(d['episode_id'],d['occurred_at'],d['subject'],d['calendar_name'],d['body'],d['captured_at'])\"; done; grep -l \"2026-10-2[2-4]\" *.json | head -20; ls ../../action_items 2>/dev/null"
+          },
+          "errored": true
+        }
+      ],
+      "cited_opened": [
+        "obsidian_ea104c1898d334ac",
+        "icloud_calendar_1224d84fd44e8a7b",
+        "icloud_calendar_696340c2ae0ea270",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "evidence_opened": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    }
+  ]
+}
