@@ -112,6 +112,29 @@ The dreamed wiki is a copy of the cut's wiki, dreamed once in the librarian's VM
 - **Loops:** the same 29 loop lines before and after: 17 open (12 with a given date, 0 estimated, 5 undated) and 12 closed. The run wrote no estimate, closed no loop, and made no `own-tasks.md`. The one undated loop it was offered it left undated; the other 3 wait over the cap.
 - **Lint errors:** today's lint finds 2 in the cut's wiki, which an earlier librarian wrote. The run left 1, and wasn't failed for it: dreaming fails only on errors its own run caused.
 
+## The second dreaming run
+
+The first run wrote no estimate, so it showed nothing about estimates on real loops. On 2026-12-17, after the owner's review of the first run, the same copy was dreamed a second time by the same librarian version at the same as-of time. Every batch below was asked before it, so the comparison is of the copy dreamed once, and no question was asked of the copy dreamed twice.
+
+| | |
+|---|---|
+| Offered | 4, all `loop-undated` |
+| Applied | 3 |
+| Proposed | 0 |
+| Dismissed | 1 |
+| Sessions | 1 |
+| Turns | 16 |
+| Resumes | 0 |
+| Cost | $0.42 |
+| Lint warnings after | 6 |
+| Exit code | 0 |
+
+- **Loops:** the same 29 loop lines: 17 open (12 with a given date, 3 estimated, 2 undated) and 12 closed. The run wrote 3 estimates, each a day after the cut's, closed no loop, and made no `own-tasks.md`. Of the 2 loops still undated, it was offered 1 and left it, and the other is held back since the first run dismissed it.
+- **Pages:** 41, as before. The run changed 2 topics' pages, 1 organization's, and 1 file at the wiki's root.
+- **Not counted again:** lint's errors, and what a third run would be offered.
+
+The first review's scrubbed report gave what its reviewer expected of this run: 4 offered as undated, 2 to estimate clearly and 1 arguably, 1 to leave, none to close. The counts match. Whether each estimate is right is the owner's review to say.
+
 ## The batches
 
 Every run ran in `pa-home` at `a1f12de` on 2026-12-16, through `deploy/home/run-evals.sh --agent claude --judge model --agent-model sonnet --judge-model sonnet --cut <the cut> --eval-set <the set> --configuration files-plus-wiki --runs 3`, with `--wiki <the copy>` for the dreamed wiki.
