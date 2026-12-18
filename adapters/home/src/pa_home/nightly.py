@@ -7,17 +7,21 @@
    (`pa_home.librarian.dreaming_due`): weekly unless configured otherwise;
 4. the backup, which then holds the night's wiki.
 
+When a wiki view is named, the wiki is published into it (`pa_home.view`) at the end of the
+capture cycle, as every cycle does, again after the librarian step, and again after the dreaming
+step on a night that has one, so the view is never more than a run behind.
+
 It records first when the assistant's own Claude login ends, as nightly.sh found it in the
 assistant's VM, so the owner hears in time to log in again. The status says the job is
 running, from its start until it ends, so neither `pa status` nor
 the assistant calls a source stale while the job holds the capture cycles back. Each step
 records its outcome in the status, and a step that fails doesn't stop the next: the
-backup runs whatever the librarian did. There are two exceptions. One closes the gap the lock
-is for: when the cycle's ingest failed, its payloads wait in the inbox with their capture
-times, and a run now would move its cursor past them, so the run is held back (and recorded
-as failed) until a cycle has landed them. The other is dreaming, which reviews the wiki the
-night's run left: it runs only on a night whose librarian run succeeded, and one that fails is
-tried again the next night.
+backup runs whatever the librarian did, and a publish that fails stops nothing. There are two
+exceptions. One closes the gap the lock is for: when the cycle's ingest failed, its payloads
+wait in the inbox with their capture times, and a run now would move its cursor past them, so
+the run is held back (and recorded as failed) until a cycle has landed them. The other is
+dreaming, which reviews the wiki the night's run left: it runs only on a night whose librarian
+run succeeded, and one that fails is tried again the next night.
 """
 
 from __future__ import annotations
@@ -38,8 +42,9 @@ from pa_home.agent import wall_clock
 from pa_home.backup import back_up, backup_failure_reason
 from pa_home.capture import CycleOutcome, failure_reason, run_capture_cycle
 from pa_home.collectors import Collector
-from pa_home.config import ConfigError, DataRoot, load_librarian_config
+from pa_home.config import ConfigError, DataRoot, ViewConfig, load_librarian_config
 from pa_home.lock import LockHeld, data_root_lock
+from pa_home.view import PublishOutcome, publish_view
 
 LOGIN_VAR = "PA_ASSISTANT_LOGIN_EXPIRES"
 """When the assistant's login ends (ISO 8601), or `none` when it's logged out: nightly.sh reads
@@ -66,6 +71,12 @@ class NightlyOutcome:
     """What the night's dreaming run did. None on a night that had none: dreaming is off, or
     isn't due yet, or the librarian run didn't succeed."""
     dreaming_failure: str | None = None
+    view_after_librarian: PublishOutcome | None = None
+    """What publishing the wiki view after the librarian step did; None when no view is named.
+    The cycle's own publish is in `capture`."""
+    view_after_dreaming: PublishOutcome | None = None
+    """What publishing it after the dreaming step did; None on a night without a dreaming run,
+    and when no view is named."""
     snapshot: str | None = None
     """The backup's snapshot id."""
     backup_failure: str | None = None
@@ -77,6 +88,10 @@ class NightlyOutcome:
             or self.capture_failure is not None
             or self.librarian_failure is not None
             or self.dreaming_failure is not None
+            or any(
+                publish is not None and publish.failure is not None
+                for publish in (self.view_after_librarian, self.view_after_dreaming)
+            )
             or self.backup_failure is not None
         )
 
@@ -88,17 +103,19 @@ def nightly_job(
     owner: Owner,
     cadences: Mapping[Source, timedelta],
     time_zone: ZoneInfo,
+    view: ViewConfig | None = None,
     environ: Mapping[str, str] = os.environ,
     now: Callable[[], datetime] = wall_clock,
 ) -> NightlyOutcome:
     """Run the night's capture cycle, librarian run, dreaming run (when it is due), and backup
-    under the data root's lock, or skip them all if another job holds it. The librarian, with
-    how often it dreams, and the backup are configured from `environ`."""
+    under the data root's lock, or skip them all if another job holds it, publishing the wiki
+    into `view`, when there is one, as each step changes it. The librarian, with how often it
+    dreams, and the backup are configured from `environ`."""
     try:
         with data_root_lock(data_root):
             _mark_running(data_root, now(), now)
             try:
-                return _night(data_root, collectors, owner, cadences, time_zone, environ, now)
+                return _night(data_root, collectors, owner, cadences, time_zone, view, environ, now)
             finally:
                 _mark_running(data_root, None, now)
     except LockHeld:
@@ -123,6 +140,7 @@ def _night(
     owner: Owner,
     cadences: Mapping[Source, timedelta],
     time_zone: ZoneInfo,
+    view: ViewConfig | None,
     environ: Mapping[str, str],
     now: Callable[[], datetime],
 ) -> NightlyOutcome:
@@ -137,6 +155,7 @@ def _night(
             time_zone=time_zone,
             now=now,
             reconcile=True,
+            view=view,
         )
     except Exception as error:
         outcome.capture_failure = failure_reason(error)
@@ -157,6 +176,8 @@ def _night(
     except Exception as error:
         # librarian.run recorded it; a reason given already stands.
         outcome.librarian_failure = outcome.librarian_failure or librarian.run_failure_reason(error)
+    # Whatever the run did: one that failed changed nothing, and the publish then writes nothing.
+    outcome.view_after_librarian = _publish(data_root, view, time_zone, now)
 
     # Dreaming reviews the wiki the night's run left, so it waits for a night whose run
     # succeeded: one that failed or was held back left a wiki that is behind.
@@ -170,12 +191,27 @@ def _night(
             # librarian.dream recorded it. Nothing counts a failed run toward the interval, so
             # the next night tries again.
             outcome.dreaming_failure = librarian.run_failure_reason(error)
+        if outcome.dreaming is not None or outcome.dreaming_failure is not None:
+            outcome.view_after_dreaming = _publish(data_root, view, time_zone, now)
 
     try:
         outcome.snapshot = back_up(data_root, environ=environ, now=now)
     except Exception as error:
         outcome.backup_failure = backup_failure_reason(error)
     return outcome
+
+
+def _publish(
+    data_root: DataRoot, view: ViewConfig | None, time_zone: ZoneInfo, now: Callable[[], datetime]
+) -> PublishOutcome | None:
+    """Publish the wiki into `view`, if there is one. `publish_view` records a publish that
+    failed; one it couldn't record is reported here, and the night carries on."""
+    if view is None:
+        return None
+    try:
+        return publish_view(data_root, view, time_zone=time_zone, now=now)
+    except Exception as error:
+        return PublishOutcome(failure=failure_reason(error))
 
 
 def _record_login(data_root: DataRoot, given: str | None, now: Callable[[], datetime]) -> None:

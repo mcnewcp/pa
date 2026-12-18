@@ -1,7 +1,8 @@
-# Obsidian's headless Sync client, keeping the vault copy on the devbox, pull-only (#87).
+# Obsidian's headless Sync client, keeping the vault copy on the devbox (#87): pull-only, or
+# two-way with conflicts merged once vault.env names a view (#193). Its runner checks which.
 # install-vault-sync.sh renders the @…@ names from lib.sh and installs it.
 [Unit]
-Description=PA: the vault copy, by Obsidian headless Sync, pull-only
+Description=PA: the vault copy, by Obsidian headless Sync
 Wants=network-online.target
 After=network-online.target
 # Never give up restarting after a run of failures: see Restart= below.
@@ -10,10 +11,10 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 User=@USER@
-# Refuses (78) unless the vault is set up pull-only, then syncs continuously.
+# Refuses (78) unless the vault is set up in the mode vault.env expects, then syncs continuously.
 ExecStart=@RUNNER@ run @VAULT@
 # A dropped connection or a crash restarts it, forever. A permanent error doesn't: the vault not
-# set up pull-only (78), the client not logged in (2), or no sync set up (3).
+# set up in the mode expected (78), the client not logged in (2), or no sync set up (3).
 Restart=always
 RestartSec=30
 RestartPreventExitStatus=2 3 78
@@ -21,7 +22,8 @@ RestartPreventExitStatus=2 3 78
 # reach the journal.
 StandardOutput=null
 StandardError=journal
-# It writes only the vault copy and its own state.
+# It writes only the vault copy and its own state. It alone writes the copy outside the view's
+# folder, and only what the owner's devices changed.
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=@VAULT@ @CONFIG@

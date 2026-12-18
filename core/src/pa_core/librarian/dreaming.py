@@ -14,7 +14,8 @@ anything fails. It differs in what it asks and what it records:
 
 - its prompt carries the candidates, the open proposals, where the answered ones are, and
   the retired slugs;
-- the session may change only pages and `proposals.md`, and there only add proposals: each one
+- the session may change only pages, the own-tasks file (`own-tasks.md`, which an applied
+  outcome names as it names a page), and `proposals.md`, and there only add proposals: each one
   named by a proposed outcome, numbered above every id either proposals file holds, and
   within the caps on a run's new proposals and on how many are open at once. The host's
   checks weigh both files together (`read_proposals`): every proposal the session found is
@@ -35,10 +36,15 @@ anything fails. It differs in what it asks and what it records:
   that is neither fails lint, and a merge under any other candidate resumes the session to
   take it back;
 - the session may close a loop another party owes the owner only on an episode that party
-  is in, or on one of the owner's own notes or exchanges (`_closure_problems`, #175). Any
+  is in, or on one of the owner's own notes, exchanges, or check-offs (`_closure_problems`,
+  #175; a check-off is the owner's own word, spec #183). Any
   other closure resumes the session to write the loop back open: a closed loop is never a
   candidate again, so one closed on an episode that only implies the thing was done would
   stand unseen;
+- the session may never propose an undated loop, nor dismiss one for lack of room, which says
+  it would have: when a loop is due isn't asked of the owner in a proposal. And an undated
+  loop it reports as applied is placed in time: its line has an estimate or a date now, or is
+  closed (`_placement_problems`, #202). Anything else resumes the session;
 - it is held to what it changed. A lint error the last commit already had (a rule tightened
   since, or a seeded wiki) neither resumes its session nor fails the run: dreaming has rules
   for its candidates and none for such an error, so it is committed again as it was, for
@@ -140,6 +146,7 @@ from pa_core.librarian.wiki import (
     INDEX,
     OPEN_LOOPS,
     ORGANIZATION,
+    OWN_TASKS,
     OWNER,
     PAGE_FOLDERS,
     PROPOSALS,
@@ -149,10 +156,12 @@ from pa_core.librarian.wiki import (
     Loop,
     Page,
     Proposal,
+    WikiLoop,
     citations,
     file_proposals,
     pages,
     parse_loop,
+    read_loops,
     read_proposals,
     read_retired,
     slugify,
@@ -463,6 +472,7 @@ def _dream(
     held to `l0`, for `owner` (`_closure_problems`)."""
     before = tree_state(tree)
     was = pages(tree)
+    loops_were = read_loops(tree)
     as_found = read_proposals(tree)
     retirements = _Retirements(tree, before, now.date())
     merges = _Merges(tree, before)
@@ -482,7 +492,7 @@ def _dream(
             raise LibrarianRunError(
                 f"the dreaming session changed {', '.join(outside)}, outside the pages; "
                 f"dreaming may change only pages, in {', '.join(f'{f}/' for f in PAGE_FOLDERS)}, "
-                f"and {PROPOSALS}"
+                f"{OWN_TASKS}, and {PROPOSALS}"
             )
 
     def carry_out(attempt: SessionResult) -> tuple[Outcome, ...] | Refused:
@@ -504,8 +514,13 @@ def _dream(
         problems += retirements.carry_out(outcomes)
         problems += _closure_problems(was, pages(tree), l0, owner)
         # The bounds held, so everything changed in a folder is a page; a page merged away or
-        # retired is gone by now, and gone is changed.
-        changed = [path for path in changed_paths(before, tree_state(tree)) if "/" in path]
+        # retired is gone by now, and gone is changed. The own-tasks file is claimed as a page
+        # is: it changes only to settle a candidate.
+        changed = [
+            path
+            for path in changed_paths(before, tree_state(tree))
+            if "/" in path or path == OWN_TASKS
+        ]
         try:
             check_outcomes(
                 outcomes,
@@ -518,6 +533,7 @@ def _dream(
         except InvalidOutcomesError as error:
             return Refused((*error.problems, *problems))
         problems += _room_problems(outcomes, as_found, left, caps)
+        problems += _placement_problems(outcomes, offered, loops_were, read_loops(tree))
         applied = [o for o in outcomes if isinstance(o, Applied)]
         claimed = {page for o in applied for page in o.pages}
         # A retired page left out of `pages` is a problem to resume for, above; it is claimed.
@@ -785,10 +801,10 @@ def _closure_problems(
 
     The host can't read an episode, so it holds a closure to what the metadata can show:
     that the party owing the thing is among a closing episode's participants, by the emails
-    or domains its page lists, or that the episode is one of the owner's own notes or
-    exchanges, where the owner says what happened. One such episode among those cited is
-    enough. Any other can only imply the thing was done (a date set, a plan made, a later
-    step), and a closed loop is never a candidate again, so nothing would revisit it. A
+    or domains its page lists, or that the episode is one of the owner's own notes,
+    exchanges, or check-offs, where the owner says what happened. One such episode among those
+    cited is enough. Any other can only imply the thing was done (a date set, a plan made, a
+    later step), and a closed loop is never a candidate again, so nothing would revisit it. A
     closure that is right is refused too when the host can't tell the party is in it (a
     carrier's notice, a reply from an address the page doesn't list, a party with no page):
     its loop stays open, which is the safe side.
@@ -797,7 +813,7 @@ def _closure_problems(
     already had is a librarian run's, which an episode from anyone may settle. A loop the
     owner owes, or one between two other parties, isn't held to it either.
     """
-    owners_word = l0.owner_notes_and_exchanges(owner)
+    owners_word = l0.owners_own_word(owner)
     problems: list[str] = []
     for path, line, loop in _closures_made(was, left):
         if loop.closed is None or loop.owed_by == OWNER or loop.owed_to != OWNER:
@@ -814,8 +830,9 @@ def _closure_problems(
             f"{path} closes a loop [[{loop.owed_by}]] owes the owner, citing {cited}, but a "
             "loop another party owes is closed only by an episode that has "
             f"[[{loop.owed_by}]] among its participants, by the emails or domains its page "
-            "lists, or that is the owner's own note or chat. An episode that follows from "
-            "the act (a date set, a plan made, a later step) doesn't show the thing was done. "
+            "lists, or that is the owner's own note, chat, or check-off. An episode that "
+            "follows from the act (a date set, a plan made, a later step) doesn't show the "
+            "thing was done. "
             f"Write the loop back open, as `{_reopened(line)}`, and dismiss or propose its "
             "candidate"
         )
@@ -979,6 +996,64 @@ def _room_problems(
     ]
 
 
+def _placement_problems(
+    outcomes: Sequence[Outcome],
+    offered: Sequence[Candidate],
+    were: Sequence[WikiLoop],
+    left: Sequence[WikiLoop],
+) -> list[str]:
+    """What's wrong with the undated loops a session reports as applied, among the candidates
+    it was `offered`, given the wiki's loops as last committed (`were`) and as it left them
+    (`left`): each one it left with neither a due date nor an estimate, or took out.
+
+    An applied `loop-undated` candidate is a loop placed in time: it has an estimate now, or
+    a date an episode gave, or it is closed, which `_closure_problems` holds to its own rule.
+    A loop is told by the episodes its line cites, and several may cite the same ones (two
+    things asked in one email), so they are counted: of the loops citing a candidate's
+    episodes, as many more are placed as its candidates are applied. A citation the session
+    added to the line (the owner's chat giving a horizon) leaves it the same loop.
+    """
+    undated = {c.id: c for c in offered if c.kind is CandidateKind.LOOP_UNDATED}
+    reported: dict[frozenset[str], list[Candidate]] = defaultdict(list)
+    for outcome in outcomes:
+        if isinstance(outcome, Applied) and outcome.candidate in undated:
+            candidate = undated[outcome.candidate]
+            reported[frozenset(candidate.episodes)].append(candidate)
+    problems: list[str] = []
+    for episodes, about in reported.items():
+        unplaced = len(about) - (_placed(left, episodes) - _placed(were, episodes))
+        if unplaced <= 0:
+            continue
+        held = ", ".join(dict.fromkeys(candidate.path for candidate in about))
+        cited = " ".join(f"[ep:{episode}]" for episode in about[0].episodes)
+        if len(about) == 1:
+            said = f"{about[0].id} is applied, but the loop it is about, which {held} held "
+            said += f"citing {cited}, still has"
+        else:
+            said = f"{' and '.join(candidate.id for candidate in about)} are applied, but of the "
+            said += f"{len(about)} loops they are about, which {held} held citing {cited}, "
+            said += f"{unplaced} still {'has' if unplaced == 1 else 'have'}"
+        problems.append(
+            f"{said} neither a due date nor an estimate, or is on no page now. An applied "
+            f"`{CandidateKind.LOOP_UNDATED}` candidate leaves its loop where it was, with an "
+            "estimate, written `· due ~YYYY-MM-DD` after the day it opened, or with a date an "
+            "episode gives, written `· due YYYY-MM-DD`. Write it, or put the loop back as it "
+            "was and dismiss the candidate"
+        )
+    return problems
+
+
+def _placed(loops: Sequence[WikiLoop], episodes: Collection[str]) -> int:
+    """How many of `loops` that cite all of `episodes` as opening them are placed in time:
+    closed, or with a due date or an estimate."""
+    return sum(
+        1
+        for held in loops
+        if set(episodes) <= set(held.loop.citations)
+        and (not held.loop.is_open or held.loop.placed_by is not None)
+    )
+
+
 OUTCOMES_REMINDER = (
     "\nThen end your reply with the outcomes again, complete and as CLAUDE.md describes them: "
     "one for every candidate, each applied one naming every page you have changed for it in "
@@ -1045,7 +1120,9 @@ def check_outcomes(
     Raises InvalidOutcomesError unless every candidate has exactly one outcome, and none is
     for anything else but one template suggestion (a proposed outcome with no candidate); each
     applied outcome names pages, all of which changed; each proposed outcome names an open
-    proposal, the suggestion one of its own that the session added; every proposal the
+    proposal, the suggestion one of its own that the session added; no undated loop is
+    proposed, or dismissed for lack of room, since when a loop is due is never asked of the
+    owner in a proposal; every proposal the
     session added is named; and every merged page is named by an applied outcome whose
     candidate is a duplicate naming it and a page it was merged into. Dreaming merges two
     pages only to settle the candidate that asks whether they are one.
@@ -1078,6 +1155,7 @@ def check_outcomes(
     for_candidates = {
         o.proposal for o in outcomes if isinstance(o, Proposed) and o.candidate is not None
     }
+    undated = {c.id for c in offered if c.kind is CandidateKind.LOOP_UNDATED}
     for outcome in outcomes:
         if isinstance(outcome, Proposed) and outcome.candidate is None:
             if outcome.proposal not in added:
@@ -1095,6 +1173,13 @@ def check_outcomes(
                 f"{outcome.candidate} names {outcome.proposal}, which isn't an open proposal in "
                 f"{PROPOSALS}: a proposed outcome names the proposal you added for it, or "
                 "the one that already asks, by its id"
+            )
+        if outcome.candidate in undated and (did := _asking(outcome)) is not None:
+            problems.append(
+                f"{outcome.candidate} is {did}, but a `{CandidateKind.LOOP_UNDATED}` candidate "
+                "is never proposed: when a loop is due isn't asked of the owner in "
+                f"{PROPOSALS}. Take out any proposal you added for it, and estimate it and "
+                "report it applied, or dismiss it plainly and leave the loop undated"
             )
         if not isinstance(outcome, Applied):
             continue
@@ -1140,6 +1225,16 @@ def check_outcomes(
         raise InvalidOutcomesError(problems)
 
 
+def _asking(outcome: Outcome) -> str | None:
+    """How `outcome` would have the owner asked about its candidate, if it would: it is
+    proposed, or dismissed only for lack of room, which says it would have been."""
+    if isinstance(outcome, Proposed):
+        return "proposed"
+    if isinstance(outcome, Dismissed) and outcome.no_room:
+        return "dismissed for lack of room"
+    return None
+
+
 CANDIDATES_PROMPT_HEADING = "## Candidates"
 
 
@@ -1153,17 +1248,21 @@ def dreaming_prompt(offered: Sequence[Candidate], paths: SessionPaths) -> str:
         f"{len(offered)} candidate problems below: judge each one against L0, and give each "
         "exactly one outcome. Read any page, any day log, and any episode you need, in "
         f"`{paths.wiki}` and `{paths.l0}`. Write only pages, in {', '.join(folders[:-1])}, and "
-        f"{folders[-1]}, and only to settle a candidate; and `{paths.wiki / PROPOSALS}`, only "
-        "to add a proposal, as the Open proposals section below says. Never change a day log, "
+        f"{folders[-1]}, and `{paths.wiki / OWN_TASKS}`, and only to settle a candidate; and "
+        f"`{paths.wiki / PROPOSALS}`, only to add a proposal, as the Open proposals section "
+        "below says. Never change a day log, "
         f"and never write `{INDEX}`: the host generates it.\n\n"
         "End your final message with the outcomes, as CLAUDE.md describes them: the run can't "
         "be committed without one outcome for every candidate.\n\n"
         f"{CANDIDATES_PROMPT_HEADING}\n\n"
-        "Each candidate has its `id`, its `kind`, the `pages` it is about, and the file "
+        "Each candidate has its `id`, its `kind`, the `pages` it is about (for an own task "
+        f"that is on no page, `{OWN_TASKS}`), and the file "
         "(`path`, and `line` when it is on one) and `message` of what the host flagged, with "
         "paths relative to the wiki. A loop's candidate lists the `episodes` its line cites, "
         "since its line number moves as the page is edited; a slug without a page gives the "
-        "`slug`.\n\n"
+        "`slug`; a daily note gives the `note`, the id of the episode of its latest version, "
+        "and the `earlier_versions` that one supersedes, with its day's log as its `path` "
+        "and no page.\n\n"
         f"```json\n{as_json([candidate.to_json() for candidate in offered])}\n```\n"
     )
 

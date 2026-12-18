@@ -348,10 +348,17 @@ def test_a_dreaming_commit_carries_the_cursor_and_version_forward(data_root: Pat
     assert [e["subject"] for e in sessions(data_root, "observation")[-1]["episodes"]] == ["Gift"]
 
 
+AHEAD = days_ago(-20)
+"""A day ahead: a loop estimated for it is placed in time, and no candidate (#202)."""
+
+
 def settled_pages() -> dict[str, str]:
-    """The wedding pages with the loop opened yesterday: nothing for lint to warn about."""
+    """The wedding pages with the loop opened yesterday and estimated for a day ahead: nothing
+    for lint to warn about, and nothing for dreaming to place."""
     pages = wedding_pages()
-    pages[TOPIC] = pages[TOPIC].replace(f"asked {days_ago(40)}", f"asked {days_ago(1)}")
+    pages[TOPIC] = pages[TOPIC].replace(
+        f"asked {days_ago(40)}", f"asked {days_ago(1)} · due ~{AHEAD}"
+    )
     return pages
 
 
@@ -445,7 +452,7 @@ def _edit(path: str, old: str, new: str):
     return edit
 
 
-YESTERDAY = f"asked {days_ago(1)} [ep:"
+YESTERDAY = f"asked {days_ago(1)} · due ~{AHEAD} [ep:"
 
 # Each kind of lint warning: what puts it in the settled pages, the candidate the session is
 # given for it (after its id, `c01`), and the environment that brings it out.
@@ -578,6 +585,21 @@ def test_every_lint_warning_is_offered_as_a_candidate_with_its_kind_and_pages(
     assert session["candidates"] == [{"id": "c01", **candidate}]
     summary = commit_messages(data_root)[0].splitlines()[0]
     assert summary == "dreaming run: 1 candidates, 0 applied, 0 proposed, 1 dismissed"
+
+
+def test_a_loop_whose_estimate_has_passed_is_no_past_due_candidate(data_root: Path):
+    """The same loop with that day given is the `loop-past-due` candidate above."""
+    pages = settled_pages()
+    _edit(TOPIC, YESTERDAY, f"asked {days_ago(5)} · due ~{days_ago(2)} [ep:")(pages)
+    run_with_pages(data_root, pages)
+    script(data_root, dreaming=[{"outcomes": [{"candidate": "c01", "outcome": "dismissed"}]}])
+
+    assert dream() == 0
+
+    # It is a candidate of its own kind (#202): the loop is looked at again, and never as late.
+    offered = [c["kind"] for s in sessions(data_root, "dreaming") for c in s["candidates"]]
+    assert offered == ["loop-estimate-passed"]
+    assert f"· due ~{days_ago(2)} [ep:" in wiki_files(data_root)[TOPIC]
 
 
 def test_a_slug_at_the_threshold_is_a_candidate_only_once_the_owner_has_engaged_with_it(
@@ -1108,9 +1130,9 @@ def _each(*edits):
     return edit
 
 
-OPEN = ROOM_LIST.replace(f"asked {days_ago(40)}", f"asked {days_ago(1)}")
+OPEN = ROOM_LIST.replace(f"asked {days_ago(40)}", f"asked {days_ago(1)} · due ~{AHEAD}")
 """The wedding's loop as the settled pages have it: open since yesterday, owed by Dave."""
-RSVP = f"- [ ] me → [[david-kim]]: an RSVP · promised {days_ago(1)} [ep:{HOTEL}]"
+RSVP = f"- [ ] me → [[david-kim]]: an RSVP · promised {days_ago(1)} · due ~{AHEAD} [ep:{HOTEL}]"
 """A loop for Dave's own page."""
 MISMATCH = "a status that disagrees with its loops: "
 
@@ -1471,7 +1493,7 @@ def test_a_closure_citing_an_episode_the_owing_party_isnt_in_resumes_the_session
     told = " ".join(resumed["prompt"].split())
     assert f"{TOPIC} closes a loop [[david-kim]] owes the owner, citing [ep:{event}]" in told
     assert "has [[david-kim]] among its participants" in told
-    assert "the owner's own note or chat" in told
+    assert "the owner's own note, chat, or check-off" in told
     # It is told the line to write back.
     assert f"`{ROOM_LIST}`" in told
     assert wiki_files(data_root)[TOPIC] == wedding_pages()[TOPIC]
@@ -1725,7 +1747,7 @@ def test_the_instructions_say_what_shows_a_loop_closed_and_what_the_host_accepts
     assert "a date set, a plan made, a later step" in loops
     # What the host holds a closure to, so no session spends a resume finding out.
     assert "among its participants" in loops
-    assert "the owner's own note or chat" in loops
+    assert "the owner's own note, chat, or check-off" in loops
     # Every kind's closures are held to it, not only a loop candidate's.
     general = " ".join(dreaming_instructions().split("### How to judge each kind")[0].split())
     assert "whatever its candidate's kind" in general

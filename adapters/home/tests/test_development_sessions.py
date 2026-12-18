@@ -59,6 +59,19 @@ def test_the_vault_copy_and_the_sync_clients_state_are_denied_too():
             assert f"Bash({command} *{bare}/*)" in denied()
 
 
+def test_the_two_way_vault_copy_is_denied_whole_with_the_views_folder_in_it():
+    """With a view named the copy syncs two-way (ADR-0011): a file a session wrote or changed in
+    it would reach the owner's devices. The rules cover the whole copy, so the view's folder,
+    wherever the owner put it, is denied with the rest, and nothing is allowed past them."""
+    settings = json.loads((REPOSITORY / ".claude" / "settings.json").read_text())
+
+    assert f"Edit({VAULT_COPY}/**)" in denied()
+    assert f"Read({VAULT_COPY}/**)" in denied()
+    assert set(settings["permissions"]) == {"deny"}
+    rule = (REPOSITORY / "CLAUDE.md").read_text()
+    assert "syncs two-way" in rule
+
+
 def rules_for(path: str) -> list[str]:
     """The ten rules that deny one directory: to the file tools, and to the shell's searches."""
     bare = path.removeprefix("~/")

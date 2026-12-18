@@ -9,6 +9,10 @@
 # The services run this checkout's code (PA_BIN, the venv uv sync makes), so install from the
 # checkout the devbox keeps. --enable refuses until the wiki is seeded: a capture cycle between
 # the go-live backfill and the seed would be both replayed and offered again. Safe to re-run.
+#
+# The fence (#193): once vault.env names a view (PA_VAULT_VIEW), both services may write its
+# folder of the vault copy, and nothing else there. Run this again after naming a view, renaming
+# it, or taking it out: the units follow vault.env only when they're rendered.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -24,6 +28,16 @@ require_owner_env
 # What the services may write must exist before they start: a missing path stays read-only.
 mkdir -p "$PA_DATA_ROOT"/{inbox,l0,catalog,state,status} "$PA_RESTIC_CACHE"
 touch "$PA_DATA_ROOT/pa.lock"
+# The view's folder too, once vault.env names one (the fence, #193): the jobs can't make a folder
+# in the vault copy themselves. A folder that won't do stops here, before anything is installed.
+view=$(vault_view)
+if [[ -n $view ]]; then
+  [[ -d $PA_VAULT ]] ||
+    die "vault.env names a view, and the vault copy ($PA_VAULT) is missing: run install-vault-sync.sh first"
+  # Its own words if it fails: mkdir's would name the folder.
+  mkdir -p "$PA_VAULT/$view" 2>/dev/null ||
+    die "the view's folder can't be made in the vault copy ($PA_VAULT): is the copy the devbox user's to write?"
+fi
 
 changed=false
 rendered=$(mktemp)

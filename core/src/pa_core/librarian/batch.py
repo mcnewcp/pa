@@ -17,14 +17,14 @@ Episode selection (`pa_core.selection`) decides which of them are offered:
 - Promotions and Social mail never;
 - Updates and Forums mail, flagged for the librarian to judge;
 - a daily note only in its latest version, judged over all of L0, with the versions it
-  supersedes;
+  supersedes, and so a check-off;
 - a chat with its owner turns, read from its raw payload: they are its only evidence.
 
-A daily note's (or a calendar resource's) capture time comes from its own capture header, so a
-note ingested after a run but captured (by its header) before that run's cursor would never be
-offered. On the home instance the data root's lock rules that out (#98): a capture cycle holds it
-from collection through ingest, and a run holds it throughout, so a run never starts between a
-collection and its ingest.
+A daily note's (or a calendar resource's, or a check-off's) capture time comes from its own
+capture header, so one ingested after a run but captured (by its header) before that run's
+cursor would never be offered. On the home instance the data root's lock rules that out (#98): a
+capture cycle holds it from collection through ingest, and a run holds it throughout, so a run
+never starts between a collection and its ingest.
 """
 
 from __future__ import annotations
@@ -36,7 +36,14 @@ from pa_core.envelope import Envelope, Kind, Participant, Source
 from pa_core.errors import PaError
 from pa_core.l0 import L0Store, episode_ref
 from pa_core.normalizers.assistant_chat import owner_turns
-from pa_core.selection import CHECKED, SKIPPED, category, latest_note_versions
+from pa_core.selection import (
+    CHECKED,
+    SKIPPED,
+    category,
+    latest_versions,
+    version_order,
+    versioned_item,
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -78,7 +85,7 @@ class BatchEpisode:
     owner_turns: tuple[str, ...] | None = None
     """A chat's owner turns, its only evidence; None for anything but a chat."""
     supersedes: tuple[str, ...] = ()
-    """The earlier versions of a daily note that this one replaces."""
+    """The earlier versions of a daily note, or of a check-off, that this one replaces."""
 
 
 @dataclass(frozen=True)
@@ -190,12 +197,13 @@ def _offered_of(
     taken: list[Envelope], everything: list[Envelope], time_zone: tzinfo, store: L0Store
 ) -> tuple[BatchEpisode, ...]:
     """The episodes of `taken` offered to the librarian, judged over `everything` in L0."""
-    latest = {e.episode_id for e in latest_note_versions(everything)}
-    notes: dict[str, list[str]] = {}
-    for envelope in sorted((e for e in everything if e.kind is Kind.NOTE), key=_position):
-        notes.setdefault(envelope.native_id, []).append(envelope.episode_id)
+    latest = {e.episode_id for e in latest_versions(everything)}
+    versions: dict[tuple[Kind, str], list[str]] = {}
+    for envelope in sorted(everything, key=version_order):
+        if (item := versioned_item(envelope)) is not None:
+            versions.setdefault(item, []).append(envelope.episode_id)
     return tuple(
-        _offered(e, time_zone, store, notes)
+        _offered(e, time_zone, store, versions)
         for e in taken
         if e.episode_id in latest and category(e) not in SKIPPED
     )
@@ -239,12 +247,17 @@ def _whole_days(start: datetime, end: datetime) -> bool:
 
 
 def _offered(
-    envelope: Envelope, time_zone: tzinfo, store: L0Store, notes: dict[str, list[str]]
+    envelope: Envelope,
+    time_zone: tzinfo,
+    store: L0Store,
+    versions: dict[tuple[Kind, str], list[str]],
 ) -> BatchEpisode:
+    """`envelope` as the batch offers it. `versions` is each versioned item's episodes in L0,
+    earliest first."""
     supersedes: tuple[str, ...] = ()
-    if envelope.kind is Kind.NOTE:
-        versions = notes[envelope.native_id]
-        supersedes = tuple(versions[: versions.index(envelope.episode_id)])
+    if (item := versioned_item(envelope)) is not None:
+        earlier = versions[item]
+        supersedes = tuple(earlier[: earlier.index(envelope.episode_id)])
     return BatchEpisode(
         episode_id=envelope.episode_id,
         episode_ref=episode_ref(envelope),

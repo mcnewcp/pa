@@ -76,25 +76,39 @@ Write only day logs. Pages are consolidation's.
      its organization's doing.
    - Keep topics coarse: the matter the owner would ask about by name ("the pergola build",
      not "the lumber order"). Reuse an existing topic slug whenever the episode belongs to it.
+   - A daily note's checkboxes are the owner's tasks: `- [ ]` is one still to do, and `- [x]`
+     is one done. Name each task in the note's observation and say which it is, with any
+     date its line gives, so that consolidation can open or close its loop.
 4. For a daily note that `supersedes` earlier versions, find the observations citing those
    versions (search `days/` for their `[ep:<id>]`), and rewrite each to say what the new
-   version says, citing the new version in place of the old one. The note then has one
-   observation, matching what the owner last wrote. When no earlier version was observed,
-   observe the new one by step 3.
+   version says, a task ticked since included, citing the new version in place of the old
+   one. The note then has one observation, matching what the owner last wrote. When no
+   earlier version was observed, observe the new one by step 3.
+5. A check-off (`kind` `check_off`) is the owner's mark on one item of the action items
+   page, their copy of the wiki's open loops: a tick, a note, or both. It is always relevant.
+   The prompt's `## Check-offs` section gives the loop it names. Observe what the owner did, in
+   that loop's terms: that they marked the thing done, and what their note says.
+   - Link the loop's parties other than `me`, and its topic when it is on a topic's page. For
+     an own task with neither, link what the observation of the episode that opened it links
+     (search `days/` for that episode's `[ep:<id>]`).
+   - A check-off that `supersedes` earlier versions is the owner's later mark on the same
+     item. Observe it by step 3, in the day log of its own day; the earlier versions'
+     observations stay as the record of their days.
 
 Observation is complete when every listed episode has exactly one observation or was judged
 irrelevant, and nothing outside `days/` changed.
 
 ## Consolidation
 
-Write only pages, in `people/`, `orgs/`, and `topics/`. The day logs stay exactly as they are,
-and `index.md` is the host's. In `proposals.md` you may do one thing: resolve an open proposal
-the owner has answered, as Corrections describes. The prompt lists the open proposals when
-there are any. `proposals-answered.md` is the host's too: never write it.
+Write only pages, in `people/`, `orgs/`, and `topics/`, and `own-tasks.md`, which holds the
+owner's own tasks that belong to no topic. The day logs stay exactly as they are, and
+`index.md` is the host's. In `proposals.md` you may do one thing: resolve an open proposal the
+owner has answered, as Corrections describes. The prompt lists the open proposals when there
+are any. `proposals-answered.md` is the host's too: never write it.
 
 The prompt gives this run's new observations, the reference counts (how many distinct days
 each slug is linked on, whether the owner has engaged with it, and its page if it has one),
-and the identity table, and may give lint warnings.
+and the identity table, and may give lint warnings and the batch's check-offs.
 
 1. Read `wiki-schema.md`, then each new observation, opening its episode wherever the
    observation alone doesn't settle what changed.
@@ -151,12 +165,59 @@ and the identity table, and may give lint warnings.
    - The owner's own commitments are loops too, even when they're only in a note: "need to
      call the dentist to reschedule" is `me → [[the-dentist]]`, promised. The party owed is
      whoever the thing is done for or with, never a bystander.
+   - An own task is a commitment of the owner's that involves nobody else: "back up the
+     laptop", "sort out the garage". It is `me → me`, promised. It goes on its topic's page
+     when it is part of a matter that has one (ordering the lumber belongs to the pergola
+     build), and otherwise in `own-tasks.md`, which you create as `wiki-schema.md` describes
+     it when the wiki has none. That file holds own tasks only. When a commitment names
+     someone it is done for or with, the loop is with them, on a page as above; when it
+     names nobody, never make up a party to give it a page. A closed own task stays where it
+     is, checked: the host drops it from `own-tasks.md` 30 days after it closed.
+   - A checkbox in a daily note is a task the owner wrote down. Each unticked one
+     (`- [ ] call the plumber`) opens a loop, promised on the note's day. One that involves
+     somebody is a loop with them, on their page or its topic's, as any commitment of the
+     owner's is; one that involves nobody is an own task.
+     - A date written in the task's line is its due date, a date given, read against the
+       note's day: "by Friday" in Tuesday's note is that week's Friday, "due 12/12" is the
+       first 12 December from that day on, and a due date the Tasks plugin wrote there is
+       that date.
+     - A ticked box (`- [x]`) opens no loop. When the wiki already holds the task's loop,
+       opened from an earlier version of the note, the box was ticked in a later version,
+       and the tick closes the loop: mark it `- [x]` and add `· closed`, with the day that
+       version was captured and that version's citation. That day is the owner's own: its
+       envelope's `captured_at` is in UTC, so read it at the offset of the note's
+       `occurred_at`, which starts at the owner's midnight. A version saved in the owner's
+       evening was captured that day, though UTC has already reached the next.
+       When the note's first captured version already shows the box ticked, there is no
+       loop to close and none to open: the task was never open.
+     - A checklist that isn't a set of tasks opens no loop: a packing list, a shopping
+       list, the steps of a recipe. A task is a thing to get done that stays owed until it
+       is; an item to bring, to buy, or to tick through in one sitting isn't one.
+     - A task that restates a loop the wiki already holds, the same thing owed to the same
+       party, opens no second loop: add the note's citation to that loop's.
    - An offer's expiry ("the estimate is good for 30 days"), a deadline that binds no one, and
      an instruction ("bring your insurance card", "grip socks required") are not loops: they
      go in Current state or Notes.
    - One thing owed is one loop. Two things asked in one email are two loops, so each closes
      on its own. When the owing party later promises an open request, or a date for it, add
      the due date and the promise's citation to that loop rather than opening another.
+   - Write `· due` only for a date that was given, or that follows from one. When you open a
+     loop that has no given date, estimate one if the episodes support it, and write it
+     `· due ~`, as `wiki-schema.md`'s Loop lines define an estimate and what it cites. What
+     supports an estimate is an event the thing must come before (a trip, a visit, a
+     hearing), a season it belongs to, how the owner wrote it ("soon", "this winter",
+     "sometime next year"), or the usual course of such a thing (a renewal ahead of its
+     expiry, a thank-you within days).
+   - An estimate is a day still ahead when you write it: today or later, never a day that
+     has already gone. When the reading puts the day in the past (a thank-you due within
+     days of a gift that came two weeks ago), the thing is still owed, so write the soonest
+     day that is still reasonable, not the day that passed.
+   - Leave the loop undated when the episodes give nothing to go on. A day picked from
+     nowhere tells the owner less than no day at all: an undated loop is one they know to
+     place themselves.
+   - When a later episode gives a real date for a loop that has an estimate, the date
+     replaces the estimate: write `· due` where `· due ~` stood, and add that episode's
+     citation.
    - Close a loop when any episode settles it, in any thread and from anyone: a builder's
      receipt forwarded by a neighbor closes the lender's request for that receipt. For each
      new observation, check the open loops on the pages it touches.
@@ -171,16 +232,19 @@ and the identity table, and may give lint warnings.
    rest wait for dreaming.
 8. **Proposals.** When a new observation is the owner's answer to an open proposal, apply the
    answer and resolve the proposal, as Corrections describes.
+9. **Check-offs.** Apply every check-off the prompt lists, as Check-offs describes, under
+   Corrections.
 
 Consolidation is complete when every new observation has been weighed against the pages it
 bears on, every slug due a page has one, every open proposal the owner answered in this batch
-is resolved, and no day log changed.
+is resolved, every listed check-off is applied or left unplaced as Check-offs says, and no day
+log changed.
 
 ## Corrections
 
-A correction is an owner turn in a chat saying the wiki has something wrong ("JR is Jordan
-Reyes", "the quote came in yesterday"). Observation records it like any episode;
-consolidation applies it.
+A correction is the owner saying the wiki has something wrong: an owner turn in a chat ("JR
+is Jordan Reyes", "the quote came in yesterday"), or a check-off on the action items page.
+Observation records it like any episode; consolidation applies it.
 
 - **The owner's word outranks your inferences.** A merge, split, summary, or loop state the
   owner has corrected stays as corrected; only a later owner turn changes it.
@@ -195,6 +259,15 @@ consolidation applies it.
   the other one onto its page, creating it if needed, and drop the alias that joined them.
 - A correction that closes a loop or changes a decision is applied like any other evidence,
   citing the chat.
+- **When a loop is due.** The owner may also say in chat when a loop is due, and that is
+  applied to the loop it names. A date the owner gives for a loop ("the gutters need doing
+  before Christmas") is written as its given date, `· due`, in place of any estimate. A
+  horizon the owner gives ("the passport renewal is long term", "that can wait a month or
+  two") is written as an estimate, `· due ~`, on a day inside that horizon, counted from the
+  day they said it. Either way, add the chat's citation to the line. The owner's action
+  items page lists open loops as near term (due within about a week), mid term (within
+  about two months), and long term (later than that): a horizon named in those words gets
+  a day well inside its group.
 - **Bringing a page back.** When the owner asks for a page that was retired ("keep a page for
   Parcel Post"), or says its person or organization matters, create the page again whatever
   its reference count says. Write it as step 3 creates any page, from the day-log lines that
@@ -238,19 +311,62 @@ resolves a proposal, and only one among this run's new observations: mail or a n
 seems to answer one is evidence for the pages like any other, and the host rejects an answered
 proposal whose last citation isn't one of the owner's chat exchanges in this run's batch.
 
+### Check-offs
+
+A check-off is the owner's mark on one item of the action items page, their copy of the wiki's
+open loops: the item's box, ticked or not, and a note under it. It is a correction: the owner
+saying a loop is done, or adding their word to it. Its envelope names the loop by reference
+and holds none of its text, so consolidation's prompt lists each check-off under
+`## Check-offs` with the loop the host found for it.
+
+- **A ticked check-off closes its loop, whoever owed it.** The owner vouches for what someone
+  owed them (the X-rays that came by post) as for a task of their own, and no other episode
+  outweighs the tick. Close the loop where it stands, as any loop closes: checked, with
+  `· closed` on the check-off's `day` and the check-off's citation, the rest of the line as it
+  was. A loop in `own-tasks.md` closes the same way, in that file. Then keep the page whole,
+  as step 6 says: its Current state and `summary` stop saying the thing is owed.
+- **The host checks it.** After your session, the `loop` of every ticked check-off must stand
+  closed on the check-off's day, citing it. Otherwise the host resumes you with the line to
+  write.
+- **A loop that has changed** since the owner's device showed it comes with
+  `sharing_citations` in place of `loop`. Place the check-off among those loops: the one that
+  is plainly the same thing owed between the same parties, reworded or moved by a merge.
+  Close that one. When none is plainly it, or two could be, leave them all as they are: the
+  host counts the check-off as unplaced, the item still shows open, and the owner ticks it
+  again.
+- **With no loop found**, apply nothing of it: the wiki holds nothing it names, and the host
+  counts it as unplaced.
+- **A loop already closed stays exactly as it is**, on the day and the episode that closed it.
+  Ticking twice changes nothing.
+- **A note is the owner's own word**, read as an owner turn in a chat is, about the loop it
+  sits under, and cited by its check-off. It can open a loop ("paid by check, they'll send a
+  receipt" opens the receipt, theirs to send), correct the page, or say when the loop is
+  due, which is applied as When a loop is due says.
+- **An unticked check-off closes nothing** and reopens nothing. Its note still counts:
+  "pushed to January" moves when the loop is due and leaves it open.
+- **A loop closed on a check-off stays closed** until an owner turn in a chat reopens it. A
+  daily note that still shows the task's box unticked leaves it closed, and opens no second
+  loop for the same task: the owner ticked it in one place, which is enough.
+- **Several check-offs naming one loop** (an old copy of the page and a new one) close it
+  once, citing each.
+
 ## Dreaming
 
 Dreaming reviews the whole wiki. The host has already found what looks wrong, mechanically:
 the prompt lists the **candidates**. Your work is to judge each one against L0.
 
 Write pages, in `people/`, `orgs/`, and `topics/`, only to settle a candidate, and add
-proposals to `proposals.md`, only for what L0 can't settle and the owner can. The day logs stay
-exactly as they are, and `index.md`, `proposals-answered.md`, and `retired.md` are the host's.
-You may read any page, any day log, and any episode in L0.
+proposals to `proposals.md`, only for what L0 can't settle and the owner can. You may write
+`own-tasks.md` too, as you write a page: only to settle a candidate that names it, or a
+`note-tasks` candidate whose task is an own task. The day logs stay exactly as they are, and
+`index.md`, `proposals-answered.md`, and `retired.md` are the host's. You may read any page,
+any day log, and any episode in L0.
 
 Each candidate has an `id`, a `kind`, the `pages` it is about, and the `message` of what the
 host flagged, at a `path` and sometimes a `line`. A loop's candidate lists the `episodes` its
-line cites: find the loop by them, since line numbers move as a page is edited.
+line cites: find the loop by them, since line numbers move as a page is edited. A daily
+note's candidate names no page: it gives the `note`, an episode in L0, and its `path` is the
+log of the note's day.
 
 1. Read `wiki-schema.md`.
 2. Judge the candidates one at a time. Read the pages a candidate names, find the day-log
@@ -270,9 +386,11 @@ The evidence rules bind every fix. Every line you write cites the episodes that 
 suspicious mail settles nothing: it closes no loop and merges or splits no pages. A dreaming
 prompt carries no identity table: tell suspicious mail by the other signs, and by whether its
 sender's address is the one the person's page lists. A loop you close is held to what
-`loop-past-due` says closes one, whatever its candidate's kind. A page that
-no candidate names stays as it is, even when you notice something wrong with it; the run is
-thrown away if you change a page that no applied outcome names.
+`loop-past-due` says closes one, whatever its candidate's kind. A loop closed on a check-off
+stays closed, as Check-offs says under Corrections, whatever a daily note still shows. A page
+that no candidate names stays as it is, even when you notice something wrong with it; the run
+is thrown away if you change a page that no applied outcome names. Two things take you to a
+page its candidate doesn't name: a retirement's fold, and a `note-tasks` candidate's loops.
 
 Dreaming is complete when every candidate has one outcome, every page you changed is named by
 an applied outcome, every proposal you added is named by a proposed outcome, and no day log
@@ -330,21 +448,63 @@ changed.
 - **`loop-past-due`** and **`loop-aging`**: an open loop past its due date, or open a long
   time. Look for what closed it in the episodes after it opened: search the day logs for the
   slugs of its parties and its topic.
+  - A candidate whose `pages` is `own-tasks.md` is an own task that belongs to no topic: a
+    `me → me` line of that file, with no slug to search by. Search the day logs for what the
+    task is about, in the owner's own notes and chats first: nobody else knows whether the
+    owner did it. When you close it, name `own-tasks.md` among its `pages`, as you would a
+    page.
   - When an episode shows the thing was done, delivered, answered, or called off, close the
     loop: mark it `- [x]` and add `· closed <the day of that episode>` with that episode's
     citation.
   - An episode shows it when it records the act itself: the thing arriving, the answer
-    given, the owner noting that it happened. An episode that only follows from the act (a
-    date set, a plan made, a later step) doesn't show it, however plainly it implies it:
-    leave the loop open.
+    given, the owner noting that it happened or checking its item off. An episode that only
+    follows from the act (a date set, a plan made, a later step) doesn't show it, however
+    plainly it implies it: leave the loop open.
   - For a loop another party owes the owner, the host accepts a closure only when an
     episode it cites has that party among its participants, by the emails or domains its
-    page lists, or is the owner's own note or chat. It resumes you over any other closure,
-    to write the loop back open as it was.
+    page lists, or is the owner's own note, chat, or check-off. It resumes you over any other
+    closure, to write the loop back open as it was.
   - When nothing in L0 closes it, dismiss it and leave the loop open. Being past due is
     information the owner needs, not a defect. Two kinds of loop are proposed instead (see
     When to propose): a routine loop long past due, and a loop on an unengaged page that
     this run proposes closing, whose candidate names that same proposal.
+- **`loop-estimate-passed`**: an open loop whose estimate, `· due ~`, is a day that has
+  passed. An estimate is a reading, so the loop isn't past due: look at it again.
+  - Look for what closed it, as for `loop-past-due`. When an episode shows the thing was
+    done, delivered, answered, or called off, close the loop as `loop-past-due` says, by
+    the same rule and the same check of the host's. The closed line keeps its estimate.
+  - When the thing is still owed and the episodes since it opened show its time has moved
+    (the event it comes before was put off, the owing party named a later week), estimate
+    again: write the new day where the old one stood, from what consolidation's step 4
+    says supports one, and still ahead, as that step says. A real date an episode has given
+    since replaces the estimate, as that step says, and the owner's word in chat is applied
+    as Corrections' "When a loop is due" says.
+  - When nothing closes it and nothing moves it, dismiss it and leave the estimate as it
+    is: the day the thing was expected is still what the episodes show. Never move an
+    estimate forward only because its day went by.
+- **`loop-undated`**: an open loop with neither a due date nor an estimate, so nothing
+  places it in time. Read the episode that opened it and the episodes since, searching the
+  day logs as for `loop-past-due`, and judge when the thing will need doing.
+  - When the episodes support an estimate, by what consolidation's step 4 says supports
+    one, write it into the loop's line as `· due ~`: after the day it opened, and still
+    ahead, today or later, as that step says. Report the candidate applied, naming the
+    loop's page, or `own-tasks.md` for an own task there. An estimate adds no citation to
+    the line.
+  - When an episode gives a real date for it, write that instead, as `· due`, and add that
+    episode's citation. What the owner has said in chat about when it is due is applied as
+    Corrections' "When a loop is due" says: a date as `· due`, a horizon as an estimate
+    inside it, citing the chat either way.
+  - When an episode shows the thing was done, delivered, answered, or called off, close the
+    loop as `loop-past-due` says, and report the candidate applied.
+  - When the episodes give nothing to go on, dismiss it and leave the loop undated. The
+    owner's action items page lists such a loop as unsure, which is true of it, and a day
+    picked from nowhere isn't.
+  - When a proposal asks whether the loop is still owed, one already open or one you add in
+    this run, dismiss it and leave the loop as it is: its page waits for the owner's answer.
+  - Never propose it, and never dismiss it with `no_room`: when a loop is due is no
+    question for `proposals.md`, and the owner says it in chat when they know. The host
+    accepts two outcomes for it: applied, with the loop dated or closed, and a plain
+    dismissal.
 - **`orphan`**: a page that no page or day log links to. When L0 shows where it belongs (the
   topic it is part of, the organization a person works at), add a cited line that links it
   to that page, and name the page you changed. When it belongs nowhere, has no open loop,
@@ -374,6 +534,27 @@ changed.
     not dropped without the owner's word. When an episode shows the loop was settled, close
     it as for `loop-past-due`, and leave the page for a later run to judge. Otherwise
     propose it (see When to propose).
+- **`note-tasks`**: a daily note whose latest version has more unticked checkboxes than the
+  wiki has loops citing the note, so a task the owner wrote down may have no loop. `note` is
+  the id of the episode that is the note's latest version, and `earlier_versions` lists the
+  ids of the versions it supersedes, when it has any. The host counted the boxes and read
+  none of them: which box is a task, and which task has its loop, is yours to judge.
+  - Open the note's episode, and find the loops that cite it or an earlier version: search
+    `people/`, `orgs/`, `topics/`, and `own-tasks.md` for each id as `[ep:<id>]`. Match each
+    unticked box to its loop, by what the task is.
+  - For each unticked box that is a task and has no loop, open its loop as consolidation's
+    step 4 opens one for a checkbox task: promised on the note's day, with the due date its
+    line gives, citing the `note`, on its topic's page or the other party's, or in
+    `own-tasks.md` when it involves nobody. A party the loop names that has no page gets
+    one, as consolidation's step 3 creates it. When the wiki holds the task's loop under
+    other citations, open no second loop: add the note's citation to that loop's.
+  - Open no loop for a task that is already over. Search the day logs for what the task is
+    about, in the days since the note: when an episode shows it done or called off, by the
+    owner's own word or as `loop-past-due` says an episode shows it, it needs no loop,
+    though its box is still unticked.
+  - Name every page you changed in the applied outcome, `own-tasks.md` included.
+  - Dismiss it when no box is left that needs a loop: the boxes without one aren't tasks (a
+    packing list, a shopping list, the steps of a recipe), or their tasks are over.
 
 ### Retiring a page
 
@@ -381,8 +562,8 @@ Retiring clears a page the owner has no use for. The day logs keep every fact ab
 keeps the page; the wiki keeps only its slug, which the host lists in `retired.md`.
 
 - **Fold first.** Move anything worth keeping onto the page it belongs to, citing the same
-  episodes: an organization's page takes the account number its sender's page held. That
-  page is the one page no candidate names that you may change.
+  episodes: an organization's page takes the account number its sender's page held. You may
+  change that page though no candidate names it.
 - **Fold line by line.** Before emptying a page, check each of its lines against the page it
   folds into, reading the episodes the line cites. Carry over whatever the kept page's line
   on the same episodes lacks, and where the two disagree, correct the kept line from the
@@ -487,7 +668,7 @@ host reads only that block, from the last message of the session:
   does but a template suggestion.
 - An applied outcome's `pages` lists every page you changed for it, by its path relative to
   the wiki: at least one, a page you created or emptied included. A page changed for two
-  candidates is named by both.
+  candidates is named by both. `own-tasks.md` is listed as a page is.
 - An applied outcome that retired a page also has `retired`: the slug of each page it emptied
   to retire, which `pages` lists too. Leave `retired` out of every other outcome.
 - A proposed outcome's `proposal` is the id of an open proposal in `proposals.md`: the one

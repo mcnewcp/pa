@@ -145,10 +145,18 @@ PA_CHAT_INBOX_SIZE=1G
 PA_CHAT_INBOX_FLAGS=(nosuid nodev noexec)
 PA_OWN_FILESYSTEM_FLAGS=("${PA_CHAT_INBOX_FLAGS[@]}")
 
-# The vault copy (#87): Obsidian's headless Sync client keeps the owner's vault here, pull-only,
-# for the vault collector to read. It's outside the data root, no VM is shared it, and nothing in
-# the PA writes it. vault.env tells the capture cycle where it is and which folder holds the daily
-# notes (PA_VAULT_DIR, PA_VAULT_DAILY_NOTES); the wizard writes it.
+# The vault copy (#87): Obsidian's headless Sync client keeps the owner's vault here for the vault
+# collector to read: pull-only, until a view is named. It's outside the data root, no VM is
+# shared it, and nothing in the PA writes it but the view's folder. vault.env tells the capture
+# cycle where it is and which folder holds the daily notes (PA_VAULT_DIR, PA_VAULT_DAILY_NOTES);
+# the wizard writes it.
+#
+# The view's folder (#193): vault.env may also name one folder of the copy, relative to it, as
+# the wiki view (PA_VAULT_VIEW, beside the daily-notes folder; vault_view reads it). Unset means
+# there is no view. With one named, the copy must sync two-way with conflicts merged (the Sync
+# wrapper refuses anything else), and the capture and nightly units may write that folder and
+# nothing else in the copy (vault_view_grant): the fence. `setup-wizard.sh --view` names it
+# (#206), and holds it back until the first two-way pass is checked (vault_view_held).
 PA_VAULT=$HOME/.local/share/pa-vault
 PA_VAULT_ENV=$HOME/.config/pa/vault.env
 # The client is a pinned release: vault-sync/package.json pins it, and its lockfile pins every
@@ -166,7 +174,7 @@ PA_NODE_CACHE=$HOME/.cache/pa/node
 # notes. Like the copy, it's shared into no VM, and development sessions don't read it.
 PA_VAULT_SYNC_CONFIG=$HOME/.config/obsidian-headless
 # The unit that runs it, continuously, as the devbox user, and the name its changes carry in the
-# vault's version history (it makes none).
+# vault's version history and Sync's activity: with a view named, what the jobs publish.
 PA_VAULT_SYNC_UNIT=pa-vault-sync.service
 PA_VAULT_DEVICE_NAME=pa-devbox
 
@@ -677,16 +685,123 @@ render_vault_sync_unit() {
     "$DEPLOY_DIR/vault-sync/pa-vault-sync.service"
 }
 
+# set_vault_daily_notes FOLDER names the vault copy and its daily-notes folder in vault.env
+# (PA_VAULT_DIR, PA_VAULT_DAILY_NOTES), for the wizard's sync stage. Every other line stays, so a
+# view named since (PA_VAULT_VIEW) is still named after the stage is run again.
+set_vault_daily_notes() {
+  set_env_value "$PA_VAULT_ENV" PA_VAULT_DIR "$PA_VAULT"
+  set_env_value "$PA_VAULT_ENV" PA_VAULT_DAILY_NOTES "$1"
+}
+
+# vault_view_problem VIEW DAILY prints why VIEW won't do as the view's folder, beside the
+# daily-notes folder DAILY, and nothing when it will. The PA's jobs are given the folder to write
+# (vault_view_grant), so one that would give them more won't do:
+# - empty, absolute, or climbing out of the vault (..);
+# - not a folder's plain path (a . part, a doubled or trailing slash), which could come to the
+#   vault itself;
+# - hidden or in a hidden folder, where Obsidian keeps its settings and its plugins' code;
+# - the daily-notes folder, a folder holding it, or a folder in it;
+# - holding a quote, a backslash or a control character, which a unit's quoted path can't carry
+#   (set_env_value refuses the first two as well).
+# Nor will one a published link couldn't name, as pa refuses it (#196): every link in the view
+# names its file by the folder's path, and Obsidian reads # ^ | [ ] in a link. It never prints
+# VIEW: the folder's name is the owner's.
+vault_view_problem() {
+  local view=$1 daily=${2%/}
+  if [[ -z $view ]]; then
+    echo "is empty"
+  elif [[ $view == /* ]]; then
+    echo "is an absolute path"
+  elif [[ $view == *[[:cntrl:]\"\\]* ]]; then
+    echo "holds a quote, a backslash or a control character"
+  elif [[ /$view/ == */../* ]]; then
+    echo "climbs out of the vault"
+  elif [[ /$view/ == *//* || /$view/ == */./* ]]; then
+    echo "isn't a folder's plain path"
+  elif [[ /$view/ == */.* ]]; then
+    echo "is hidden, or in a hidden folder"
+  elif [[ -n $daily && (/$view/ == "/$daily/"* || /$daily/ == "/$view/"*) ]]; then
+    echo "is the daily-notes folder, holds it, or is in it"
+  elif [[ $view == *[#^\|\[\]]* ]]; then
+    echo "holds a character a link can't (# ^ | [ ])"
+  fi
+}
+
+# vault_view prints the view's folder that vault.env names (PA_VAULT_VIEW), as a path in the vault
+# copy, and nothing when it names none: unset, or no vault.env yet, means there is no view. One
+# that won't do (vault_view_problem) stops the script, without printing it.
+vault_view() {
+  [[ -f $PA_VAULT_ENV ]] || return 0
+  (
+    unset PA_VAULT_VIEW PA_VAULT_DAILY_NOTES
+    # shellcheck source=/dev/null # vault.env, written by the wizard
+    source "$PA_VAULT_ENV" >/dev/null || die "$PA_VAULT_ENV can't be read"
+    [[ -n ${PA_VAULT_VIEW+set} ]] || exit 0
+    problem=$(vault_view_problem "$PA_VAULT_VIEW" "${PA_VAULT_DAILY_NOTES:-}")
+    [[ -z $problem ]] ||
+      die "PA_VAULT_VIEW in $PA_VAULT_ENV $problem: name a folder inside the vault, such as Wiki, or take the line out for no view"
+    printf '%s\n' "$PA_VAULT_VIEW"
+  )
+}
+
+# vault_view_held: vault.env holds the view back (PA_VAULT_VIEW_HOLD, beside PA_VAULT_VIEW). The
+# move to a view sets it before it names the folder, and takes it out once the first two-way pass
+# is checked (setup-wizard.sh --view). Held, the PA's jobs run as with no view (job_environment):
+# nothing is collected from the folder or published into it, and capture goes on. It outlasts a
+# move that stops part-way, so nothing is published until the move is carried on or undone. The
+# Sync wrapper and the units' fence don't read it: they follow PA_VAULT_VIEW.
+vault_view_held() {
+  [[ -f $PA_VAULT_ENV ]] || return 1
+  (
+    unset PA_VAULT_VIEW_HOLD
+    # shellcheck source=/dev/null # vault.env, written by the wizard
+    source "$PA_VAULT_ENV" >/dev/null 2>&1 || exit 0
+    [[ -n ${PA_VAULT_VIEW_HOLD:-} ]]
+  )
+}
+
+# vault_view_named: vault.env names a view's folder, whether or not it's one that will do
+# (vault_view), or can't be read. For what must never take a view named badly for none: writing
+# into the copy, or setting its sync up again.
+vault_view_named() {
+  local view
+  view=$(vault_view 2>/dev/null) || return 0
+  [[ -n $view ]]
+}
+
+# vault_view_grant prints the setting that lets a unit write the view's folder (vault_view), and
+# nothing with no view: the one grant the PA's jobs have in the vault copy (the fence, #193). The
+# path is quoted, so a folder's name with a space in it is one path to systemd, and a percent
+# sign in it is doubled, so it's no specifier. A folder missing when the job starts stays
+# read-only ("-"), as the store's paths do.
+vault_view_grant() {
+  local view path
+  view=$(vault_view) || exit 1
+  [[ -n $view ]] || return 0
+  path=$PA_VAULT/$view
+  printf 'ReadWritePaths="-%s"\n' "${path//%/%%}"
+}
+
 # render_schedule_unit NAME prints the schedule's unit NAME (one of PA_SCHEDULE_UNITS, from
-# schedules/), for the devbox user and this checkout, over the instance's data root.
+# schedules/), for the devbox user, over the instance's data root, running this checkout. A
+# service's @VAULT_VIEW@ line becomes
+# the grant of the view's folder (vault_view_grant), or goes with no view.
 render_schedule_unit() {
-  local mount_unit
+  local mount_unit grant line
   [[ " ${PA_SCHEDULE_UNITS[*]} " == *" $1 "* ]] || die "no schedule unit $1"
   mount_unit=$(backup_mount_unit_name)
-  sed -e "s|@USER@|$USER|g" -e "s|@DEPLOY@|$DEPLOY_DIR|g" -e "s|@DATA@|$PA_DATA_ROOT|g" \
-    -e "s|@BACKUP_MOUNT_UNIT@|${mount_unit//\\/\\\\}|g" \
+  grant=$(vault_view_grant) || exit 1
+  sed -e "s|@USER@|$USER|g" -e "s|@DEPLOY@|$DEPLOY_DIR|g" \
+    -e "s|@DATA@|$PA_DATA_ROOT|g" -e "s|@BACKUP_MOUNT_UNIT@|${mount_unit//\\/\\\\}|g" \
     -e "s|@BACKUP_REPOSITORY@|$PA_BACKUP_REPOSITORY|g" -e "s|@RESTIC_CACHE@|$PA_RESTIC_CACHE|g" \
-    -e "s|@NIGHTLY_AT@|$PA_NIGHTLY_AT|g" "$DEPLOY_DIR/schedules/$1"
+    -e "s|@NIGHTLY_AT@|$PA_NIGHTLY_AT|g" "$DEPLOY_DIR/schedules/$1" |
+    while IFS= read -r line; do
+      if [[ $line != @VAULT_VIEW@ ]]; then
+        printf '%s\n' "$line"
+      elif [[ -n $grant ]]; then
+        printf '%s\n' "$grant"
+      fi
+    done
 }
 
 # assistant_login_expiry prints when the assistant's Claude login in the VM ends, in ISO 8601:
@@ -732,9 +847,12 @@ step_vm_clock() {
 # job_environment exports what the capture cycle and the nightly job read: the data root, the
 # owner (owner.env), the vault copy (vault.env), iCloud Calendar (icloud.env and the password
 # file), and Gmail's token, each only once its setup has written it. The scheduled jobs and
-# their by-hand runs (capture.sh, nightly.sh) start from it.
+# their by-hand runs (capture.sh, nightly.sh, view.sh) start from it. A view that vault.env holds
+# back (vault_view_held) is left out, so the jobs run as with no view.
 job_environment() {
   require_owner_env
+  # vault.env says whether the view is held, never the caller's environment.
+  unset PA_VAULT_VIEW_HOLD
   set -a
   # shellcheck source=/dev/null # owner.env, written by the wizard's owner stage
   source "$PA_OWNER_ENV"
@@ -743,6 +861,8 @@ job_environment() {
   # shellcheck source=/dev/null # icloud.env, written by the wizard
   [[ ! -f $PA_ICLOUD_ENV ]] || source "$PA_ICLOUD_ENV"
   set +a
+  if [[ -n ${PA_VAULT_VIEW_HOLD:-} ]]; then unset PA_VAULT_VIEW; fi
+  unset PA_VAULT_VIEW_HOLD
   export PA_DATA_DIR=$PA_DATA_ROOT PA_ICLOUD_PASSWORD_FILE
   if [[ -f $PA_GMAIL_TOKEN ]]; then export PA_GMAIL_TOKEN; else unset PA_GMAIL_TOKEN; fi
   [[ -x $PA_BIN ]] || die "$PA_BIN is missing: run uv sync in $REPO_DIR"

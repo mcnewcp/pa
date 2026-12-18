@@ -8,15 +8,27 @@ it, and the host removes it after the session if the page it was merged into too
 alias. After each session the host checks
 it stayed in bounds and lints the wiki; a session that leaves lint errors it can fix
 (observation: in the day logs; consolidation: in the pages) is resumed with the findings, at
-most twice. Consolidation is also given the open proposals (`proposals.md`, what dreaming has
-asked the owner), and may change that file in one way: by resolving a proposal the owner has
-answered, where its line stands. Then the host drops from `retired.md` each retired slug that
-has a page again, files the proposals (each answered line moves to the answered page,
-`proposals-answered.md`, which no session may change), rewrites links to aliases, regenerates
+most twice. Consolidation may also write the own-tasks file (`own-tasks.md`, the owner's own
+tasks that belong to no topic), which is held to lint as a page is. It is also given the open
+proposals (`proposals.md`, what dreaming has asked the owner), and may change that file in one
+way: by resolving a proposal the owner has answered, where its line stands. Then the host
+drops from `retired.md` each retired slug that has a page again, files the proposals (each
+answered line moves to the answered page, `proposals-answered.md`, which no session may
+change), drops from `own-tasks.md` each own task closed 30 days ago or longer
+(`pa_core.librarian.wiki.drop_closed_own_tasks`), rewrites links to aliases, regenerates
 `index.md`, lints the whole wiki once more, and commits it with a message recording the run
 and lint's warnings. A librarian run never commits a wiki with a lint error. An answered line
 in `proposals.md` is one, to every lint but consolidation's own: there it is how a resolved
 proposal stands, until the host files it.
+
+A batch may hold check-offs, the owner's marks on the action items page
+(`pa_core.librarian.check_offs`). Before the sessions the host finds the loop each one names
+in the wiki as last committed, and gives both sessions the check-offs with their loops.
+Consolidation then runs even when observation wrote nothing new. After it the host checks that
+every ticked check-off whose loop it found open has that loop closed, citing the check-off, on
+its day: what it finds resumes the session as a lint error does, and fails the run if it is
+still there. The commit records how many check-offs the batch offered and how many the run
+left unplaced.
 
 The host files the proposals once before the sessions too, so that a wiki in the old layout,
 with its answered proposals still in `proposals.md`, is in the new one before any session
@@ -66,6 +78,13 @@ from pa_core.librarian.batch import (
     cursor_through,
     production_batch,
 )
+from pa_core.librarian.check_offs import (
+    OfferedCheckOff,
+    check_offs_prompt,
+    closure_findings,
+    offered_check_offs,
+    unplaced,
+)
 from pa_core.librarian.identity import IdentityTable, identity_table
 from pa_core.librarian.index import write_index
 from pa_core.librarian.links import rewrite_alias_links
@@ -99,11 +118,13 @@ from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
     DAYS,
     INDEX,
+    OWN_TASKS,
     PAGE_FOLDERS,
     PROPOSALS,
     PROPOSALS_FILES,
     Proposal,
     day_logs,
+    drop_closed_own_tasks,
     file_proposals,
     pages,
     parse_proposal,
@@ -168,7 +189,23 @@ class RunOutcome:
     """The sessions the committed run ran, in order."""
     warnings: tuple[Finding, ...] = ()
     """Lint's warnings about the wiki as committed."""
+    check_offs_unplaced: int = 0
+    """How many of the batch's check-offs the run left unapplied
+    (`pa_core.librarian.check_offs.unplaced`)."""
 
+
+@dataclass(frozen=True)
+class CheckOffTally:
+    """What became of a batch's check-offs, in counts."""
+
+    offered: int = 0
+    """How many check-offs the batch offered."""
+    unplaced: int = 0
+    """How many of them the run left unapplied."""
+
+
+NO_CHECK_OFFS = CheckOffTally()
+"""The counts of a batch that offered no check-off."""
 
 CURSOR_FIELD = "Cursor"
 """The commit message field holding where the run's batch stopped (`Cursor`)."""
@@ -179,6 +216,9 @@ DREAMING_AT_FIELD = "Dreaming-At"
 """The dreaming commit's field holding the time the run was told is now: what marks a commit as
 a dreaming run's (`pa_core.librarian.dreaming`), and what intervals between dreaming runs are
 measured from (the commit's own date is the clock's, whatever the run was told)."""
+UNPLACED_FIELD = "Check-Offs-Unplaced"
+"""The field of a run whose batch offered check-offs, holding how many of them it left
+unapplied."""
 PAGE_THRESHOLD = 3
 """The distinct days a slug is linked on before it gets a page, unless configured otherwise."""
 LOOP_AGE_DAYS = 30
@@ -226,17 +266,22 @@ def run_librarian(
         committed = Committed(linter(tree).errors)
         page_errors = [e for e in committed.errors if in_pages(e)]
         observations: list[NewObservation] = []
+        # Each check-off of the batch, with the loop it names in the wiki as last committed.
+        check_offs = offered_check_offs(batch, store, tree)
         if batch.episodes or page_errors:
             identities = identity_table(store.envelopes(), owner)
             if batch.episodes:
                 logged = day_logs(tree)
-                sessions.append(_observe(batch, identities, tree, runner, now, linter, committed))
+                sessions.append(
+                    _observe(batch, check_offs, identities, tree, runner, now, linter, committed)
+                )
                 observations = _new_observations(logged, day_logs(tree))
-            if observations or page_errors:
+            if observations or page_errors or check_offs:
                 offered = {episode.episode_id for episode in batch.episodes}
                 sessions.append(
                     _consolidate(
                         observations,
+                        check_offs,
                         page_errors,
                         page_threshold,
                         # The owner's exchanges an earlier run took: none answers a proposal now.
@@ -255,6 +300,8 @@ def run_librarian(
         update_retired(tree, today=thresholds.today)
         # A proposal consolidation resolved leaves the proposals page for the answered page.
         file_proposals(tree)
+        # An own task closed long enough ago leaves the own-tasks file.
+        drop_closed_own_tasks(tree, today=thresholds.today)
         rewrite_alias_links(tree)
         write_index(tree)
         report = linter(tree)
@@ -263,7 +310,10 @@ def run_librarian(
                 f"the wiki has {len(report.errors)} lint errors"
                 f"{committed.blame(report.errors)}:\n" + findings_text(report.errors)
             )
-        commit = repository.commit(commit_message(batch, librarian, sessions, report.warnings))
+        marks = CheckOffTally(len(check_offs), unplaced(check_offs, tree))
+        commit = repository.commit(
+            commit_message(batch, librarian, sessions, report.warnings, marks)
+        )
     except LibrarianRunError as error:
         repository.discard()
         raise LibrarianRunError(
@@ -275,7 +325,11 @@ def run_librarian(
         repository.discard()
         raise
     return RunOutcome(
-        batch=batch, commit=commit, sessions=tuple(sessions), warnings=report.warnings
+        batch=batch,
+        commit=commit,
+        sessions=tuple(sessions),
+        warnings=report.warnings,
+        check_offs_unplaced=marks.unplaced,
     )
 
 
@@ -394,6 +448,7 @@ def _in_days(finding: Finding) -> bool:
 
 def _observe(
     batch: Batch,
+    check_offs: Sequence[OfferedCheckOff],
     identities: IdentityTable,
     tree: Path,
     runner: SessionRunner,
@@ -402,7 +457,12 @@ def _observe(
     committed: Committed,
 ) -> tuple[Phase, SessionResult]:
     before = tree_state(tree)
-    prompt = observation_prompt(batch, runner.paths) + "\n" + identity_prompt(identities)
+    prompt = (
+        observation_prompt(batch, runner.paths)
+        + ("\n" + check_offs_prompt(check_offs, Phase.OBSERVATION) if check_offs else "")
+        + "\n"
+        + identity_prompt(identities)
+    )
 
     def require_bounds() -> None:
         outside = [
@@ -448,6 +508,7 @@ def _new_observations(
 
 def _consolidate(
     observations: Sequence[NewObservation],
+    check_offs: Sequence[OfferedCheckOff],
     page_errors: Sequence[Finding],
     page_threshold: int,
     earlier_exchanges: Collection[str],
@@ -481,6 +542,7 @@ def _consolidate(
         + "\n"
         + warnings_prompt(report.warnings)
         + ("\n" + open_proposals_prompt(open_now, runner.paths) if open_now else "")
+        + ("\n" + check_offs_prompt(check_offs, Phase.CONSOLIDATION) if check_offs else "")
         + ("\n" + errors_prompt(page_errors) if page_errors else "")
     )
     before, logged = tree_state(tree), day_logs(tree)
@@ -500,14 +562,15 @@ def _consolidate(
         outside = [
             path
             for path in changed
-            if path.partition("/")[0] not in (DAYS, *PAGE_FOLDERS) and path not in proposals
+            if path.partition("/")[0] not in (DAYS, *PAGE_FOLDERS)
+            and path not in (*proposals, OWN_TASKS)
         ]
         if outside:
             raise LibrarianRunError(
                 f"the consolidation session changed {', '.join(outside)}, outside the pages; "
                 "consolidation may change only pages, in "
-                f"{', '.join(f'{f}/' for f in PAGE_FOLDERS)}, and resolve a proposal in "
-                f"{PROPOSALS}"
+                f"{', '.join(f'{f}/' for f in PAGE_FOLDERS)}, and own tasks in {OWN_TASKS}, and "
+                f"resolve a proposal in {PROPOSALS}"
             )
         if proposals:
             # Both files are weighed together: a proposal is in one of them, or it is gone.
@@ -536,12 +599,14 @@ def _consolidate(
 
     def lint_resolving(tree: Path) -> LintReport:
         """The run's lint of the wiki, and the host's checks of each proposal this session
-        resolved and of the answered page, which it may not change, as findings of the same
-        kind: the session is resumed to fix any of them."""
+        resolved, of the answered page, which it may not change, and of the loops the batch's
+        check-offs name (`closure_findings`), as findings of the same kind: the session is
+        resumed to fix any of them."""
         found = linter(tree)
         stale = _stale_answers(as_found, tree, earlier_exchanges)
         filed = answered_page_findings(before, tree_state(tree), instead=RESOLVED_IN_PLACE)
-        return replace(found, errors=(*found.errors, *stale, *filed))
+        unclosed = closure_findings(check_offs, tree)
+        return replace(found, errors=(*found.errors, *stale, *filed, *unclosed))
 
     result = run_session(
         Phase.CONSOLIDATION,
@@ -716,7 +781,8 @@ def consolidation_prompt(
     return (
         f"Phase: {Phase.CONSOLIDATION}\n\n"
         "Fold this run's new observations into the wiki's pages, following CLAUDE.md. Write "
-        f"only pages, in {', '.join(folders[:-1])}, and {folders[-1]}. Never add or remove a "
+        f"only pages, in {', '.join(folders[:-1])}, and {folders[-1]}, and the owner's own "
+        f"tasks that belong to no topic, in `{paths.wiki / OWN_TASKS}`. Never add or remove a "
         f"day-log line, and never write `{INDEX}`: the host generates it.\n\n"
         "These are the observations this run wrote, each with the day log it's in:\n\n"
         f"```json\n{as_json(new)}\n```\n\n"
@@ -845,9 +911,11 @@ def commit_message(
     librarian: Librarian,
     sessions: Sequence[tuple[Phase, SessionResult]],
     warnings: Sequence[Finding] = (),
+    check_offs: CheckOffTally = NO_CHECK_OFFS,
 ) -> str:
     """The run's commit message: a summary line, lint's warnings (if any) as a list, then one
-    `Field: value` line per fact, in the last paragraph."""
+    `Field: value` line per fact, in the last paragraph. A run whose batch offered check-offs
+    records how many, and how many of them it left unplaced."""
     fields: list[tuple[str, object]] = [
         ("Batch-Captured-From", utc(batch.first_captured)),
         ("Batch-Captured-To", utc(batch.last_captured)),
@@ -867,6 +935,8 @@ def commit_message(
         ]
     fields += session_fields(sessions)
     fields.append(("Lint-Warnings", len(warnings)))
+    if check_offs.offered:
+        fields += [("Check-Offs", check_offs.offered), (UNPLACED_FIELD, check_offs.unplaced)]
     paragraphs = [f"librarian run: {len(batch.episodes)} new episodes"]
     if warnings:
         paragraphs.append("Lint warnings:\n" + "\n".join(f"- {w}" for w in warnings))

@@ -2,36 +2,91 @@
 # Runs Obsidian's headless Sync client over the vault copy, with the pinned Node and client
 # installed beside it (install-vault-sync.sh lays them out):
 #
-#   pa-vault-sync check VAULT   says whether VAULT is set up to sync pull-only
+#   pa-vault-sync check VAULT   says whether VAULT is set up to sync as the deployment expects
 #   pa-vault-sync run VAULT     checks, then syncs VAULT continuously (pa-vault-sync.service)
 #
-# Pull-only downloads what the owner's devices change and ignores every change made here, so
-# nothing written into the copy ever reaches them. A vault set up any other way, or not at all,
-# is refused with status 78 (EX_CONFIG), which the unit doesn't restart on.
+# What the deployment expects follows vault.env (~/.config/pa/vault.env, the devbox user's, which
+# the wizard writes), read at every start (#193):
 #
-# It never prints the configuration it reads, which names the remote vault.
+#   no view named   pull-only: it downloads what the owner's devices change and ignores every
+#                   change made here, so nothing written into the copy ever reaches them.
+#   a view named    two-way (the client's `bidirectional` mode) with conflicts merged (its
+#   (PA_VAULT_VIEW) `merge` strategy): what the host publishes into the view's folder reaches the
+#                   owner's devices, and their marks on it come back.
+#
+# A vault set up any other way, or not at all, is refused with status 78 (EX_CONFIG), which the
+# unit doesn't restart on. So is a view named by an empty PA_VAULT_VIEW.
+#
+# It never prints the configuration it reads, which names the remote vault, nor the view's folder.
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 node=$here/node/bin/node
 client=$here/node_modules/obsidian-headless/cli.js
+vault_env=$HOME/.config/pa/vault.env
 refused=78
 
 usage() { echo "usage: pa-vault-sync check|run VAULT" >&2; exit 2; }
 
-# pull_only VAULT: VAULT is set up to sync, pull-only; else says why not on stderr.
-pull_only() {
-  local config mode
-  if ! config=$("$node" "$client" sync-config --path "$1" --json 2>/dev/null); then
-    echo "no sync is set up for $1: run ob sync-setup (the wizard's sync stage)" >&2
+# view_named prints whether vault.env names a view: `yes`, `no` (PA_VAULT_VIEW unset, or no
+# vault.env yet), or `empty` (set to nothing). Fails when vault.env can't be read.
+view_named() {
+  [[ -f $vault_env ]] || { echo no; return; }
+  (
+    unset PA_VAULT_VIEW
+    # shellcheck source=/dev/null # vault.env, written by the wizard
+    source "$vault_env" >/dev/null 2>&1 || exit 1
+    if [[ -z ${PA_VAULT_VIEW+set} ]]; then
+      echo no
+    elif [[ -n $PA_VAULT_VIEW ]]; then
+      echo yes
+    else
+      echo empty
+    fi
+  )
+}
+
+# as_expected VAULT: VAULT is set up to sync as vault.env expects, and says how it syncs; else says
+# why not on stderr. A mode or a conflict strategy the client's help doesn't list is `unknown`,
+# and a conflict strategy the configuration doesn't hold is `unset`: never the value itself.
+as_expected() {
+  local vault=$1 view config mode conflicts
+  view=$(view_named) || { echo "$vault_env can't be read" >&2; return 1; }
+  if [[ $view == empty ]]; then
+    echo "PA_VAULT_VIEW is empty in $vault_env: name the view's folder, or take the line out" >&2
     return 1
   fi
-  mode=$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("syncMode") or "bidirectional")' \
-    <<<"$config") || { echo "the sync configuration for $1 can't be read" >&2; return 1; }
-  if [[ $mode != pull-only ]]; then
-    echo "$1 syncs $mode, not pull-only: run ob sync-config --path $1 --mode pull-only" >&2
+  if ! config=$("$node" "$client" sync-config --path "$vault" --json 2>/dev/null); then
+    echo "no sync is set up for $vault: run ob sync-setup (the wizard's sync stage)" >&2
     return 1
   fi
+  config=$(python3 -c '
+import json, sys
+config = json.load(sys.stdin)
+mode = config.get("syncMode") or "bidirectional"
+conflicts = config.get("conflictStrategy")
+print(
+    mode if mode in ("bidirectional", "pull-only", "mirror-remote") else "unknown",
+    "unset" if conflicts is None else conflicts if conflicts in ("merge", "conflict") else "unknown",
+)' <<<"$config") || { echo "the sync configuration for $vault can't be read" >&2; return 1; }
+  read -r mode conflicts <<<"$config"
+  if [[ $view == no ]]; then
+    if [[ $mode != pull-only ]]; then
+      echo "$vault syncs $mode, not pull-only, and $vault_env names no view: run ob sync-config --path $vault --mode pull-only" >&2
+      return 1
+    fi
+    echo "$vault syncs pull-only"
+    return
+  fi
+  if [[ $mode != bidirectional ]]; then
+    echo "$vault syncs $mode, not two-way, and $vault_env names a view: run ob sync-config --path $vault --mode bidirectional --conflict-strategy merge" >&2
+    return 1
+  fi
+  if [[ $conflicts != merge ]]; then
+    echo "$vault syncs two-way with its conflict strategy $conflicts, not merge: run ob sync-config --path $vault --conflict-strategy merge" >&2
+    return 1
+  fi
+  echo "$vault syncs two-way, conflicts merged"
 }
 
 (($# == 2)) || usage
@@ -39,11 +94,10 @@ command=$1 vault=$2
 
 case $command in
   check)
-    pull_only "$vault" || exit "$refused"
-    echo "$vault syncs pull-only"
+    as_expected "$vault" || exit "$refused"
     ;;
   run)
-    pull_only "$vault" || exit "$refused"
+    as_expected "$vault" >/dev/null || exit "$refused"
     exec "$node" "$client" sync --continuous --path "$vault"
     ;;
   *) usage ;;

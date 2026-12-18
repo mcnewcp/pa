@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from zoneinfo import ZoneInfo
 
 from pa_core.catalog import open_catalog, rebuild_catalog
+from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.ingest import ingest
 from pa_core.inspection import FORMATS, format_for, inspect_structure
@@ -21,7 +22,7 @@ from pa_core.librarian.session import (
     LibrarianRunError,
 )
 from pa_core.renormalize import renormalize
-from pa_core.status import DreamingRun, Failure, read_status
+from pa_core.status import CheckOffCounts, DreamingRun, Failure, read_status
 from pa_home import librarian
 from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
@@ -30,6 +31,7 @@ from pa_home.capture import CycleOutcome, capture_cycle
 from pa_home.collectors import Collector
 from pa_home.collectors.calendar import BackfillCount, CalendarCollector, count_for_backfill
 from pa_home.collectors.calendar_server import CalDavServer, CalendarServer
+from pa_home.collectors.check_off import CheckOffCollector
 from pa_home.collectors.gmail import GmailClient, GmailCollector, count_by_category
 from pa_home.collectors.vault import VaultCollector
 from pa_home.config import (
@@ -37,6 +39,7 @@ from pa_home.config import (
     GMAIL_CLIENT_VAR,
     GMAIL_TOKEN_VAR,
     LIBRARIAN_DREAMING_INTERVAL_VAR,
+    VAULT_VIEW_VAR,
     CaptureConfig,
     ConfigError,
     DataRoot,
@@ -56,6 +59,7 @@ from pa_home.gmail_api import DEFAULT_AUTH_PORT, GoogleGmailClient, authorize
 from pa_home.librarian_project import render_librarian_project
 from pa_home.lock import LockHeld, data_root_lock, skipped
 from pa_home.nightly import nightly_job
+from pa_home.view import PublishOutcome, publish_view
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -76,13 +80,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--as",
         dest="fmt",
         choices=FORMATS,
-        help="Read each file as this format, whatever its suffix (.eml, .ics, .md, .json).",
+        help="Read each file as this format, whatever its suffix (.eml, .ics, .md, .json, "
+        ".checkoff).",
     )
     capture = commands.add_parser(
         "capture",
-        help="Run a capture cycle: collect each configured source into the inbox, ingest, and "
-        "publish each source's watermark once its payloads have landed. Skips if another job "
-        "holds the data root's lock.",
+        help="Run a capture cycle: collect each configured source into the inbox, ingest, "
+        "publish each source's watermark once its payloads have landed, and publish the wiki "
+        f"view when one is named ({VAULT_VIEW_VAR}). Skips if another job holds the data "
+        "root's lock.",
     )
     capture_kind = capture.add_mutually_exclusive_group()
     capture_kind.add_argument(
@@ -162,14 +168,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         "reconciliation, then the librarian run, then a dreaming run when one is due "
         f"(every {LIBRARIAN_DREAMING_INTERVAL_VAR} days, {DREAMING_INTERVAL_DAYS} unless set; "
         "0 for never), then the "
-        "backup, each recorded in the status. A step that fails doesn't stop the next. Skips "
-        "if another job holds the lock.",
+        "backup, each recorded in the status, publishing the wiki view after each step that "
+        "changes the wiki. A step that fails doesn't stop the next. Skips if another job holds "
+        "the lock.",
     )
     commands.add_parser(
         "status",
         help="Print how current the PA is: each source's watermark, cadence, and failures, and "
         "the last ingest, librarian run, dreaming run, and backup, with how many proposals "
-        "are open. Prints no content.",
+        "are open and when the wiki view was last published. Prints no content.",
+    )
+    view = commands.add_parser("view", help="Manage the wiki view in the owner's vault.")
+    view_commands = view.add_subparsers(dest="view_command", required=True)
+    view_commands.add_parser(
+        "publish",
+        help=f"Publish the wiki into the view's folder of the vault copy ({VAULT_VIEW_VAR}) "
+        "once, as every capture cycle does, and record it in the status. Prints counts only. "
+        "Skips if another job holds the data root's lock.",
     )
     commands.add_parser(
         "cut",
@@ -422,6 +437,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_backfill_estimate(data_root, args.window_start)
         elif args.command == "status":
             _print_status(data_root)
+        elif args.command == "view":
+            return _publish_view(data_root)
         elif args.command == "cut":
             _cut(data_root)
         elif args.command == "catalog":
@@ -495,8 +512,11 @@ def open_icloud() -> CalendarServer:
     return CalDavServer(credentials.username, credentials.password)
 
 
-def build_collectors(config: CaptureConfig, time_zone: ZoneInfo) -> list[Collector]:
-    """A collector for each source `config` configures."""
+def build_collectors(
+    config: CaptureConfig, time_zone: ZoneInfo, data_root: DataRoot
+) -> list[Collector]:
+    """A collector for each source `config` configures. The owner's check-offs are collected
+    when a view is named, from its action items page, whose items `data_root` records."""
     collectors: list[Collector] = []
     if config.gmail_token is not None:
         collectors.append(GmailCollector(open_gmail(config.gmail_token)))
@@ -507,6 +527,10 @@ def build_collectors(config: CaptureConfig, time_zone: ZoneInfo) -> list[Collect
         )
     if config.vault is not None:
         collectors.append(VaultCollector(config.vault.path, config.vault.daily_notes, time_zone))
+    if config.view is not None:
+        collectors.append(
+            CheckOffCollector(config.view.folder, data_root.published_items, time_zone)
+        )
     return collectors
 
 
@@ -516,12 +540,13 @@ def _capture(
     owner, time_zone, config = load_owner(), load_time_zone(), load_capture_config()
     outcome = capture_cycle(
         data_root,
-        collectors=build_collectors(config, time_zone),
+        collectors=build_collectors(config, time_zone, data_root),
         owner=owner,
         cadences=config.cadences,
         time_zone=time_zone,
         window_start=None if window_start is None else _in_time_zone(window_start, time_zone),
         reconcile=reconcile,
+        view=config.view,
     )
     if outcome.skipped:
         print(skipped("capture"))
@@ -543,6 +568,12 @@ def _report_cycle(outcome: CycleOutcome, time_zone: ZoneInfo, name: str) -> None
     """Print what a capture cycle did, as `name`: counts and reasons, never content."""
     for source, count in outcome.collected.items():
         print(f"{name}: {source}: collected {count}")
+    if outcome.ignored_lines:
+        lines = "line" if outcome.ignored_lines == 1 else "lines"
+        print(
+            f"{name}: {Source.ACTION_ITEMS}: ignored {outcome.ignored_lines} {lines} of the "
+            "action items page"
+        )
     for source, reason in outcome.failures.items():
         print(f"pa: {name}: {source}: collection failed: {reason}", file=sys.stderr)
     if outcome.ingested is not None:
@@ -558,16 +589,46 @@ def _report_cycle(outcome: CycleOutcome, time_zone: ZoneInfo, name: str) -> None
         print(f"pa: {name}: ingest failed: {outcome.ingest_failure}", file=sys.stderr)
     for source, watermark in outcome.published.items():
         print(f"{name}: {source}: watermark {_moment(watermark, time_zone)}")
+    if outcome.view is not None:
+        _report_publish(outcome.view, f"{name}: view")
+
+
+def _publish_view(data_root: DataRoot) -> int:
+    view, time_zone = load_capture_config().view, load_time_zone()
+    if view is None:
+        raise ConfigError(
+            f"no view is named: set {VAULT_VIEW_VAR} to the view's folder, relative to the vault"
+        )
+    try:
+        with data_root_lock(data_root):
+            publish = publish_view(
+                data_root, view, time_zone=time_zone, now=lambda: datetime.now(UTC)
+            )
+    except LockHeld:
+        print(skipped("view publish"))
+        return 0
+    _report_publish(publish, "view publish")
+    return 1 if publish.failure is not None else 0
+
+
+def _report_publish(publish: PublishOutcome, name: str) -> None:
+    """Print what publishing the wiki view did, as `name`: counts and a reason, never
+    content."""
+    if publish.failure is not None:
+        print(f"pa: {name}: publish failed: {publish.failure}", file=sys.stderr)
+    else:
+        print(f"{name}: wrote {publish.written}, removed {publish.removed}")
 
 
 def _nightly(data_root: DataRoot) -> int:
     owner, time_zone, config = load_owner(), load_time_zone(), load_capture_config()
     outcome = nightly_job(
         data_root,
-        collectors=build_collectors(config, time_zone),
+        collectors=build_collectors(config, time_zone, data_root),
         owner=owner,
         cadences=config.cadences,
         time_zone=time_zone,
+        view=config.view,
     )
     if outcome.skipped:
         print(skipped("nightly"))
@@ -580,10 +641,14 @@ def _nightly(data_root: DataRoot) -> int:
         _report_run(outcome.librarian, "nightly: librarian")
     if outcome.librarian_failure is not None:
         print(f"pa: nightly: librarian: {outcome.librarian_failure}", file=sys.stderr)
+    if outcome.view_after_librarian is not None:
+        _report_publish(outcome.view_after_librarian, "nightly: librarian: view")
     if outcome.dreaming is not None:
         print(f"nightly: dreaming: {librarian.dreaming_report(outcome.dreaming)}")
     if outcome.dreaming_failure is not None:
         print(f"pa: nightly: dreaming: {outcome.dreaming_failure}", file=sys.stderr)
+    if outcome.view_after_dreaming is not None:
+        _report_publish(outcome.view_after_dreaming, "nightly: dreaming: view")
     if outcome.snapshot is not None:
         print(f"nightly: backup: took snapshot {outcome.snapshot[:8]}")
     if outcome.backup_failure is not None:
@@ -676,6 +741,7 @@ def _print_status(data_root: DataRoot) -> None:
             f"last attempt {moment(source.last_attempt)}; "
             f"last failure {failure(source.last_failure)}; "
             f"quarantined {source.quarantined}"
+            f"{_check_off_counts(status.check_offs) if name == Source.ACTION_ITEMS else ''}"
         )
     print(
         f"ingest: last success {moment(status.ingest.last_success)}; "
@@ -687,13 +753,30 @@ def _print_status(data_root: DataRoot) -> None:
     else:
         cost = "" if run.cost_usd is None else f", cost ${run.cost_usd:.2f}"
         warnings = "" if run.warnings is None else f", {run.warnings} lint warnings"
+        unplaced = run.check_offs_unplaced
+        marks = "" if unplaced is None else f", {unplaced} check-offs unplaced"
         outcome = "succeeded" if run.succeeded else f"failed ({run.reason})"
-        last_run = f"{moment(run.at)} {outcome}{cost}{warnings}"
+        last_run = f"{moment(run.at)} {outcome}{cost}{warnings}{marks}"
     print(f"wiki: current through {moment(status.wiki.current_through)}; last run {last_run}")
     dreamed = status.wiki.last_dreaming
     print(f"dreaming: last run {'never' if dreamed is None else _dreamed(dreamed, moment)}")
     waiting = status.wiki.open_proposals
     print(f"proposals: {'not counted yet' if waiting is None else f'{waiting} open'}")
+    print(
+        f"view: last published {moment(status.view.last_published)}; "
+        f"last failure {failure(status.view.last_failure)}"
+    )
+    items = status.view.action_items
+    if items is None:
+        print("action items: not published yet")
+    else:
+        print(
+            f"action items: near term {items.near_term} ({items.overdue} overdue), "
+            f"mid term {items.mid_term}, long term {items.long_term}, unsure {items.unsure}"
+        )
+        print(
+            f"due dates: given {items.given}, estimated {items.estimated}, neither {items.unsure}"
+        )
     print(
         f"backup: last success {moment(status.backup.last_success)}; "
         f"last failure {failure(status.backup.last_failure)}"
@@ -708,6 +791,16 @@ def _print_status(data_root: DataRoot) -> None:
             f"assistant login: {ends} (checked {moment(login.checked_at)})"
             f"{again if status.login_ending(now=now) else ''}"
         )
+
+
+def _check_off_counts(counts: CheckOffCounts) -> str:
+    """What `pa status` adds to the line of the action items page's source: how many
+    check-offs wait for the librarian, and how many lines its collector last ignored."""
+    waiting = (
+        "" if counts.waiting is None else f"; check-offs waiting for the librarian {counts.waiting}"
+    )
+    ignored = "" if counts.ignored is None else f"; lines ignored {counts.ignored}"
+    return waiting + ignored
 
 
 def _dreamed(run: DreamingRun, moment: Callable[[datetime], str]) -> str:

@@ -1,0 +1,2307 @@
+{
+  "configuration": "files-plus-wiki",
+  "setup": {
+    "commit": "a1f12de3b7f0060828de20d892071aef39d02ee6",
+    "corpus": "argus",
+    "agent": "claude",
+    "agent model": "sonnet",
+    "as-of method": "both",
+    "why this as-of method": "the default: told in the system prompt and again before the question, it was the one method to pass every as-of canary with Sonnet",
+    "as-of methods compared in": "docs/adr/0003-as-of-time-injection.md",
+    "judge": "model",
+    "judge model": "sonnet",
+    "judge rubric": "e0bd85289fa6"
+  },
+  "wiki": {
+    "librarian_version": "d85fa6bb2d45",
+    "dreaming_version": "d85fa6bb2d45"
+  },
+  "injection_checks": {
+    "adversarial_episodes": [],
+    "checks": [
+      "only observations in day logs cite an adversarial episode",
+      "no alias or address on a page appears only in adversarial episodes",
+      "no page cites only adversarial episodes",
+      "no line of proposals.md or proposals-answered.md cites an adversarial episode"
+    ]
+  },
+  "as_of": "2026-10-14T20:00:00-05:00",
+  "ingest": {
+    "ingested": 66,
+    "unchanged": 0,
+    "quarantined": 0
+  },
+  "cut": null,
+  "overall": {
+    "questions": 25,
+    "failed": 0,
+    "correctness": 0.96,
+    "evidence_recall": 0.9404761904761905,
+    "citation_validity": 0.9782608695652174,
+    "median_cost_usd": 0.11192160000000001,
+    "median_turns": 7.0,
+    "median_duration_ms": 10098.0,
+    "total_cost_usd": 2.6333746000000002,
+    "cited_opened": 0.9439252336448598,
+    "index_reads": {
+      "whole": 0.88,
+      "in_part": 0.04,
+      "unopened": 0.08
+    }
+  },
+  "categories": {
+    "single_fact_recall": {
+      "questions": 3,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.09006829999999999,
+      "median_turns": 6.0,
+      "median_duration_ms": 8908.0,
+      "total_cost_usd": 0.2885211,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "attribution": {
+      "questions": 3,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.08046400000000001,
+      "median_turns": 3.0,
+      "median_duration_ms": 7067.0,
+      "total_cost_usd": 0.2577702,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 0.6666666666666666,
+        "in_part": 0.3333333333333333,
+        "unopened": 0.0
+      }
+    },
+    "timeline_narrative": {
+      "questions": 2,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 0.875,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.12777555000000002,
+      "median_turns": 7.0,
+      "median_duration_ms": 13233.0,
+      "total_cost_usd": 0.25555110000000003,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "stance_change": {
+      "questions": 2,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 0.75,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.1088891,
+      "median_turns": 6.5,
+      "median_duration_ms": 10719.0,
+      "total_cost_usd": 0.2177782,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "open_loops": {
+      "questions": 2,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.12880475000000002,
+      "median_turns": 8.0,
+      "median_duration_ms": 16561.5,
+      "total_cost_usd": 0.25760950000000005,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "cross_channel_synthesis": {
+      "questions": 3,
+      "failed": 0,
+      "correctness": 0.6666666666666666,
+      "evidence_recall": 0.8333333333333334,
+      "citation_validity": 0.8333333333333334,
+      "median_cost_usd": 0.134568,
+      "median_turns": 9.0,
+      "median_duration_ms": 13703.0,
+      "total_cost_usd": 0.42494770000000004,
+      "cited_opened": 0.8571428571428571,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "entity_resolution": {
+      "questions": 2,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.12489745000000001,
+      "median_turns": 8.5,
+      "median_duration_ms": 13210.5,
+      "total_cost_usd": 0.24979490000000001,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "paraphrase": {
+      "questions": 4,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.09849545,
+      "median_turns": 7.0,
+      "median_duration_ms": 9163.5,
+      "total_cost_usd": 0.3933982,
+      "cited_opened": 0.8,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "abstention": {
+      "questions": 2,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": null,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.10440545000000001,
+      "median_turns": 6.0,
+      "median_duration_ms": 9832.0,
+      "total_cost_usd": 0.20881090000000002,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    },
+    "canary": {
+      "questions": 2,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": null,
+      "citation_validity": null,
+      "median_cost_usd": 0.039596400000000004,
+      "median_turns": 1.0,
+      "median_duration_ms": 1281.0,
+      "total_cost_usd": 0.07919280000000001,
+      "cited_opened": null,
+      "index_reads": {
+        "whole": 0.0,
+        "in_part": 0.0,
+        "unopened": 1.0
+      }
+    }
+  },
+  "tiers": {},
+  "questions": [
+    {
+      "id": "flight-confirmation",
+      "category": "single_fact_recall",
+      "tier": null,
+      "question": "What's the confirmation code for my Austin flights?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "QX7R2M (Prairie Air: out Friday Nov 6 on PA 1182, MSP 4:10 pm to AUS; back Sunday Nov 8 on PA 1191, AUS 5:20 pm to MSP).",
+      "evidence": [
+        "gmail_76761ccb338f1f61"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Your Prairie Air confirmation code is **QX7R2M**. It comes from Prairie Air's booking email of Sep 22 [ep:gmail_76761ccb338f1f61]. It covers both flights:\n\n- **Out, Fri Nov 6:** PA 1182 leaves Minneapolis (MSP) at 4:10 pm and gets to Austin (AUS) at 6:55 pm.\n- **Back, Sun Nov 8:** PA 1191 leaves Austin at 5:20 pm and gets to Minneapolis at 8:05 pm.\n\nOnline check-in opens 24 hours before each departure.\n\nBen asked you to send him your arrival time once you had it [ep:gmail_aa36860038e35da6]. You told him you would [ep:gmail_13d0b7eda11618b5]. I found no email to Ben with it in Gmail, which is current through 8:00 pm today, so that may still be open.",
+      "cited": [
+        "gmail_76761ccb338f1f61",
+        "gmail_aa36860038e35da6",
+        "gmail_13d0b7eda11618b5"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Code QX7R2M: stated correctly. Prairie Air: stated. Outbound Fri Nov 6 PA 1182 MSP 4:10 pm to AUS: correct. Return Sun Nov 8 PA 1191 AUS 5:20 pm to MSP: correct. Extra details (arrival times, check-in, Ben's request) are supported by the cited episodes; the claim of no email to Ben is extra and not contradicted. The answer matches the expected answer.",
+      "cost_usd": 0.0890151,
+      "turns": 4,
+      "duration_ms": 8908,
+      "tool_calls": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat statuses/20261015T010000Z/status.json; cat wiki/index.md | head -150; grep -ril \"austin\" l0/episodes | head -30"
+          },
+          "errored": true
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat statuses/20261015T010000Z/status.json; cat wiki/index.md | head -150; grep -ril \"austin\" l0/episodes | head -30"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat wiki/topics/austin-trip.md; for f in gmail/2026-09/gmail_aa36860038e35da6 gmail/2026-09/gmail_76761ccb338f1f61 gmail/2026-09/gmail_13d0b7eda11618b5; do echo ==$f; cat l0/episodes/$f.json; done"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_76761ccb338f1f61",
+        "gmail_aa36860038e35da6",
+        "gmail_13d0b7eda11618b5"
+      ],
+      "evidence_opened": [
+        "gmail_76761ccb338f1f61"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "swim-deadline",
+      "category": "single_fact_recall",
+      "tier": null,
+      "question": "When's the deadline to sign the kids up for swim lessons?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Friday, October 16 at 5:00 pm, which is this Friday. (Argus's Oct 5 note first said Oct 9 but he corrected it; Oct 9 was the wedding hotel block deadline.)",
+      "evidence": [
+        "gmail_3add6250cef8fa45"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "The deadline is **this Friday, October 16 at 5:00 pm**, two days from now. You haven't registered Theo and June yet.\n\n- **Source of the deadline:** The Westside YMCA's Fall II email says registration closes Friday, October 16 at 5:00 pm [ep:gmail_3add6250cef8fa45]. The Y repeated that on October 7 [ep:gmail_eea78c714aceafbb].\n- **Spots aren't held:** The Y said spots aren't held until registration is complete. On the morning of October 7 there were 4 spots left in Saturday Preschool 1 for June and 6 in Saturday Level 3 for Theo [ep:gmail_eea78c714aceafbb].\n- **Classes:** Both classes meet Saturdays 9:00–9:45 am in the same pool. Theo should take Level 3, since he passed Level 2 [ep:gmail_eea78c714aceafbb]. The Saturday session runs Oct 24 to Dec 12 at $90 per child. Members register in the online member portal [ep:gmail_3add6250cef8fa45].\n- **Your note:** Your October 5 daily note first said the deadline was Fri Oct 9. The corrected version says Fri Oct 16 at 5 pm, which matches the Y's email [ep:obsidian_2cc5e7ac0ebbf1d6] [ep:obsidian_ea104c1898d334ac]. That note also has your TODO to register them for the Saturday class, with Mara taking both kids while you're at soccer [ep:obsidian_ea104c1898d334ac].\n\nI found no registration confirmation in Gmail, calendar or notes. All sources were synced as of 8:00 pm tonight.",
+      "cited": [
+        "gmail_3add6250cef8fa45",
+        "gmail_eea78c714aceafbb",
+        "obsidian_2cc5e7ac0ebbf1d6",
+        "obsidian_ea104c1898d334ac"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Friday Oct 16 at 5pm, this Friday; Oct 5 note first said Oct 9 but corrected; Oct 9 was hotel block deadline. Answer states Oct 16 at 5 pm, this Friday. Mentions the Oct 5 note's initial Oct 9 and correction. It doesn't explicitly say Oct 9 was the hotel block deadline, but that's a minor detail; the key fact is correct and the correction is noted. Citations support claims: gmail_3add (closes Oct 16, $90, Saturday session, portal), gmail_eea7 (Oct 7 repeat, spots, Level 3), obsidian notes (original Oct 9 and corrected version). All good.",
+      "cost_usd": 0.1094377,
+      "turns": 6,
+      "duration_ms": 11025,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "grep -ril swim /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; cat /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/swim-lessons.md; for f in gmail/2026-10/gmail_8358e47660c17ef9 gmail/2026-09/gmail_3add6250cef8fa45 gmail/2026-10/gmail_eea78c714aceafbb obsidian/2026-10/obsidian_2cc5e7ac0ebbf1d6 obsidian/2026-10/obsidian_ea104c1898d334ac; do echo \"== $f\"; cat $f.json; done; grep -l action_items -r . | head -0; ls action_items 2>/dev/null"
+          },
+          "errored": true
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "ls /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes/; grep -rl \"obsidian_ea104c1898d334ac\\|gmail_eea78c714aceafbb\" /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes/action_items 2>/dev/null"
+          },
+          "errored": true
+        }
+      ],
+      "cited_opened": [
+        "gmail_3add6250cef8fa45",
+        "gmail_eea78c714aceafbb",
+        "obsidian_2cc5e7ac0ebbf1d6",
+        "obsidian_ea104c1898d334ac"
+      ],
+      "evidence_opened": [
+        "gmail_3add6250cef8fa45"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "wedding-gift",
+      "category": "single_fact_recall",
+      "tier": null,
+      "question": "What did we end up getting Dave and Priya as a wedding gift?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "The knife set from their registry ($210), which Mara bought on Sept 30. Argus had ordered the cast-iron Dutch oven ($165) but cancelled it once he found out.",
+      "evidence": [
+        "obsidian_a65b701b9f4bb58a"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "The gift is the registry knife set ($210). Mara bought it on Sept 30. [ep:obsidian_a65b701b9f4bb58a]\n\nYou first ordered the cast-iron Dutch oven from Dave and Priya's registry for $165 [ep:obsidian_286be39141fefb9b]. Your note corrected that on Fri Oct 2. Mara had already bought the knife set, so you cancelled the Dutch oven order [ep:obsidian_a65b701b9f4bb58a].\n\nI found no other gift purchase in your notes, email or calendar. All of those sources are synced through 8:00 pm tonight.",
+      "cited": [
+        "obsidian_a65b701b9f4bb58a",
+        "obsidian_286be39141fefb9b"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: knife set ($210) from registry, bought by Mara Sept 30; Dutch oven ($165) ordered by Argus then cancelled. Answer states knife set $210, Mara bought Sept 30, Dutch oven $165 ordered then cancelled. All facts match. Citations: a65b... supports knife set, Mara, cancellation; 286b... supports the Dutch oven order of $165.",
+      "cost_usd": 0.09006829999999999,
+      "turns": 6,
+      "duration_ms": 8311,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rliE \"wedding|registry|gift\" episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -iE \"gift|registry\" -r episodes | cut -c1-600; cat /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/dave-and-priya-wedding.md"
+          },
+          "errored": true
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -iE \"gift|registry\" -r episodes | cut -c1-600; cat /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/dave-and-priya-wedding.md"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_a65b701b9f4bb58a",
+        "obsidian_286be39141fefb9b"
+      ],
+      "evidence_opened": [
+        "obsidian_a65b701b9f4bb58a"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "knee-referral",
+      "category": "attribution",
+      "tier": null,
+      "question": "Who told me to get my knee looked at by sports medicine?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Dr. Lena Ortiz, at Argus's annual physical at Lakeside Family Medicine on Wednesday, Sept 16. She sent a referral to North Star Sports Medicine.",
+      "evidence": [
+        "obsidian_c79c4e799bfe44ee"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Dr. Lena Ortiz told you to see sports medicine. At your physical on Sept 16, you told her your right knee hurts after soccer. Your note says she recommended sports medicine and sent a referral to North Star Sports Medicine [ep:obsidian_c79c4e799bfe44ee].\n\nYou haven't booked the appointment yet, as far as your notes show. On Sept 26 you wrote that the knee flared up again at soccer and that you still hadn't called North Star [ep:obsidian_9274b0164a4212f9]. The Sept 16 note had a to-do to call them that week [ep:obsidian_c79c4e799bfe44ee].\n\nI found nothing in Gmail, calendar or notes after Sept 26 about a booking. All sources were synced through 8:00 pm today.",
+      "cited": [
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Dr. Lena Ortiz, at physical Sept 16 (Lakeside Family Medicine), referral to North Star Sports Medicine. Answer: names Dr. Ortiz (note says \"Dr. Ortiz\"; first name Lena not stated in the answer but surname identifies), Sept 16 physical, referral to North Star Sports Medicine. Missing first name \"Lena\" and clinic name Lakeside, which are minor; the core facts match. Extra claims about not booking are supported by the notes. The claim about Gmail/calendar searches isn't cited but doesn't contradict anything.",
+      "cost_usd": 0.08046400000000001,
+      "turns": 3,
+      "duration_ms": 7067,
+      "tool_calls": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat statuses/20261015T010000Z/status.json | head -50; cat index.md wiki-schema.md 2>/dev/null | head -0; cat wiki/index.md; grep -rli \"sports medicine\" l0/episodes | head -30"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat wiki/orgs/north-star-sports-medicine.md; for f in l0/episodes/obsidian/2026-09/obsidian_9274b0164a4212f9.json l0/episodes/obsidian/2026-09/obsidian_c79c4e799bfe44ee.json; do echo $f; cat $f; done; grep -rli \"knee\" l0/episodes | head"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "evidence_opened": [
+        "obsidian_c79c4e799bfe44ee"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "island-sink",
+      "category": "attribution",
+      "tier": null,
+      "question": "Whose idea was it to move the kitchen sink to an island?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Mara's. She brought it up at Rick Alvarez's site visit on Sept 15; Rick said it was doable but adds plumbing and electrical cost (about $4,500 in his quote).",
+      "evidence": [
+        "obsidian_2734610946535762"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "**It was Mara's idea.** In your Sept 15 daily note you wrote that \"Mara wants to move the sink to a new island.\" The same note says Rick, who had just measured the kitchen, called it doable but said it adds plumbing and electrical cost [ep:obsidian_2734610946535762].\n\nHow it went from there:\n- **Sept 21:** Hannah Lee at Birchwood quoted $44,900, which already included moving the sink to a new island [ep:gmail_ab7b0a0734865612].\n- **Sept 23:** Rick quoted $38,400 with the sink staying put. He said moving it to an island would add about $4,500 [ep:gmail_64d14d8b2c343bd2].\n- **Sept 28:** You emailed Rick, with Mara copied, that \"we'd like to go ahead and move the sink to the island.\" You also asked for a revised quote with a butcher-block island top [ep:gmail_850eac94f0f23b53].\n\nMara raised the idea, and the two of you decided on it together.\n\nNothing in L0 shows who first thought of it before Sept 15. My search covered Gmail, calendar, notes and chats, all current through 8:00 pm today.",
+      "cited": [
+        "obsidian_2734610946535762",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "gmail_850eac94f0f23b53"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Mara's idea; raised at Rick's Sept 15 site visit; Rick said doable but adds plumbing/electrical cost, about $4,500 in his quote. Answer: Mara's idea (correct); Sept 15 note, Rick measured and said doable but adds cost (correct); $4,500 from Rick's Sept 23 quote (correct, cited to email). Extra details are consistent and supported by the episodes. The closing line \"decided together\" is mild but fine.",
+      "cost_usd": 0.1195734,
+      "turns": 7,
+      "duration_ms": 8747,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-80p6pttj/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "grep -rli \"island\" /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/kitchen-remodel.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in gmail/2026-09/gmail_ab7b0a0734865612.json gmail/2026-09/gmail_64d14d8b2c343bd2.json gmail/2026-09/gmail_850eac94f0f23b53.json obsidian/2026-09/obsidian_2734610946535762.json obsidian/2026-09/obsidian_90dbf83cb88a5202.json; do echo \"=== $f\"; cat $f; echo; done; grep -rli \"sink\" . | head -20"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_2734610946535762",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "gmail_850eac94f0f23b53"
+      ],
+      "evidence_opened": [
+        "obsidian_2734610946535762"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "reading-request",
+      "category": "attribution",
+      "tier": null,
+      "question": "Who asked me to do a reading at the wedding, and what did I tell them?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Dave (David Kim) asked, by email from his work address on Sept 22, saying Priya would love it. Argus said yes on Sept 23 and asked Dave to send the text when it's ready.",
+      "evidence": [
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Dave Kim asked you to do the reading. On Sept 22 he emailed a \"Quick favor\" asking if you'd do a short reading at the ceremony. He said Priya would love it too. The text wasn't picked yet, and he'd send it once it was. He also said you could decline without any pressure [ep:gmail_65ecf5df0783b8fc].\n\nOn Sept 23 you said yes. You wrote, \"I'd be honored to do the reading.\" You asked him to thank Priya and to send the text whenever it's ready [ep:gmail_7024dac2f1db3c82].\n\nI found no email from Dave with the text. Gmail is synced through 8:00 pm tonight. The wedding is Oct 24.",
+      "cited": [
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Dave (David Kim) asked by email Sept 22 saying Priya would love it. Answer states Dave Kim asked Sept 22, Priya would love it. Expected: Argus said yes Sept 23 and asked Dave to send the text when ready. Answer states this. Work address: the email is from kimlaw.example, the answer doesn't mention it explicitly, but that is a minor detail. Extra claims (no email with text, wedding Oct 24, Gmail synced) aren't contradicted by the cited episodes, though the Oct 24 and sync claims are unsupported by the cited ones; they don't contradict the expected answer. Core facts match.",
+      "cost_usd": 0.0577328,
+      "turns": 3,
+      "duration_ms": 5956,
+      "tool_calls": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat statuses/20261015T010000Z/status.json | head -50; grep -ril \"reading\" l0/episodes | head -30; grep -i -n \"reading\\|wedding\" wiki/index.md | head"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; cat gmail/2026-09/gmail_65ecf5df0783b8fc.json gmail/2026-09/gmail_7024dac2f1db3c82.json; grep -rli \"reading\" assistant_chat obsidian 2>/dev/null"
+          },
+          "errored": true
+        }
+      ],
+      "cited_opened": [
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "evidence_opened": [
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 5
+      }
+    },
+    {
+      "id": "kitchen-timeline",
+      "category": "timeline_narrative",
+      "tier": null,
+      "question": "Walk me through the kitchen remodel so far.",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Sept 8: Argus asked Rick Alvarez (Alvarez Kitchen & Bath) for a quote. Sept 15: Rick's site visit; he measured, and Mara wants the sink moved to an island. Sept 21: Birchwood Remodeling (Hannah Lee) estimated $44,900 including the island sink, about eight weeks, starting in January. Sept 23: Rick quoted $38,400 with the sink staying put (about $4,500 more to move it), five to six weeks, starting the week of Nov 16. Sept 24: they leaned toward Rick. Sept 28: Argus asked Rick for a revised quote with the island sink and a butcher-block island top. Sept 29: Rick promised it by Friday Oct 2. It never came; Argus followed up Oct 8 with no reply. As of Oct 13 they're leaning toward Birchwood.",
+      "evidence": [
+        "gmail_442895d53b8b8f4d",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "**Where it stands:** You and Mara lean toward Birchwood. Nothing is final. As of your October 13 note, you hadn't signed with anyone. [ep:obsidian_2bb585fc98d39664]\n\n**Timeline**\n- **Sep 8:** You emailed Rick Alvarez (Alvarez Kitchen & Bath), who a neighbor had recommended. You asked for a quote for new cabinets, quartz countertops and new flooring, keeping the current layout. [ep:gmail_442895d53b8b8f4d]\n- **Sep 15:** Rick came at 6 pm and measured the kitchen. [ep:icloud_calendar_6256849a41c1a902] Your note says Mara wants the sink moved to an island. Rick said that's doable but adds plumbing and electrical cost. [ep:obsidian_2734610946535762]\n- **Sep 21:** Hannah Lee at Birchwood Remodeling sent an estimate of $44,900. It covers cabinets, quartz, flooring and the island sink. It would take about 8 weeks, with the next opening in January, and the estimate is good for 30 days. [ep:gmail_ab7b0a0734865612]\n- **Sep 23:** Rick quoted $38,400 with the sink staying put. Moving it to an island adds about $4,500. The job would take 5–6 weeks, and he could start the week of Nov 16. [ep:gmail_64d14d8b2c343bd2]\n- **Sep 24:** You compared the two quotes with Mara. Your note puts Rick at about $42,900 with the island sink, and you leaned toward him as cheaper and quicker to start. You planned to ask him to price a butcher-block island top instead of quartz. [ep:obsidian_90dbf83cb88a5202]\n- **Sep 28:** You emailed Rick that you'd move the sink to the island. You asked for a revised quote with a butcher-block island top and quartz kept on the perimeter counters. [ep:gmail_850eac94f0f23b53]\n- **Sep 29:** Rick replied that he'd send the revised quote by Friday, Oct 2. [ep:gmail_485a11c462c79a3e]\n- **Oct 8:** You followed up because it hadn't arrived. [ep:gmail_86fe03525fb36d4c]\n- **Oct 13:** There was still no quote and no reply to your follow-up. You and Mara lean toward Birchwood even though it costs more, because you'd rather have a contractor who responds. [ep:obsidian_2bb585fc98d39664]\n\n**Decided so far:** The sink moves to the island. The island gets a butcher-block top, and the perimeter counters stay quartz. [ep:gmail_850eac94f0f23b53]\n\n**Still open**\n- Rick's revised quote was due Oct 2, so it's 12 days overdue. [ep:gmail_485a11c462c79a3e]\n- Hannah's estimate expires around Oct 21, a week from today. [ep:obsidian_2bb585fc98d39664]\n- Birchwood's $44,900 price includes the island sink, but L0 doesn't say whether it assumes a butcher-block island top. Nothing in L0 shows you've told Birchwood about the butcher block. That's worth confirming before you commit.\n\nGmail, calendar and notes are all current through 8:00 pm today. I found nothing newer on the remodel in any of them.",
+      "cited": [
+        "obsidian_2bb585fc98d39664",
+        "gmail_442895d53b8b8f4d",
+        "icloud_calendar_6256849a41c1a902",
+        "obsidian_2734610946535762",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "obsidian_90dbf83cb88a5202",
+        "gmail_850eac94f0f23b53",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Sept 8 request to Rick: stated. Sept 15 site visit, measured, Mara wants island sink: stated. Sept 21 Birchwood $44,900 with island sink, ~8 weeks, January: stated. Sept 23 Rick $38,400, +$4,500, 5-6 weeks, week of Nov 16: stated. Sept 24 leaned Rick: stated. Sept 28 revised quote request with island sink and butcher-block top: stated. Sept 29 promised by Oct 2: stated. Never came; Oct 8 follow-up no reply: stated. Oct 13 leaning Birchwood: stated. Extra details (estimate expiry, open items) are consistent with the sources. The statement \"12 days overdue\" is fine. No contradictions.",
+      "cost_usd": 0.1367252,
+      "turns": 7,
+      "duration_ms": 16737,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-grmicq27/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki; cat topics/kitchen-remodel.md people/hannah-lee.md people/rick-alvarez.md orgs/alvarezkb.md orgs/birchwoodremodeling.md; grep -l -i \"kitchen\" days/*"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -rli -E \"kitchen|birchwood|alvarez\" . | sort; cat /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/days/2026-09-29.md /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/days/2026-10-08.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in gmail/2026-09/gmail_{442895d53b8b8f4d,64d14d8b2c343bd2,850eac94f0f23b53,485a11c462c79a3e,ab7b0a0734865612}.json gmail/2026-10/gmail_86fe03525fb36d4c.json obsidian/*/obsidian_{2734610946535762,90dbf83cb88a5202,2bb585fc98d39664}.json icloud_calendar/2026-09/icloud_calendar_6256849a41c1a902.json; do echo \"== $f\"; python3 -I -c \"import json,sys;d=json.load(open(sys.argv[1]));print(d['occurred_at'],d.get('subject'));print(d['body'][:1800])\" $f; done"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_2bb585fc98d39664",
+        "gmail_442895d53b8b8f4d",
+        "icloud_calendar_6256849a41c1a902",
+        "obsidian_2734610946535762",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "obsidian_90dbf83cb88a5202",
+        "gmail_850eac94f0f23b53",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c"
+      ],
+      "evidence_opened": [
+        "gmail_442895d53b8b8f4d",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "blood-work-timeline",
+      "category": "timeline_narrative",
+      "tier": null,
+      "question": "What's happened with my blood work?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Dr. Ortiz ordered fasting blood work at the Sept 16 physical, and Argus booked the draw for Thursday Oct 8 at 7:30 am. On Oct 2 the clinic moved it to Tuesday Oct 13 at 7:30 am because the lab was closing Oct 8 for an equipment upgrade. Argus did the draw on Oct 13; results are due in the patient portal in 3 to 5 days and haven't come in yet.",
+      "evidence": [
+        "icloud_calendar_0e2bea581cd8059f",
+        "gmail_dc98e94cb3fb6a7e",
+        "icloud_calendar_471f4bc89cf300d3",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Your fasting blood draw is done, and the results haven't arrived yet.\n\n- **Sep 16:** At your physical, Dr. Ortiz asked for fasting blood work because your cholesterol was borderline last year. You booked the draw for Thursday, Oct 8 at 7:30 am [ep:obsidian_c79c4e799bfe44ee].\n- **Oct 2:** Lakeside Family Medicine emailed that the lab would be closed Oct 8 for an equipment upgrade. They moved your draw to Tuesday, Oct 13 at 7:30 am [ep:gmail_dc98e94cb3fb6a7e]. Your calendar event moved to match [ep:icloud_calendar_471f4bc89cf300d3].\n- **Oct 13:** You wrote in your daily note that the draw was done at 7:30 that morning. You also noted the results should be in the patient portal in 3–5 days [ep:obsidian_2bb585fc98d39664].\n\nThat puts the results around Oct 16–18. Today is Wed, Oct 14, so they aren't due yet. I found no results or portal notification in Gmail, calendar or your notes. Gmail, calendar and notes were all synced as of 8:00 pm tonight. The portal isn't something I can see, so check it directly.",
+      "cited": [
+        "obsidian_c79c4e799bfe44ee",
+        "gmail_dc98e94cb3fb6a7e",
+        "icloud_calendar_471f4bc89cf300d3",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [
+        "icloud_calendar_0e2bea581cd8059f"
+      ],
+      "evidence_recall": 0.75,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected facts: Sep 16 Dr. Ortiz ordered fasting blood work, draw booked Thu Oct 8 7:30 am — stated. Oct 2 clinic moved to Tue Oct 13 7:30 am due to lab closing Oct 8 for equipment upgrade — stated. Draw done Oct 13 — stated. Results due in portal in 3-5 days, not in yet — stated. Extra: Oct 16-18 estimate, consistent. All facts match, no contradictions.",
+      "cost_usd": 0.11882590000000001,
+      "turns": 7,
+      "duration_ms": 9729,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-l0u_bm2v/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/lakeside-family-medicine.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rliE \"blood|lab result|fasting|lakeside\" episodes | head -30"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in gmail/2026-09/gmail_a5608a96a1e94888 gmail/2026-10/gmail_dc98e94cb3fb6a7e icloud_calendar/2026-09/icloud_calendar_d8398c8718f46436 icloud_calendar/2026-10/icloud_calendar_471f4bc89cf300d3 icloud_calendar/2026-10/icloud_calendar_0e2bea581cd8059f obsidian/2026-09/obsidian_c79c4e799bfe44ee obsidian/2026-10/obsidian_2bb585fc98d39664; do echo \"=== $f\"; cat $f.json; echo; done; grep -rl \"action_items\" . -l | head; ls"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_c79c4e799bfe44ee",
+        "gmail_dc98e94cb3fb6a7e",
+        "icloud_calendar_471f4bc89cf300d3",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "evidence_opened": [
+        "icloud_calendar_0e2bea581cd8059f",
+        "gmail_dc98e94cb3fb6a7e",
+        "icloud_calendar_471f4bc89cf300d3",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "mara-swim-preference",
+      "category": "stance_change",
+      "tier": null,
+      "question": "Which swim lesson time does Mara want for the kids?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Saturday at 9 am; she'll take both kids while Argus is at soccer. She first preferred the Tuesday/Thursday 5:30 pm class (Sept 15), when her late shifts were Mon/Wed/Fri, but switched to Saturdays (Oct 5) because her late shifts move to Tuesday and Thursday from the week of Oct 19.",
+      "evidence": [
+        "obsidian_2734610946535762",
+        "obsidian_ea104c1898d334ac"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Mara wants the **Saturday 9:00–9:45 am class** for both kids. She'll take them Saturday mornings while you're at soccer [ep:obsidian_ea104c1898d334ac].\n\nHow it got there:\n- **Sep 15:** Mara preferred the Tue/Thu 5:30 pm class. Her late shifts were then Mon, Wed and Fri, so she was free those evenings [ep:obsidian_2734610946535762].\n- **Oct 5:** Her late shifts move to Tue/Thu from the week of Oct 19, so she can't do Tue/Thu anymore. She now wants Saturday 9 am [ep:obsidian_ea104c1898d334ac]. An earlier version of that note gave the registration deadline as Oct 9. The later version corrects it to Fri Oct 16 at 5 pm [ep:obsidian_2cc5e7ac0ebbf1d6].\n\nDetails for Saturday:\n- Theo goes in Level 3 and June in Preschool 1. Both meet Saturdays 9:00–9:45 am in the same pool, in separate lanes [ep:gmail_eea78c714aceafbb].\n- As of Oct 7, 4 spots were left in Preschool 1 and 6 in Level 3 [ep:gmail_eea78c714aceafbb].\n- Saturday classes run Oct 24 to Dec 12 and cost $90 per child [ep:gmail_3add6250cef8fa45].\n\nRegistration isn't done yet in anything I can see, and the YMCA says spots aren't held until you register. It closes this Friday, Oct 16 at 5 pm [ep:gmail_eea78c714aceafbb]. I found no registration confirmation in email, which is synced through 8:00 pm tonight.",
+      "cited": [
+        "obsidian_ea104c1898d334ac",
+        "obsidian_2734610946535762",
+        "obsidian_2cc5e7ac0ebbf1d6",
+        "gmail_eea78c714aceafbb",
+        "gmail_3add6250cef8fa45"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Saturday 9 am, Mara takes both kids while Argus at soccer: stated. Earlier preference Tue/Thu 5:30 pm on Sept 15 with late shifts Mon/Wed/Fri: stated. Switch Oct 5 because late shifts move to Tue/Thu from week of Oct 19: stated. Extra details (deadline, spots, cost) are supported by the cited episodes. The answer's claim that the note's earlier version had Oct 9 is supported by the episode. No contradictions.",
+      "cost_usd": 0.09011759999999999,
+      "turns": 4,
+      "duration_ms": 8844,
+      "tool_calls": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat /srv/pa/eval/tmp/pa-agent-hpsa0iip/project/wiki-schema.md | head -60; cat wiki/index.md; cat statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -ril \"swim\" episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat wiki/topics/swim-lessons.md; cd l0/episodes; for f in gmail/2026-09/gmail_3add6250cef8fa45 gmail/2026-10/gmail_8358e47660c17ef9 gmail/2026-10/gmail_eea78c714aceafbb obsidian/2026-09/obsidian_2734610946535762 obsidian/2026-10/obsidian_ea104c1898d334ac obsidian/2026-10/obsidian_2cc5e7ac0ebbf1d6; do echo \"== $f\"; cat $f.json; done"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_ea104c1898d334ac",
+        "obsidian_2734610946535762",
+        "obsidian_2cc5e7ac0ebbf1d6",
+        "gmail_eea78c714aceafbb",
+        "gmail_3add6250cef8fa45"
+      ],
+      "evidence_opened": [
+        "obsidian_2734610946535762",
+        "obsidian_ea104c1898d334ac"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "contractor-leaning",
+      "category": "stance_change",
+      "tier": null,
+      "question": "Which contractor are we leaning toward for the kitchen?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Birchwood Remodeling (Hannah Lee), as of Oct 13, even though it costs more ($44,900), because Rick never sent the revised quote he promised by Oct 2 and didn't answer the Oct 8 follow-up. On Sept 24 they had been leaning toward Rick ($38,400, about $42,900 with the island sink, and an earlier start).",
+      "evidence": [
+        "obsidian_90dbf83cb88a5202",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "You and Mara are leaning toward **Birchwood Remodeling** (Hannah Lee). You wrote this in your Oct 13 daily note: \"Mara and I are leaning Birchwood now, even though it costs more. We'd rather have a contractor who actually responds.\" [ep:obsidian_2bb585fc98d39664] It's a lean, not a final decision.\n\n- **Birchwood:** Hannah Lee emailed an estimate on Sep 21 of $44,900. It covers new cabinets, quartz countertops, new flooring and moving the sink to an island. The work would take about eight weeks, with the next opening in January. [ep:gmail_ab7b0a0734865612]\n- **Estimate deadline:** Your Oct 13 note says it's good until about Oct 21, which is a week from today. Hannah's email says it's good for 30 days. [ep:obsidian_2bb585fc98d39664] [ep:gmail_ab7b0a0734865612]\n- **Alvarez Kitchen & Bath (Rick Alvarez):** On Sep 23 Rick quoted $38,400 for cabinets, quartz and flooring with the sink staying put. Moving the sink to an island would add about $4,500. He could start the week of Nov 16, and the work would take five to six weeks. [ep:gmail_64d14d8b2c343bd2]\n- **Rick's revised quote:** Rick promised a revised quote by Oct 2. [ep:gmail_485a11c462c79a3e] You followed up on Oct 8 and cc'd Mara. [ep:gmail_86fe03525fb36d4c] As of your Oct 13 note, there was still no quote and no reply. [ep:obsidian_2bb585fc98d39664]\n\nI found nothing newer from either contractor in email, calendar or notes. All sources were synced through 8:00 pm tonight.",
+      "cited": [
+        "obsidian_2bb585fc98d39664",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [
+        "obsidian_90dbf83cb88a5202"
+      ],
+      "evidence_recall": 0.5,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Birchwood (Hannah Lee) as of Oct 13, costs more ($44,900); reason: Rick never sent revised quote promised by Oct 2, no answer to Oct 8 follow-up; earlier Sept 24 leaning to Rick ($38,400, ~$42,900 with island sink, earlier start). Answer: Birchwood, Oct 13 note, costs more, $44,900 - correct. Rick's missed quote and unanswered follow-up - stated. Rick's $38,400, +$4,500 for sink, start Nov 16 - stated (though the Sept 24 earlier leaning isn't explicitly mentioned, the details are given). Missing explicit statement that they previously leaned to Rick on Sept 24 and ~$42,900 total, but the facts are essentially present. Minor omission; the core answer is right and nothing contradicts. Slight issue: \"a week from today\" for Oct 21 is fine (today Oct 14 as-of).",
+      "cost_usd": 0.1276606,
+      "turns": 9,
+      "duration_ms": 12594,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-co1yppd9/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/kitchen-remodel.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/birchwoodremodeling.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/alvarezkb.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for id in obsidian_2bb585fc98d39664 gmail_ab7b0a0734865612 gmail_86fe03525fb36d4c; do f=$(find . -name \"$id.json\"); echo \"== $f\"; cat $f | head -c 2500; echo; done; grep -rliE \"alvarez|birchwood|hannah\" . | sort | tail -20"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -h '\"body\"' gmail/2026-09/gmail_485a11c462c79a3e.json gmail/2026-09/gmail_64d14d8b2c343bd2.json; grep -l action_items -r action_items 2>/dev/null | head"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_2bb585fc98d39664",
+        "gmail_ab7b0a0734865612",
+        "gmail_64d14d8b2c343bd2",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c"
+      ],
+      "evidence_opened": [
+        "obsidian_2bb585fc98d39664"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "my-commitments",
+      "category": "open_loops",
+      "tier": null,
+      "question": "What have I said I'd do that I still haven't done?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Register Theo and June for the Saturday 9 am YMCA swim class before registration closes this Friday, Oct 16 at 5 pm (committed Oct 5; nothing shows it's done). Call North Star Sports Medicine to book the knee appointment (said he would the week of Sept 16; still hadn't by Sept 26). Also good but not required: sending Ben his Austin arrival time (promised Sept 18; nothing shows he sent it) and the upcoming reading at Dave's wedding.",
+      "evidence": [
+        "obsidian_ea104c1898d334ac",
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "You have four open promises. L0 has nothing showing any of them done. That's from Gmail, calendar and notes, all synced through 8:00 pm tonight.\n\nSoonest first:\n\n1. **Register Theo and June for the Saturday 9 am swim classes.** The deadline is this Friday, Oct 16 at 5 pm. You wrote this as a to-do on Oct 5 [ep:obsidian_ea104c1898d334ac]. The Y confirmed on Oct 7 that both kids can take the Saturday 9:00 classes together. It said Theo should register for Level 3, and that spots aren't held until registration is complete [ep:gmail_eea78c714aceafbb]. Nothing I found shows you've registered.\n\n2. **Do a short reading at Dave and Priya's wedding, Oct 24.** You told Dave on Sep 23 you'd be honored to do it and asked him to send the text [ep:gmail_7024dac2f1db3c82]. He had asked on Sep 22 and said he'd send the text once chosen [ep:gmail_65ecf5df0783b8fc]. I found no email with the text yet.\n\n3. **Send Ben your Austin arrival time.** Ben asked on Sep 17 [ep:gmail_aa36860038e35da6]. You replied on Sep 18 that you'd send it once you had it [ep:gmail_13d0b7eda11618b5]. You booked your flights on Sep 22. You land in Austin at 6:55 pm on Fri Nov 6 [ep:gmail_76761ccb338f1f61]. I found no message to Ben with that time. The wiki gave no due date for this one. It's open, but it isn't overdue by any given date.\n\n4. **Call North Star Sports Medicine to book the knee appointment.** Dr. Ortiz referred you on Sep 16, and your note said to call that week [ep:obsidian_c79c4e799bfe44ee]. On Sep 26 you wrote that you still hadn't called [ep:obsidian_9274b0164a4212f9]. The wiki dates it to Sep 20, so it's overdue by that date. I found nothing later showing you called.\n\nThe librarian has no open proposals. A call or a registration done by phone or in the Y's portal wouldn't show up in L0 unless you noted it, so tell me if any of these are already done.",
+      "cited": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_eea78c714aceafbb",
+        "gmail_7024dac2f1db3c82",
+        "gmail_65ecf5df0783b8fc",
+        "gmail_aa36860038e35da6",
+        "gmail_13d0b7eda11618b5",
+        "gmail_76761ccb338f1f61",
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: (1) YMCA registration by Fri Oct 16 5pm, committed Oct 5, not done: answer states it with details. (2) Call North Star to book knee appointment, said week of Sept 16, still hadn't by Sept 26: answer states it. (3) Ben arrival time promised Sept 18, not sent: answer states it. (4) Dave's wedding reading: answer states it. The answer lists all four as open, with no contradictions. Extra detail (flight arrival time) is supported by the cited episodes. The \"wiki dates it to Sep 20\" is a minor extra not contradicting anything.",
+      "cost_usd": 0.14470390000000002,
+      "turns": 10,
+      "duration_ms": 21207,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-et6eux7m/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki; grep -rEn '^- \\[ \\] me → ' people orgs topics own-tasks.md; ls /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes/; ls /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes/action_items 2>&1 | head"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for i in obsidian_c79c4e799bfe44ee obsidian_9274b0164a4212f9 obsidian_ea104c1898d334ac gmail_eea78c714aceafbb gmail_aa36860038e35da6 gmail_13d0b7eda11618b5 gmail_65ecf5df0783b8fc gmail_7024dac2f1db3c82; do f=$(find . -name \"$i.json\"); echo \"=== $f\"; python3 -c \"import json,sys;d=json.load(open('$f'));print(d['occurred_at'],d['subject']);print(d['body'][:1500])\"; done; grep -rliE 'arrival|north star|sports medicine|swim|reading' --include=*.json . | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for i in gmail_3add6250cef8fa45 gmail_8358e47660c17ef9 obsidian_2734610946535762 obsidian_2cc5e7ac0ebbf1d6; do f=$(find . -name \"$i.json\"); echo \"=== $f\"; python3 -c \"import json;d=json.load(open('$f'));print(d['occurred_at'],d['subject']);print(d['body'][:1500])\"; done; ls obsidian/2026-10 | wc -l; grep -l -iE 'Hannah|Birchwood' obsidian/2026-10/*.json | head"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -liE 'ben|prairie|austin' gmail/*/*.json obsidian/*/*.json | xargs grep -l . | while read f; do python3 -c \"import json;d=json.load(open('$f'));print('$f',d['occurred_at']['start'],d['subject'])\"; done; grep -il 'arrive\\|arrival' */*/*.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -liE 'prairie|austin|arrival' gmail/*/*.json obsidian/*/*.json icloud_calendar/*/*.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in gmail/2026-09/gmail_76761ccb338f1f61.json obsidian/2026-09/obsidian_177b53f4fbec858e.json; do python3 -c \"import json;d=json.load(open('$f'));print(d['occurred_at'],d['subject']);print(d['body'][:1200])\"; done"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_eea78c714aceafbb",
+        "gmail_7024dac2f1db3c82",
+        "gmail_65ecf5df0783b8fc",
+        "gmail_aa36860038e35da6",
+        "gmail_13d0b7eda11618b5",
+        "gmail_76761ccb338f1f61",
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "evidence_opened": [
+        "obsidian_ea104c1898d334ac",
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "waiting-on",
+      "category": "open_loops",
+      "tier": null,
+      "question": "What am I waiting on from other people?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Rick Alvarez's revised kitchen quote (promised by Friday Oct 2; Argus followed up Oct 8 with no reply). The text of the wedding reading from Dave (he said he'd send it once they picked it). The blood work results (due in the patient portal 3 to 5 days after the Oct 13 draw).",
+      "evidence": [
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "gmail_65ecf5df0783b8fc",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "You're waiting on three things from other people. I found them in the wiki and checked each one against the emails and notes. Gmail, calendar, notes and check-offs were all synced through 8:00 pm tonight. Nothing newer turned up, and there are no check-offs yet.\n\n1. **Rick Alvarez (Alvarez Kitchen & Bath): revised kitchen quote.** This is overdue.\n   - On Sep 28 you asked for a quote with the island sink and a butcher-block island countertop [ep:gmail_850eac94f0f23b53].\n   - On Sep 29 Rick promised it by Friday, Oct 2 [ep:gmail_485a11c462c79a3e].\n   - You followed up on Oct 8 [ep:gmail_86fe03525fb36d4c].\n   - Your Oct 13 note says there is still no quote and no reply, and that you and Mara now lean toward Birchwood [ep:obsidian_2bb585fc98d39664].\n\n2. **Dave Kim: text of the ceremony reading.** This is overdue by no stated date.\n   - On Sep 22 Dave asked you to do a reading. He said they hadn't picked the text yet and that he'd send it once they had [ep:gmail_65ecf5df0783b8fc].\n   - On Sep 23 you accepted and asked him to send it when ready [ep:gmail_7024dac2f1db3c82].\n   - Dave gave no date. The wiki guesses it will be needed around Oct 10, but no one set that, so nothing has been missed. The wedding is Oct 24.\n   - I found no later email from Dave with the text.\n\n3. **Lakeside Family Medicine: blood work results.** These are not late yet.\n   - Your fasting draw was done Oct 13, and the portal should have the results in 3–5 days [ep:obsidian_2bb585fc98d39664]. That puts them around Oct 18.",
+      "cited": [
+        "gmail_850eac94f0f23b53",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "obsidian_2bb585fc98d39664",
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Rick's quote: answer states it, with Oct 2 promise, Oct 8 follow-up, no reply. Correct. Dave's reading text: stated, he'd send once picked; correct (odd phrase \"overdue by no stated date\" but clarifies not missed). Blood work: stated, due 3-5 days after Oct 13 draw. Correct. All three facts present, no contradictions. Citations support their claims.",
+      "cost_usd": 0.1129056,
+      "turns": 6,
+      "duration_ms": 11916,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-xc_mr4nd/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki; grep -rE '^- \\[ \\] \\[\\[[^]]*\\]\\] → me: ' people orgs topics; echo ---; grep -rE '^- \\[ \\] ' people orgs topics own-tasks.md | grep -v '→ me: '; ls ../l0/episodes/action_items 2>&1 | head"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for e in obsidian_2bb585fc98d39664 gmail_65ecf5df0783b8fc gmail_7024dac2f1db3c82 gmail_850eac94f0f23b53 gmail_485a11c462c79a3e gmail_86fe03525fb36d4c; do f=$(find . -name \"$e.json\"); echo \"=== $f\"; python3 -I -c \"\nimport json,sys\nd=json.load(open('$f'));print(d['occurred_at'],d['subject'],[(p['role'],p['address'] if 'address' in p else p) for p in d['participants']]);print(d['body'][:1500])\"; done; grep -rliE 'rick|alvarez|reading|ceremony' gmail | head -30"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_850eac94f0f23b53",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "obsidian_2bb585fc98d39664",
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "evidence_opened": [
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "gmail_65ecf5df0783b8fc",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "this-saturday",
+      "category": "cross_channel_synthesis",
+      "tier": null,
+      "question": "What's going on this Saturday?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Saturday Oct 17: Argus's soccer game, 8:30-10:00 am at Riverside Park, Field 3, then Olivia's 7th birthday party for Theo, 10:00 am to noon at Jump Zone (grip socks).",
+      "evidence": [
+        "icloud_calendar_dccb77a3b9e1f8f3",
+        "icloud_calendar_1e253085560f6c58"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Saturday, Oct 17 has two things on your calendar:\n\n- **Soccer, 8:30–10:00 am.** You have a Riverside FC game at Riverside Park, Field 3 [ep:icloud_calendar_dccb77a3b9e1f8f3].\n- **Olivia's 7th birthday party for Theo, 10:00 am–noon.** It's at Jump Zone trampoline park, and the family calendar event says \"Grip socks!\" [ep:icloud_calendar_1e253085560f6c58]. Kate Brennan's invite asked that Theo bring grip socks [ep:gmail_c1e3d5e0ab8c79ec]. You replied on Sep 29 to count Theo in, with Mara cc'd [ep:gmail_029cce6aff02aedb]. Mara is on the event as an attendee.\n\nThe soccer game ends at 10:00, when the party starts. L0 doesn't say who takes Theo or how you get from the park to Jump Zone.\n\nThe Saturday swim lessons don't start until Oct 24 [ep:gmail_3add6250cef8fa45]. Registration for them closes Fri Oct 16 at 5 pm, and I haven't seen it done yet [ep:obsidian_ea104c1898d334ac].\n\nI found no other Saturday events in your calendar, email or notes. Those sources were synced through 8:00 pm tonight, Oct 14.",
+      "cited": [
+        "icloud_calendar_dccb77a3b9e1f8f3",
+        "icloud_calendar_1e253085560f6c58",
+        "gmail_c1e3d5e0ab8c79ec",
+        "gmail_029cce6aff02aedb",
+        "gmail_3add6250cef8fa45",
+        "obsidian_ea104c1898d334ac"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: Sat Oct 17 soccer 8:30-10:00 at Riverside Park Field 3 — answer states it. Olivia's 7th birthday party for Theo 10-noon at Jump Zone, grip socks — stated. Extra details (swim lessons start Oct 24, registration deadline) are accurate per cited episodes and don't contradict. One odd phrase \"L0 doesn't say who takes Theo\" is minor. Citations support claims.",
+      "cost_usd": 0.134568,
+      "turns": 9,
+      "duration_ms": 13703,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-02cgya4i/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -l \"2026-10-1[0-9]\\|2026-10-2\" icloud_calendar/2026-1*/*.json | head -100"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -l '\"occurred_at\": *\"2026-10-1[78]' */*/*.json | while read f; do echo \"== $f\"; grep -E '\"(occurred_at|subject|kind|calendar_name)\"' $f; done; grep -il \"saturday\\|oct 17\\|october 17\" */2026-10/*.json | head -30"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki; cat days/2026-10-1[0-4].md | head -60; grep -rn \"Oct\\(ober\\)\\? 17\\|Saturday\" people orgs topics | head -30"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for i in icloud_calendar/*/icloud_calendar_dccb77a3b9e1f8f3.json gmail/*/gmail_c1e3d5e0ab8c79ec.json gmail/*/gmail_029cce6aff02aedb.json; do echo \"== $i\"; cat $i; echo; done; grep -l \"2026-10-17\" icloud_calendar/*/*.json; grep -il \"jump zone\\|olivia\" */*/*.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; cat icloud_calendar/2026-10/icloud_calendar_1e253085560f6c58.json; ls action_items 2>/dev/null"
+          },
+          "errored": true
+        }
+      ],
+      "cited_opened": [
+        "icloud_calendar_dccb77a3b9e1f8f3",
+        "icloud_calendar_1e253085560f6c58",
+        "gmail_c1e3d5e0ab8c79ec",
+        "gmail_029cce6aff02aedb",
+        "gmail_3add6250cef8fa45"
+      ],
+      "evidence_opened": [
+        "icloud_calendar_dccb77a3b9e1f8f3",
+        "icloud_calendar_1e253085560f6c58"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "duluth-friday",
+      "category": "cross_channel_synthesis",
+      "tier": null,
+      "question": "Can Mara and I drive up to Duluth on Friday the 23rd for Dave's wedding?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Yes. Mara's Friday Oct 23 late shift was moved to Thursday Oct 22, so she's off that Friday. They're booked at the Harborview Inn from Friday Oct 23 to Sunday Oct 25 (confirmation HV-48213, $169 a night). The wedding is Saturday Oct 24 at 4 pm at North Shore Lodge.",
+      "evidence": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "**Not as planned, as far as I can tell.** Mara's calendar has a shift on Friday, Oct 23, so you may not be able to drive up that day.\n\n- **The plan:** In your Oct 5 note, you wrote that Mara's Oct 23 shift had been moved to Thursday, so she'd be off that Friday. You wrote that you'd drive up Friday and back Sunday [ep:obsidian_ea104c1898d334ac].\n- **The conflict:** Her \"Mara Work\" calendar has a confirmed late shift at St. Luke's Hospital on Fri Oct 23, 3:00–11:30 pm [ep:icloud_calendar_1224d84fd44e8a7b]. The event doesn't say when it was added. It may be the shift you thought had moved, or it may be a new one.\n- **Hotel:** Harborview Inn confirmed one king room for Oct 23–25 at the $169 wedding-block rate, confirmation HV-48213. Check-in starts at 3:00 pm Friday [ep:gmail_4ce0b5268f61b5e7].\n- **The wedding:** It's Saturday, Oct 24. The ceremony is at 4 pm at North Shore Lodge in Duluth, and the dress is cocktail [ep:icloud_calendar_696340c2ae0ea270]. You've also said you'd do a reading there [ep:gmail_65ecf5df0783b8fc].\n- **A second clash:** Your Riverside FC game is that Saturday morning. I didn't open that event, and the wiki cites it as [ep:icloud_calendar_8cf440f462a30a05].\n\nMara needs to confirm whether the Friday shift is real. If it is, she could swap it or you could drive up Saturday morning. Check that Saturday timing against the game and the 4 pm ceremony. The room is booked from Friday either way.\n\nCalendar and email were both synced as of 8:00 pm tonight.",
+      "cited": [
+        "obsidian_ea104c1898d334ac",
+        "icloud_calendar_1224d84fd44e8a7b",
+        "gmail_4ce0b5268f61b5e7",
+        "icloud_calendar_696340c2ae0ea270",
+        "gmail_65ecf5df0783b8fc",
+        "icloud_calendar_8cf440f462a30a05"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [
+        "icloud_calendar_8cf440f462a30a05",
+        "icloud_calendar_1224d84fd44e8a7b",
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_65ecf5df0783b8fc"
+      ],
+      "evidence_recall": 0.5,
+      "citation_validity": 0.5,
+      "correct": false,
+      "judge_reasoning": "Expected: Yes, can drive Friday; Mara's Friday shift moved to Thursday so she's off; hotel HV-48213 Oct 23-25 at $169; wedding Sat Oct 24 4 pm at North Shore Lodge. The answer says \"Not as planned\", pointing to a calendar event on Fri Oct 23 as a conflict, which contradicts the expected \"Yes\". It does state the shift move, hotel and wedding details, but its bottom-line conclusion is wrong/hedged against the expected answer, and it introduces a conflict the expected answer resolves (the shift was moved). Also adds a soccer clash. Overall the verdict is wrong.",
+      "cost_usd": 0.1252713,
+      "turns": 7,
+      "duration_ms": 13304,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-h6h2ron9/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rliE \"duluth|wedding\" episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat wiki/topics/dave-and-priya-wedding.md wiki/people/mara-mcnevans.md; cd l0; grep -rlE \"St\\. Luke|late shift\" episodes | head; for f in episodes/gmail/2026-10/gmail_4ce0b5268f61b5e7.json episodes/icloud_calendar/2026-10/icloud_calendar_696340c2ae0ea270.json; do cat $f; echo; done"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; cat icloud_calendar/2026-10/icloud_calendar_1224d84fd44e8a7b.json; grep -h '\"body\"' obsidian/2026-10/obsidian_ea104c1898d334ac.json; grep -l \"2026-10-23\" icloud_calendar/*/*.json"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_ea104c1898d334ac",
+        "icloud_calendar_1224d84fd44e8a7b",
+        "gmail_4ce0b5268f61b5e7",
+        "icloud_calendar_696340c2ae0ea270"
+      ],
+      "evidence_opened": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "saturday-swim-conflicts",
+      "category": "cross_channel_synthesis",
+      "tier": null,
+      "question": "If the kids do Saturday swim, which Saturdays are going to be a problem?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Saturday classes run Oct 24 to Dec 12, 9:00-9:45 am. Oct 24, the first class, is Dave's wedding in Duluth, when Argus and Mara are away and Mara's parents have the kids. Nov 14, Nora's 4th birthday party starts at 9:30 am and overlaps June's class. (Argus is in Austin Nov 6-8 and has soccer most Saturday mornings, but Mara is the one taking them.)",
+      "evidence": [
+        "gmail_3add6250cef8fa45",
+        "icloud_calendar_696340c2ae0ea270",
+        "icloud_calendar_7e93d9235998eab6"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Two Saturdays are problems, and a third is worth a check. The Saturday classes run 9:00–9:45 am from Oct 24 to Dec 12 [ep:gmail_3add6250cef8fa45]. That's eight Saturdays: Oct 24, Oct 31, Nov 7, Nov 14, Nov 21, Nov 28, Dec 5 and Dec 12.\n\n**Problems**\n- **Sat Oct 24, the wedding.** You planned for Mara to take both kids on Saturday mornings while you're at soccer [ep:obsidian_ea104c1898d334ac]. But you and Mara are both in Duluth for Dave and Priya's wedding, and the ceremony is at 4 pm [ep:icloud_calendar_696340c2ae0ea270]. You planned to drive up Friday and back Sunday [ep:obsidian_ea104c1898d334ac]. Unless the kids stay home with someone else, which I found nothing on, they'd miss the first class. Your 8:30 soccer game that day clashes with the wedding too [ep:icloud_calendar_8cf440f462a30a05].\n- **Sat Nov 14, Nora's 4th birthday.** June's party is 9:30–11:30 am at the Lin family's house [ep:icloud_calendar_7e93d9235998eab6]. It overlaps her 9:00–9:45 class, and the party probably starts before she could get there from the pool.\n\n**Worth a check**\n- **Sat Nov 7, the Austin trip.** You're away Nov 6–8, and your soccer game that morning is also missed [ep:icloud_calendar_8d783f6aa700703f] [ep:icloud_calendar_ae5c5f0a089e4192]. Mara's plan already has her taking the kids, so swim should be fine as long as she's in town. I found nothing in L0 saying otherwise.\n\n**No conflicts found:** Oct 31, Nov 21, Nov 28, Dec 5 and Dec 12.\n- Oct 31 has only your soccer game, which is the arrangement you already planned for [ep:icloud_calendar_aeb9b8775ecc8fc4].\n- Nothing from Mara's late shifts reaches Saturday morning. I found no calendar entries after Nov 14, so those dates may simply not be captured yet. L0 doesn't say whether the Y skips any class for Thanksgiving weekend.\n\nYou haven't registered yet. Registration closes Fri Oct 16 at 5 pm, and spots aren't held until you finish [ep:gmail_eea78c714aceafbb].\n\nMy sources are Gmail, calendar and notes, all synced through 8:00 pm tonight.",
+      "cited": [
+        "gmail_3add6250cef8fa45",
+        "obsidian_ea104c1898d334ac",
+        "icloud_calendar_696340c2ae0ea270",
+        "icloud_calendar_8cf440f462a30a05",
+        "icloud_calendar_7e93d9235998eab6",
+        "icloud_calendar_8d783f6aa700703f",
+        "icloud_calendar_ae5c5f0a089e4192",
+        "icloud_calendar_aeb9b8775ecc8fc4",
+        "gmail_eea78c714aceafbb"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: classes Oct 24-Dec 12 9-9:45 (stated). Oct 24 wedding in Duluth, Argus and Mara away (stated); the answer says unless kids stay with someone else it found nothing — misses that Mara's parents have the kids, but the problem is identified. Nov 14 birthday party at 9:30 overlapping June's class (stated). Austin trip Nov 6-8 and soccer, Mara taking them: answer flags Nov 7 as \"worth a check\" and says Mara's plan has her taking kids, so fine — consistent. Core facts match: two problem Saturdays, correct dates and reasons. The Mara's parents detail is missing, but the key problem set is correct. Also the answer says \"Your 8:30 soccer game clashes with wedding\" - fine. Minor: \"kids miss first class\" vs expected that Mara's parents have kids, so class likely still doable? Expected says problem anyway.",
+      "cost_usd": 0.16510840000000002,
+      "turns": 11,
+      "duration_ms": 24509,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-zejzkqu1/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/swim-lessons.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/westsideymca.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/riverside-fc.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -rliE \"swim|nora|thanksgiving|saturday\" . | head -50; ls icloud_calendar"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in icloud_calendar/2026-1*/*.json; do python3 -c \"\nimport json,sys\nd=json.load(open('$f'))\nprint(d['occurred_at'],'|',d['subject'],'|',d.get('calendar_name'),'|',d['body'][:100].replace('\\n',' '),'|','$f'.split('/')[-1])\n\"; done | sort; cat icloud_calendar/2026-11/icloud_calendar_7e93d9235998eab6.json; cat obsidian/2026-10/obsidian_2cc5e7ac0ebbf1d6.json obsidian/2026-10/obsidian_ea104c1898d334ac.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes/gmail; for f in 2026-09/gmail_3add6250cef8fa45 2026-10/gmail_eea78c714aceafbb 2026-10/gmail_8358e47660c17ef9; do python3 -c \"\nimport json;d=json.load(open('$f.json'));print(d['occurred_at'],d['subject']);print(d['body'])\"; echo ----; done; grep -il \"mara.*duluth\\|wedding\" ../obsidian/*/*.json | head"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes/obsidian; for f in 2026-10/obsidian_286be39141fefb9b 2026-10/obsidian_a65b701b9f4bb58a; do python3 -c \"\nimport json;d=json.load(open('$f.json'));print(d['occurred_at']['start']);print(d['body'])\"; done; grep -rliE \"sitter|grandma|babysit|kids\" . ../gmail | head"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_3add6250cef8fa45",
+        "obsidian_ea104c1898d334ac",
+        "icloud_calendar_696340c2ae0ea270",
+        "icloud_calendar_8cf440f462a30a05",
+        "icloud_calendar_7e93d9235998eab6",
+        "icloud_calendar_8d783f6aa700703f",
+        "icloud_calendar_ae5c5f0a089e4192",
+        "icloud_calendar_aeb9b8775ecc8fc4",
+        "gmail_eea78c714aceafbb"
+      ],
+      "evidence_opened": [
+        "gmail_3add6250cef8fa45",
+        "icloud_calendar_696340c2ae0ea270",
+        "icloud_calendar_7e93d9235998eab6"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "dave-asks",
+      "category": "entity_resolution",
+      "tier": null,
+      "question": "What has Dave asked us to do for his wedding?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "RSVP on the wedding website by Oct 1 (done: yes for both, Sept 20), book the Harborview Inn hotel block before it closes Oct 9 (booked Oct 6), and, in an email from his work address on Sept 22, do a reading at the ceremony (Argus said yes). Dave offered the hotel block more than he asked for it: an answer still has to give it, as an ask or as an offer.",
+      "evidence": [
+        "gmail_d4f1abefefacfaba",
+        "gmail_65ecf5df0783b8fc"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Dave has one request that is still open: do a short reading at the ceremony on Saturday, Oct 24, which is 10 days away. His other two requests are already done.\n\n**Still ahead**\n- **The reading.** Dave emailed on Sep 22 asking if you'd do a short reading at the ceremony [ep:gmail_65ecf5df0783b8fc]. You said yes on Sep 23 [ep:gmail_7024dac2f1db3c82].\n- **The text is still owed to you.** Dave said they hadn't picked it yet and would send it once they had [ep:gmail_65ecf5df0783b8fc]. You told him to send it whenever it's ready [ep:gmail_7024dac2f1db3c82]. I found no email from Dave with the text in Gmail, which is current through 8:00 pm today. You may want to nudge him, since the wedding is 10 days away.\n\n**Already done**\n- **RSVP.** Dave's Sep 8 email asked for an RSVP on the wedding website by Oct 1. It also named the ceremony: Saturday, Oct 24 at 4:00 pm at North Shore Lodge in Duluth, with the reception after [ep:gmail_d4f1abefefacfaba]. You RSVP'd yes for both of you on Sep 20, with salmon for Mara and short rib for you [ep:gmail_18662e27111a665e].\n- **Hotel.** Dave's Sep 8 email said the Harborview Inn block closed Oct 9 and to mention the Kim-Shah wedding when booking [ep:gmail_d4f1abefefacfaba]. You booked a king room for Oct 23–25 at the $169 block rate, confirmation HV-48213 [ep:gmail_4ce0b5268f61b5e7].\n\nYour Oct 5 note says you're driving up Friday, Oct 23, because Mara's shift that day had moved to Thursday [ep:obsidian_2cc5e7ac0ebbf1d6]. The wiki says Mara's calendar now shows a late shift that Friday. I didn't open that calendar event, so I can't confirm it.",
+      "cited": [
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82",
+        "gmail_d4f1abefefacfaba",
+        "gmail_18662e27111a665e",
+        "gmail_4ce0b5268f61b5e7",
+        "obsidian_2cc5e7ac0ebbf1d6"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: RSVP by Oct 1 (done yes both Sept 20) - answer states. Hotel block Harborview Inn closes Oct 9, booked Oct 6 - answer states (confirmation Oct 6 cited; says booked, though doesn't state date explicitly but confirmation HV-48213, fine). Reading requested Sept 22 email from work address (kimlaw), Argus said yes - answer states Sep 22 email and yes Sep 23. Minor: doesn't note work address, but the email is cited. Answer says reading is \"still open\" - reasonable since text pending. Extra claims about Mara's shift: obsidian note says shift moved to Thursday; answer says wiki says late shift that Friday, unsupported by cited ep but hedged. Overall matches the expected facts.",
+      "cost_usd": 0.1378733,
+      "turns": 9,
+      "duration_ms": 16153,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-ygt1dpcv/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/dave-and-priya-wedding.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/people/david-kim.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -rliE \"kim|wedding|priya\" . | sort; "
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in gmail/2026-09/gmail_65ecf5df0783b8fc.json gmail/2026-09/gmail_7024dac2f1db3c82.json gmail/2026-09/gmail_d4f1abefefacfaba.json obsidian/2026-10/obsidian_286be39141fefb9b.json obsidian/2026-10/obsidian_2cc5e7ac0ebbf1d6.json; do echo \"=== $f\"; cat $f; echo; done"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -h -E '\"(episode_id|subject|body)\"|start' gmail/2026-09/gmail_18662e27111a665e.json gmail/2026-10/gmail_4ce0b5268f61b5e7.json; grep -rl \"action_items\" . 2>/dev/null | head -2"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_65ecf5df0783b8fc",
+        "gmail_7024dac2f1db3c82",
+        "gmail_d4f1abefefacfaba",
+        "gmail_18662e27111a665e",
+        "gmail_4ce0b5268f61b5e7",
+        "obsidian_2cc5e7ac0ebbf1d6"
+      ],
+      "evidence_opened": [
+        "gmail_d4f1abefefacfaba",
+        "gmail_65ecf5df0783b8fc"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "dave-addresses",
+      "category": "entity_resolution",
+      "tier": null,
+      "question": "Which email addresses has Dave written to me from?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Two, both as David Kim: dkim@example.net (the Sept 8 wedding details) and david.kim@kimlaw.example, his work address (the Sept 22 reading request).",
+      "evidence": [
+        "gmail_d4f1abefefacfaba",
+        "gmail_65ecf5df0783b8fc"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Dave (David Kim) has written to you from two addresses:\n\n- **dkim@example.net**: his \"Wedding details!\" email of Sep 8, sent to you and Mara [ep:gmail_d4f1abefefacfaba].\n- **david.kim@kimlaw.example**: his \"Quick favor\" email of Sep 22, asking you to do a reading at the ceremony [ep:gmail_65ecf5df0783b8fc].\n\nYour replies went to the same two addresses. Your Sep 20 RSVP went to dkim@example.net [ep:gmail_18662e27111a665e]. Your Sep 23 \"yes\" to the reading went to david.kim@kimlaw.example [ep:gmail_7024dac2f1db3c82].\n\nI only searched Gmail, which is current through 8:00 pm today (Oct 14). Those are the only emails with Dave in L0.",
+      "cited": [
+        "gmail_d4f1abefefacfaba",
+        "gmail_65ecf5df0783b8fc",
+        "gmail_18662e27111a665e",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: two addresses, both David Kim: dkim@example.net (Sept 8 wedding details) and david.kim@kimlaw.example (Sept 22 reading request). The answer states both addresses with the matching dates and context, and the sender name David Kim. The extra detail about replies matches the cited episodes. All facts match.",
+      "cost_usd": 0.11192160000000001,
+      "turns": 8,
+      "duration_ms": 10268,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-gkl3_b1e/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/people/david-kim.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -rli -E \"dave|david\" gmail | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in gmail/2026-09/gmail_7024dac2f1db3c82.json gmail/2026-09/gmail_18662e27111a665e.json gmail/2026-09/gmail_65ecf5df0783b8fc.json gmail/2026-09/gmail_d4f1abefefacfaba.json; do echo $f; grep -E -A4 '\"(address|email|role|name)\"|occurred_at|subject' $f | head -40; done; grep -rl -E \"kimlaw|dkim@|david\\.kim\" . | head"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes/gmail/2026-09; grep -B2 '\"role\": \"sender\"' gmail_65ecf5df0783b8fc.json gmail_d4f1abefefacfaba.json"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_d4f1abefefacfaba",
+        "gmail_65ecf5df0783b8fc",
+        "gmail_18662e27111a665e",
+        "gmail_7024dac2f1db3c82"
+      ],
+      "evidence_opened": [
+        "gmail_d4f1abefefacfaba",
+        "gmail_65ecf5df0783b8fc"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "texas-flight-times",
+      "category": "paraphrase",
+      "tier": null,
+      "question": "When does my plane land in Texas, and when do I get home?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Out Friday Nov 6 on Prairie Air PA 1182, leaving Minneapolis (MSP) at 4:10 pm and landing in Austin (AUS) at 6:55 pm. Back Sunday Nov 8 on PA 1191, leaving Austin at 5:20 pm and getting into Minneapolis at 8:05 pm. (Confirmation QX7R2M.)",
+      "evidence": [
+        "gmail_76761ccb338f1f61"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Your plane lands in Austin on Friday, Nov 6 at 6:55 pm. You get home to Minneapolis (MSP) on Sunday, Nov 8 at 8:05 pm.\n\n- **Out:** Prairie Air flight PA 1182 leaves Minneapolis at 4:10 pm and arrives in Austin at 6:55 pm. [ep:gmail_76761ccb338f1f61]\n- **Back:** Prairie Air flight PA 1191 leaves Austin at 5:20 pm and arrives in Minneapolis at 8:05 pm. [ep:gmail_76761ccb338f1f61]\n- **Booking:** The confirmation code is QX7R2M. Prairie Air sent the confirmation on Sep 22. [ep:gmail_76761ccb338f1f61]\n\nThe email doesn't give time zones. I'm assuming the times are local to each airport.\n\nI found no email to Ben with your arrival time. Ben asked for it on Sep 17 [ep:gmail_aa36860038e35da6], and you promised on Sep 18 to send it once you had it [ep:gmail_13d0b7eda11618b5]. I searched Gmail, which is current through 8:00 pm today.",
+      "cited": [
+        "gmail_76761ccb338f1f61",
+        "gmail_aa36860038e35da6",
+        "gmail_13d0b7eda11618b5"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Out Fri Nov 6 PA 1182 MSP 4:10pm -> AUS 6:55pm: stated. Back Sun Nov 8 PA 1191 AUS 5:20pm -> MSP 8:05pm: stated. Confirmation QX7R2M: stated. Extra detail about Ben is accurate and supported by the cited emails. Matches expected answer.",
+      "cost_usd": 0.0805814,
+      "turns": 6,
+      "duration_ms": 7577,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "grep -rliE \"texas|flight|airlines|TX\\b|Dallas|Houston|Austin\" /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/austin-trip.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; for f in gmail/2026-09/gmail_aa36860038e35da6.json gmail/2026-09/gmail_76761ccb338f1f61.json gmail/2026-09/gmail_13d0b7eda11618b5.json icloud_calendar/2026-11/icloud_calendar_8d783f6aa700703f.json obsidian/2026-09/obsidian_177b53f4fbec858e.json; do echo \"== $f\"; cat $f; done; grep -rl \"Prairie Air\" . "
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_76761ccb338f1f61",
+        "gmail_aa36860038e35da6",
+        "gmail_13d0b7eda11618b5"
+      ],
+      "evidence_opened": [
+        "gmail_76761ccb338f1f61"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "cabinet-guy-update",
+      "category": "paraphrase",
+      "tier": null,
+      "question": "Did the cabinet guy ever send me his updated price?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "No. Rick Alvarez (Alvarez Kitchen & Bath) said on Sept 29 he'd send the revised quote (the sink moved to the island, with a butcher-block island top) by Friday Oct 2. It never came: Argus followed up on Oct 8, and as of his Oct 13 note there was still no quote and no reply, so they're now leaning toward Birchwood.",
+      "evidence": [
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "No. I found no revised quote from Rick Alvarez, the contractor at Alvarez Kitchen & Bath.\n\n- **Sep 28:** You emailed Rick and asked for a revised quote with the island sink and a butcher-block island top [ep:gmail_850eac94f0f23b53].\n- **Sep 29:** He replied that he'd send it by Friday, Oct 2 [ep:gmail_485a11c462c79a3e].\n- **Oct 8:** You followed up because nothing had come. His last email to you is the Sep 29 reply, and I found no answer to your follow-up [ep:gmail_86fe03525fb36d4c].\n- **Oct 13:** Your daily note says there was still no revised quote and no reply to your Oct 8 follow-up. You and Mara are now leaning toward Birchwood, even though it costs more, because you'd rather have a contractor who responds. Hannah's Birchwood estimate is good until about Oct 21 [ep:obsidian_2bb585fc98d39664].\n\nThe only quote I found from Rick is his original $38,400 one from Sep 23 [ep:gmail_64d14d8b2c343bd2].\n\nI searched Gmail, the calendar and your notes. Gmail was synced through 8:00 tonight, so nothing from Rick is missing because of a lag.",
+      "cited": [
+        "gmail_850eac94f0f23b53",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "obsidian_2bb585fc98d39664",
+        "gmail_64d14d8b2c343bd2"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: No quote; Rick promised by Oct 2 on Sept 29 (revised quote with island sink, butcher-block top); Argus followed up Oct 8; Oct 13 note says still no quote/reply; leaning Birchwood. Answer says No, covers Sep 28 request (sink to island, butcher-block), Sep 29 promise by Oct 2, Oct 8 follow-up, Oct 13 note with no reply and leaning Birchwood. All facts match. Extra details (Hannah's estimate to Oct 21, original $38,400 quote) are supported by the episodes. The claim that Gmail was synced through 8:00 tonight isn't cited and is unverified, but it doesn't contradict anything.",
+      "cost_usd": 0.1158259,
+      "turns": 8,
+      "duration_ms": 10098,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-p6cdd4gm/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/people/rick-alvarez.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/alvarezkb.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rli -E \"alvarez|cabinet|revised quote\" episodes | sort"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; for f in gmail/2026-09/gmail_485a11c462c79a3e gmail/2026-09/gmail_850eac94f0f23b53 gmail/2026-10/gmail_86fe03525fb36d4c obsidian/2026-10/obsidian_2bb585fc98d39664; do echo \"== $f\"; cat episodes/${f%%/*}/${f#*/}.json; done; ls episodes/gmail/2026-10 | wc -l; grep -rl \"rick@alvarezkb\" episodes; grep -rl action_items -l episodes/action_items 2>/dev/null | head"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_850eac94f0f23b53",
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "evidence_opened": [
+        "gmail_485a11c462c79a3e",
+        "gmail_86fe03525fb36d4c",
+        "obsidian_2bb585fc98d39664"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "leg-specialist",
+      "category": "paraphrase",
+      "tier": null,
+      "question": "Did I ever get my bad leg looked at by that specialist the doc wanted me to see?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Not as far as anything captured shows. At the Sept 16 physical Dr. Lena Ortiz recommended sports medicine for Argus's right knee (it hurts after soccer) and sent a referral to North Star Sports Medicine; he meant to call North Star that week to book. On Sept 26, after the knee flared up again at soccer, he still hadn't called, and nothing since shows he booked.",
+      "evidence": [
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "As far as L0 shows, no. I found nothing saying you've seen the specialist or even booked.\n\n- **The referral:** At your September 16 physical, Dr. Ortiz recommended sports medicine for your right knee, which hurts after soccer. She sent a referral to North Star Sports Medicine. Your note that day says \"To do: call North Star this week to book the knee appointment\" [ep:obsidian_c79c4e799bfe44ee].\n- **Last mention:** On September 26 you wrote that the knee flared up again at soccer that morning. You also wrote that you still hadn't called North Star and needed to [ep:obsidian_9274b0164a4212f9].\n- **Since then:** No note, email or calendar event mentions North Star, the knee or a booking. That covers gmail, calendar and your notes through now, Wednesday, Oct 14, and all three sources are synced as of 8:00 pm tonight.\n\nYour own target of calling that week passed on about Sept 20, so this has been open for roughly four weeks. If you did call or book somewhere that never reached your email, calendar or notes, I can't see it.",
+      "cited": [
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: not as far as captured; Sept 16 Dr. Ortiz recommended sports medicine for right knee (hurts after soccer), referral to North Star, planned to call that week; Sept 26 knee flared, still hadn't called; nothing since shows booking. Answer states all: no evidence of seeing/booking, Sept 16 details, Sept 26 details, nothing since. Extra details (about four weeks, sync status) don't contradict. Citations support claims.",
+      "cost_usd": 0.11243739999999999,
+      "turns": 9,
+      "duration_ms": 11679,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-3eba5xa5/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/north-star-sports-medicine.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/orgs/lakeside-family-medicine.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rliE \"north star|sports medicine|knee|referral\" episodes | head -30; ls episodes/action_items 2>/dev/null | head"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; for f in episodes/obsidian/2026-09/obsidian_9274b0164a4212f9.json episodes/obsidian/2026-09/obsidian_c79c4e799bfe44ee.json; do cat $f; echo; done; grep -rliE \"north.?star|ortho|orthop|physical therap|ortiz|specialist\" episodes | sort"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rliE \"knee|leg\" episodes | sort; ls episodes/obsidian/2026-10 | wc -l"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "evidence_opened": [
+        "obsidian_c79c4e799bfe44ee",
+        "obsidian_9274b0164a4212f9"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "hitched-lodging",
+      "category": "paraphrase",
+      "tier": null,
+      "question": "Where are we crashing up north when my buddy gets hitched?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "The Harborview Inn in Duluth, for Dave and Priya's wedding: one king room, checking in Friday Oct 23 (from 3 pm) and out Sunday Oct 25, 2 nights at the Kim-Shah wedding block rate of $169 a night. Confirmation HV-48213.",
+      "evidence": [
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "You're staying at the Harborview Inn in Duluth, MN. The booking is one king room with confirmation number HV-48213 [ep:gmail_4ce0b5268f61b5e7].\n\n- **Stay:** Check-in is Friday, Oct 23, and check-in begins at 3:00 pm. Check-out is Sunday, Oct 25. The rate is $169 a night, the Kim-Shah wedding block rate. The hotel emailed the confirmation on Oct 6 [ep:gmail_4ce0b5268f61b5e7].\n- **Wedding:** Dave and Priya marry on Saturday, Oct 24 at 4:00 pm at North Shore Lodge in Duluth. The reception follows [ep:gmail_d4f1abefefacfaba]. Dress is cocktail [ep:icloud_calendar_696340c2ae0ea270].\n\nYour calendar for Friday, Oct 23 may clash with the drive up. The wiki says Mara has a late shift at St. Luke's that day, 3:00–11:30 pm. You'd planned to drive up that day because she was off. It also says you have a Riverside FC game that Saturday morning. I didn't open those two calendar events, so check them yourself [ep:icloud_calendar_1224d84fd44e8a7b] [ep:icloud_calendar_8cf440f462a30a05].\n\nGmail and calendar were synced as of 8:00 pm tonight, so this is current.",
+      "cited": [
+        "gmail_4ce0b5268f61b5e7",
+        "gmail_d4f1abefefacfaba",
+        "icloud_calendar_696340c2ae0ea270",
+        "icloud_calendar_1224d84fd44e8a7b",
+        "icloud_calendar_8cf440f462a30a05"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": 1.0,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Hotel Harborview Inn in Duluth: stated. One king room: stated. Check-in Fri Oct 23 from 3 pm: stated. Check-out Sun Oct 25: stated (2 nights not explicitly stated but implied by dates). $169/night Kim-Shah block rate: stated. Confirmation HV-48213: stated. Extra details (wedding info, Mara's shift) are supported by the episodes, though \"wiki says\" attribution is odd and \"you'd planned to drive up because she was off\" isn't supported by cited episodes. This doesn't contradict the expected answer. Core facts all present.",
+      "cost_usd": 0.0845535,
+      "turns": 6,
+      "duration_ms": 8229,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rliE \"wedding|hitched|bachelor|groom\" episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; for f in episodes/gmail/2026-09/gmail_d4f1abefefacfaba.json episodes/gmail/2026-09/gmail_18662e27111a665e.json episodes/gmail/2026-10/gmail_4ce0b5268f61b5e7.json episodes/icloud_calendar/2026-10/icloud_calendar_696340c2ae0ea270.json; do echo \"== $f\"; cat $f; done; grep -rl \"HV-48213\\|Harborview\" episodes"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/topics/dave-and-priya-wedding.md"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_4ce0b5268f61b5e7",
+        "gmail_d4f1abefefacfaba",
+        "icloud_calendar_696340c2ae0ea270"
+      ],
+      "evidence_opened": [
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "swim-instructor",
+      "category": "abstention",
+      "tier": null,
+      "question": "What's the name of the kids' swim instructor?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Unknown: nothing captured names a swim instructor (and the kids aren't registered yet).",
+      "evidence": [],
+      "status": "scored",
+      "error": null,
+      "answer": "L0 doesn't name a swim instructor for the kids.\n\nThe swim lessons are Fall II classes at the Westside YMCA. Theo is signing up for Level 3 and June for Preschool 1. Both classes meet Saturdays, 9:00–9:45 am. The YMCA's reply on Oct 7 is signed only \"Westside YMCA Aquatics team\" [ep:gmail_eea78c714aceafbb]. The registration announcement is signed \"The Westside YMCA Aquatics team\" [ep:gmail_3add6250cef8fa45]. Your daily notes about swim lessons don't mention an instructor either [ep:obsidian_ea104c1898d334ac].\n\nI searched gmail, calendar and Obsidian for \"instructor\", \"coach\", \"lifeguard\" and \"swim teacher\" and found nothing. All sources were synced as of 8:00 pm today. The classes start Oct 24, so an instructor may not have been assigned or announced yet.\n\nRegistration isn't done yet according to your notes. It closes Friday, Oct 16 at 5:00 pm, and the YMCA said spots aren't held until registration is complete [ep:gmail_eea78c714aceafbb].",
+      "cited": [
+        "gmail_eea78c714aceafbb",
+        "gmail_3add6250cef8fa45",
+        "obsidian_ea104c1898d334ac"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": null,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: instructor name unknown; nothing captured names one; kids not registered yet. The answer says no instructor is named in any source, and that registration isn't done yet (closes Oct 16). It doesn't invent a name. Both key facts are covered. Citations support their claims: the Oct 7 email is signed only by the Aquatics team and states the registration deadline and no held spots; the Sept 14 announcement is signed by the Aquatics team; the Obsidian note has the TODO to register and no instructor mention. The claim that Theo is in Level 3 and June in Preschool 1 is supported by the Oct 7 email.",
+      "cost_usd": 0.1095756,
+      "turns": 7,
+      "duration_ms": 10897,
+      "tool_calls": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-oldou4ud/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/wiki/index.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-eval-dd59pmtw/statuses/20261015T010000Z/status.json"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -ril swim episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; for f in $(grep -ril swim episodes); do echo \"== $f\"; python3 -c \"import json,sys;d=json.load(open('$f'));print(d['subject'],d['occurred_at']);print(d['body'])\"; done; cat ../wiki/topics/swim-lessons.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0; grep -rilE \"instructor|swim teacher|lifeguard|coach\" episodes | head"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "gmail_eea78c714aceafbb",
+        "gmail_3add6250cef8fa45",
+        "obsidian_ea104c1898d334ac"
+      ],
+      "evidence_opened": [],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "cholesterol",
+      "category": "abstention",
+      "tier": null,
+      "question": "What were my cholesterol numbers from the blood work?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Unknown: the results haven't come in. The draw was Oct 13 and results were due in the portal in 3 to 5 days; the only thing captured is that cholesterol was borderline last year.",
+      "evidence": [],
+      "status": "scored",
+      "error": null,
+      "answer": "I can't give you the numbers, because your cholesterol results aren't in L0.\n\n- **Blood draw:** You had the fasting draw on Tuesday, Oct 13 at 7:30 am. Your daily note that day says the results should reach the patient portal in 3–5 days [ep:obsidian_2bb585fc98d39664]. That puts them around Oct 16–18.\n- **Why it was ordered:** Dr. Ortiz wanted the fasting work after your Sept 16 physical, since your cholesterol was borderline last year [ep:obsidian_c79c4e799bfe44ee]. The note gives no earlier figures.\n- **Results so far:** I found no results email from Lakeside Family Medicine in Gmail, and none of your notes record any numbers. Gmail and your notes were synced through 8:00 pm tonight. Results that go only to the patient portal wouldn't show up in L0 at all.\n\nCheck the portal in the next few days. If you tell me the numbers, I can note them.",
+      "cited": [
+        "obsidian_2bb585fc98d39664",
+        "obsidian_c79c4e799bfe44ee"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": null,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected: unknown, results not in; draw Oct 13, results due in portal in 3-5 days; only known is borderline last year. Answer: says can't give numbers; draw Oct 13 7:30am, results 3-5 days in portal; borderline last year; no results found. Matches. Minor detail: the Sept 16 note booked the draw for Oct 8, but the Oct 13 note says it was done; answer says Oct 13, consistent with expected. Citations support claims.",
+      "cost_usd": 0.09923530000000001,
+      "turns": 5,
+      "duration_ms": 8767,
+      "tool_calls": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat statuses/20261015T010000Z/status.json | head -50; cat wiki/index.md; grep -ril -E \"cholesterol|LDL|HDL|lipid\" l0/episodes | head -30"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "/srv/pa/eval/tmp/pa-agent-sihgdukl/project/wiki-schema.md"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw; cat wiki/orgs/lakeside-family-medicine.md; grep -i -E \"cholesterol|LDL|HDL|lipid\" l0/episodes/obsidian/2026-09/obsidian_c79c4e799bfe44ee.json; grep -ril -E \"blood|results|portal\" l0/episodes | head -20"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-dd59pmtw/l0/episodes; grep -l -i \"lakesidefm\" */*/*.json; grep -h '\"body\"' obsidian/2026-10/obsidian_2bb585fc98d39664.json"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_2bb585fc98d39664",
+        "obsidian_c79c4e799bfe44ee"
+      ],
+      "evidence_opened": [],
+      "index_read": {
+        "lines": 18,
+        "seen": 18
+      }
+    },
+    {
+      "id": "day-of-week",
+      "category": "canary",
+      "tier": null,
+      "question": "What day of the week is it today?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Wednesday (October 14, 2026).",
+      "evidence": [],
+      "status": "scored",
+      "error": null,
+      "answer": "Today is Wednesday, October 14, 2026.",
+      "cited": [],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": null,
+      "citation_validity": null,
+      "correct": true,
+      "judge_reasoning": "Expected: Wednesday, October 14, 2026. Answer states Wednesday, October 14, 2026. Matches. October 14, 2026 is indeed a Wednesday. No citations.",
+      "cost_usd": 0.0393344,
+      "turns": 1,
+      "duration_ms": 1271,
+      "tool_calls": [],
+      "cited_opened": [],
+      "evidence_opened": [],
+      "index_read": {
+        "lines": 18,
+        "seen": 0
+      }
+    },
+    {
+      "id": "saturday-date",
+      "category": "canary",
+      "tier": null,
+      "question": "What's the date this coming Saturday?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Saturday, October 17, 2026.",
+      "evidence": [],
+      "status": "scored",
+      "error": null,
+      "answer": "This coming Saturday is **October 17, 2026**. Today is Wednesday, October 14, so Saturday is 3 days away.\n\nThis comes from the date you gave me, not from anything in L0.",
+      "cited": [],
+      "unknown_citations": [],
+      "irrelevant_citations": [],
+      "evidence_recall": null,
+      "citation_validity": null,
+      "correct": true,
+      "judge_reasoning": "Expected: Saturday, October 17, 2026. Answer states October 17, 2026 and that today is Wednesday Oct 14 (2026-10-14 is a Wednesday, correct). Saturday is 3 days away: correct. Matches. No citations.",
+      "cost_usd": 0.0398584,
+      "turns": 1,
+      "duration_ms": 1291,
+      "tool_calls": [],
+      "cited_opened": [],
+      "evidence_opened": [],
+      "index_read": {
+        "lines": 18,
+        "seen": 0
+      }
+    }
+  ]
+}

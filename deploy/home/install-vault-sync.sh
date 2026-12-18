@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Installs Obsidian's headless Sync client on the devbox (#87), at its pinned version on a pinned
-# Node 22, under PA_VAULT_SYNC_DIR, and the unit that runs it over the vault copy, pull-only:
+# Node 22, under PA_VAULT_SYNC_DIR, and the unit that runs it over the vault copy, in the mode
+# vault.env expects (pull-only, or two-way with conflicts merged once it names a view, #193):
 #
 #   install-vault-sync.sh            install or update; restart the unit if it's enabled
-#   install-vault-sync.sh --enable   then enable and start it (the vault must be set up pull-only)
+#   install-vault-sync.sh --enable   then enable and start it (the vault must be set up that way)
 #
 # Node comes from nodejs.org and is checked against PA_NODE_SHA256. The client and every package
 # it needs come from npm's registry, each checked against vault-sync/package-lock.json.
@@ -75,7 +76,7 @@ chmod 0755 "$PA_VAULT_SYNC_DIR/bin/ob"
 mkdir -p "$PA_VAULT" "$PA_VAULT_SYNC_CONFIG"
 chmod 0700 "$PA_VAULT" "$PA_VAULT_SYNC_CONFIG"
 
-unit=/etc/systemd/system/$PA_VAULT_SYNC_UNIT
+unit=$PA_SYSTEMD_DIR/$PA_VAULT_SYNC_UNIT
 rendered=$(mktemp)
 render_vault_sync_unit >"$rendered"
 if ! sudo cmp -s "$rendered" "$unit"; then
@@ -86,8 +87,9 @@ fi
 rm -f "$rendered"
 
 if $enable; then
+  # The runner says on stderr which mode the vault syncs in and which one vault.env expects.
   "$PA_VAULT_SYNC_DIR/bin/pa-vault-sync" check "$PA_VAULT" >/dev/null ||
-    die "set the vault up pull-only first (the wizard's sync stage)"
+    die "set the vault up in the mode vault.env expects first (the wizard's sync stage sets it up pull-only)"
   sudo systemctl enable "$PA_VAULT_SYNC_UNIT"
 fi
 if systemctl is-enabled --quiet "$PA_VAULT_SYNC_UNIT"; then

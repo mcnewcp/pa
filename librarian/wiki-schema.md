@@ -15,6 +15,7 @@ index.md               generated from the pages' summaries, by type; never writt
 proposals.md           what the librarian asks the owner: the open proposals
 proposals-answered.md  the proposals the owner has answered, newest first; kept by the host
 retired.md             the slugs whose pages were retired, each with the day; kept by the host
+own-tasks.md           the owner's own tasks that belong to no topic, as loop lines
 days/                  day logs, one per day: YYYY-MM-DD.md
 people/                person pages: <slug>.md
 orgs/                  organization pages: <slug>.md
@@ -132,10 +133,10 @@ So a line starting with a date is a current decision, and a line starting `- ~~`
 Something owed by one party to another:
 
 ```
-- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD] [ep:<id>]
+- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD | · due ~YYYY-MM-DD] [ep:<id>]
 ```
 
-- Each party is `me` or one link.
+- Each party is `me` or one link. Both parties may be `me`: an own task (see Own tasks).
 - A loop is one thing one party owes another: a reply, a document, a payment, a visit, a
   result, or something the owner said they'd do. An offer's expiry ("the estimate is good
   for 30 days"), a deadline nobody owes anything by, and an instruction ("bring your
@@ -143,28 +144,76 @@ Something owed by one party to another:
 - `asked` means the party owed asked for it; `promised` means the party owing promised it. A
   wait nobody promised in words ("X-rays are emailed within a week") is a loop too, promised
   by whoever said it, and its `<what>` ends with `(implied)`, as below.
-- The date after `asked` or `promised` is the day the loop opened. `due` is there only when a
-  date was given, or follows from one ("within a week" is due seven days later).
+- The date after `asked` or `promised` is the day the loop opened.
+- `due` is a given date: one someone gave, or one that follows from what was said ("within a
+  week" is due seven days later). A loop is overdue once its given date has passed.
+- `due ~` is an estimated due date: the librarian's reading of when the thing will need
+  doing, written when no date was given. It is a reading, not a deadline, so no loop is
+  overdue by an estimate. It cites nothing of its own, unless the owner gave the horizon in
+  chat ("that one is long term"), when the chat's citation joins the line's.
+- A loop has a given date, an estimate, or neither, never both. A loop with neither is one
+  the episodes gave nothing to place by. A given date replaces an estimate.
 - `<what>` holds no ` · `.
 
 ```
 - [ ] [[pinecrest-dental]] → me: X-rays by email (implied) · promised 2026-10-01 · due 2026-10-08 [ep:obsidian_5555555555555555]
+- [ ] me → [[summit-roofing]]: book the gutter cleaning · promised 2026-12-05 · due ~2026-12-12 [ep:obsidian_9999999999999999]
 ```
 
 A closed loop stays in place, checked, with the day it closed and the episode that settled
-it; it keeps its opening citation:
+it; it keeps its opening citation, and its due date or estimate:
 
 ```
 - [x] [[pinecrest-dental]] → me: email the X-rays · promised 2026-10-01 · due 2026-10-08 [ep:gmail_3333333333333333] · closed 2026-10-04 [ep:gmail_4444444444444444]
 ```
 
+The episode that settled it may be the owner's check-off of the loop: their tick of its item
+on the action items page of their copy of the wiki, an episode like any other. The loop then
+closed on the day the owner ticked it, whoever owed it:
+
+```
+- [x] me → [[summit-roofing]]: pay the deposit · asked 2026-11-30 · due 2026-12-03 [ep:gmail_cccccccccccccccc] · closed 2026-12-08 [ep:action_items_dddddddddddddddd]
+```
+
 Each loop lives on one page: its topic's page, or else the page of its party other than `me`.
+An own task with no topic has no such page, and lives in `own-tasks.md`.
 
 ### Needs lookup
 
 `[needs lookup: <public question>]` stands inline where outside information is missing, such as
 `[needs lookup: how long does an untreated redwood pergola usually last?]`. The
 question names nothing private, since it will be looked up on the web.
+
+## Own tasks
+
+An own task is a loop the owner owes themselves: something they mean to do that involves
+nobody else, such as cleaning the gutters. Both its parties are `me`. It is a loop line, held
+to every rule a loop line has:
+
+```
+- [ ] me → me: clean the gutters · promised 2026-12-05 · due 2026-12-12 [ep:obsidian_9999999999999999]
+```
+
+An own task that is part of a topic lives on that topic's page, under Open loops. One that
+belongs to no topic is a line of `own-tasks.md` at the wiki's root. That file has an optional
+title line, exactly `# Own tasks`, and own tasks, open and closed, and nothing else: no
+sections, no other text, and no loop with another party, which has a page to live on. A wiki
+with no such task has no such file:
+
+```
+# Own tasks
+
+- [ ] me → me: schedule my next eye exam · promised 2026-12-05 [ep:obsidian_9999999999999999]
+- [x] me → me: renew the car registration · promised 2026-11-20 · due 2026-12-04 [ep:obsidian_aaaaaaaaaaaaaaaa] · closed 2026-12-04 [ep:obsidian_bbbbbbbbbbbbbbbb]
+```
+
+A closed own task stays where it is, checked, as any closed loop does. On a topic's page it
+stays for good. From `own-tasks.md` the host drops its line 30 days after the day it closed,
+so the file doesn't grow with everything the owner has finished; the day logs still say what
+happened. The host changes nothing else in the file.
+
+`own-tasks.md` is where the wiki keeps these tasks, not a list to work from: the owner's
+copy of the wiki lists every open loop on its action items page, own tasks among them.
 
 ## Proposals
 
@@ -254,21 +303,27 @@ slug without a page. The slug gets a page again once the owner engages with it o
 that day, a decision or loop names it, or the owner asks for one, and it then leaves this
 file.
 
-No page is named `index`, `proposals`, `proposals-answered`, or `retired`: a link by one of
-those names goes to the file at the wiki's root.
+No page is named `index`, `proposals`, `proposals-answered`, `retired`, or `own-tasks`: a
+link by one of those names goes to the file at the wiki's root. No page is named
+`action-items` either: the owner's copy of the wiki has a page of that name, which the host
+writes.
 
 ## Searching the wiki
 
 Every format above is one line, so one grep finds it. Patterns are extended regular
-expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root:
+expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root, in the places
+"Where" names.
 
 | To find | Pattern | Where |
 |---|---|---|
-| what the owner is waiting on | `^- \[ \] .* → me: ` | `people/ orgs/ topics/` |
-| what the owner has promised | `^- \[ \] me → .*· promised ` | `people/ orgs/ topics/` |
-| waits nobody promised in words | `^- \[ \] .*\(implied\) · ` | `people/ orgs/ topics/` |
-| every open loop, or every closed one | `^- \[ \] `, `^- \[x\] ` | `people/ orgs/ topics/` |
-| loops with a due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/` |
+| what the owner is waiting on | `^- \[ \] \[\[[^]]*\]\] → me: ` | `people/ orgs/ topics/` |
+| what the owner has promised | `^- \[ \] me → .*· promised ` | `people/ orgs/ topics/ own-tasks.md` |
+| every own task, open or closed | `^- \[[ x]\] me → me: ` | `people/ orgs/ topics/ own-tasks.md` |
+| waits nobody promised in words | `^- \[ \] .*\(implied\) · ` | `people/ orgs/ topics/ own-tasks.md` |
+| every open loop, or every closed one | `^- \[ \] `, `^- \[x\] ` | `people/ orgs/ topics/ own-tasks.md` |
+| open loops with a given due date (overdue is due before now) | `^- \[ \] .*· due [0-9-]{10} ` | `people/ orgs/ topics/ own-tasks.md` |
+| open loops with an estimated due date (never overdue) | `^- \[ \] .*· due ~[0-9-]{10} ` | `people/ orgs/ topics/ own-tasks.md` |
+| open loops with no due date, given or estimated | `^- \[ \] .*ed [0-9-]{10} \[ep:` | `people/ orgs/ topics/ own-tasks.md` |
 | decisions still only proposed | `^- [0-9-]{10} · [^:]+: proposed ` | `topics/` |
 | what the librarian is waiting on the owner for | `^- \[ \] P[0-9]+ · ` | `proposals.md` |
 | what the owner has answered, and how | `^- \[x\] P[0-9]+ · ` | `proposals-answered.md` |

@@ -132,6 +132,55 @@ def test_consolidations_instructions_hold_the_page_creation_rules_and_the_cold_r
         assert rule in consolidation, rule
 
 
+def test_consolidations_instructions_say_when_to_estimate_a_due_date_and_when_to_leave_none():
+    consolidation = _section("Consolidation")
+
+    for rule in (
+        # A loop opened with no given date gets an estimate, when the episodes support one.
+        "When you open a loop that has no given date, estimate one if the episodes support it",
+        "an event the thing must come before",
+        "a season",
+        "how the owner wrote it",
+        "the usual course of such a thing",
+        "`· due ~`",
+        # What an estimate is, and what it cites, the schema defines.
+        "as `wiki-schema.md`'s Loop lines define an estimate and what it cites",
+        # With nothing to go on, the loop stays undated.
+        "Leave the loop undated when the episodes give nothing to go on",
+        # A real date replaces the estimate.
+        "When a later episode gives a real date for a loop that has an estimate, the date "
+        "replaces the estimate",
+    ):
+        assert rule in consolidation, rule
+
+
+def test_the_corrections_instructions_say_how_to_write_a_date_or_a_horizon_the_owner_gives():
+    corrections = _section("Corrections")
+
+    for rule in (
+        # A date the owner gives is a given date, citing the chat.
+        "A date the owner gives for a loop",
+        "is written as its given date, `· due`",
+        # A horizon is an estimate inside it, citing the chat.
+        "A horizon the owner gives",
+        "is written as an estimate, `· due ~`, on a day inside that horizon",
+        "add the chat's citation to the line",
+    ):
+        assert rule in corrections, rule
+
+
+def test_the_glossary_tells_an_estimated_due_date_from_a_given_one():
+    glossary = (LIBRARIAN_PROJECT.parent / "GLOSSARY.md").read_text()
+    estimate = re.search(r"^\*\*Estimated due date\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+    loop = re.search(r"^\*\*Open loop\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+
+    assert estimate is not None and loop is not None
+    for said in ("no date was given", "never overdue by", "`due ~`"):
+        assert said in estimate[1], said
+    # A loop is overdue only by a date that was given.
+    assert "only by a date that was given" in loop[1]
+
+
 def test_observations_instructions_link_an_automated_mailbox_by_its_organization():
     assert "marked `automated`, link its organization" in _section("Observation")
 
@@ -166,6 +215,88 @@ def test_the_wiki_schemas_example_lines_are_well_formed():
             or parse_retirement(line)
         )
         assert parsed is not None, line
+
+
+def test_the_wiki_schema_gives_a_loops_due_date_as_given_or_estimated():
+    schema = WIKI_SCHEMA.read_text()
+    loop_lines = re.search(r"^### Loop lines\n(.*?)(?=^###? )", schema, re.MULTILINE | re.DOTALL)
+    assert loop_lines is not None
+    said = " ".join(loop_lines[1].split())
+
+    assert (
+        "- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD"
+        "[ · due YYYY-MM-DD | · due ~YYYY-MM-DD] [ep:<id>]"
+    ) in loop_lines[1]
+    for rule in (
+        # A given date stays what it was, and an estimate is told apart from it.
+        "`due` is a given date",
+        "`due ~` is an estimated due date",
+        "the librarian's reading of when the thing will need doing",
+        # An estimate is never a deadline, and cites nothing unless the owner gave the horizon.
+        "no loop is overdue by an estimate",
+        "It cites nothing of its own",
+        "the chat's citation joins the line's",
+        # One or the other, or neither; and a closed loop keeps what it had.
+        "never both",
+        "keeps its opening citation, and its due date or estimate",
+    ):
+        assert rule in said, rule
+    # It shows an open loop with an estimate, beside one with a given date.
+    shown = [loop for loop in map(parse_loop, loop_lines[1].splitlines()) if loop is not None]
+    assert [loop.estimate.isoformat() for loop in shown if loop.estimate] == ["2026-12-12"]
+    assert any(loop.due and loop.is_open for loop in shown)
+
+
+LOOPS_BY_DUE_DATE = {
+    "given": [
+        "- [ ] me → [[jordan-reyes]]: send the gate code · promised 2026-12-01 · due 2026-12-09 "
+        "[ep:gmail_0001]",
+        "- [ ] [[pinecrest-dental]] → me: X-rays by email (implied) · promised 2026-10-01 · "
+        "due 2026-10-08 [ep:obsidian_0002] [ep:gmail_0003]",
+    ],
+    "estimated": [
+        "- [ ] me → [[summit-roofing]]: book the gutter cleaning · promised 2026-12-05 · "
+        "due ~2026-12-12 [ep:obsidian_0004]",
+        "- [ ] me → me: renew the passport · promised 2026-12-05 · due ~2027-06-01 "
+        "[ep:obsidian_0005] [ep:assistant_chat_0006]",
+    ],
+    "undated": [
+        "- [ ] me → [[jordan-reyes]]: return the ladder · promised 2026-11-20 [ep:gmail_0007]",
+        "- [ ] [[summit-roofing]] → me: a call back · asked 2026-11-20 [ep:gmail_0008] "
+        "[ep:gmail_0009]",
+    ],
+    # A closed loop is none of the three, whatever date it had.
+    "closed": [
+        "- [x] me → [[jordan-reyes]]: RSVP · asked 2026-09-30 · due 2026-10-09 [ep:gmail_0010] "
+        "· closed 2026-10-02 [ep:gmail_0011]",
+        "- [x] me → [[jordan-reyes]]: rake the leaves · promised 2026-11-01 · due ~2026-11-10 "
+        "[ep:gmail_0012] · closed 2026-11-04 [ep:gmail_0013]",
+        "- [x] me → [[jordan-reyes]]: lend the tile saw · promised 2026-11-01 [ep:gmail_0014] "
+        "· closed 2026-11-04 [ep:gmail_0015]",
+    ],
+}
+"""Loop lines by how each is dated, for the schema's grep patterns."""
+
+
+@pytest.mark.parametrize(
+    ("finds", "to_find"),
+    [
+        ("given", "open loops with a given due date (overdue is due before now)"),
+        ("estimated", "open loops with an estimated due date (never overdue)"),
+        ("undated", "open loops with no due date, given or estimated"),
+    ],
+)
+def test_the_wiki_schema_gives_a_grep_pattern_for_each_way_a_loop_is_dated(
+    finds: str, to_find: str
+):
+    rows = re.findall(r"^\| (.+?) \| `(.+?)` \| `(.+?)` \|$", WIKI_SCHEMA.read_text(), re.MULTILINE)
+    [(pattern, where)] = [(pattern, where) for found, pattern, where in rows if found == to_find]
+
+    assert where.startswith("people/ orgs/ topics/")
+    for dated, lines in LOOPS_BY_DUE_DATE.items():
+        for line in lines:
+            assert parse_loop(line) is not None, line
+            assert bool(re.search(pattern, line)) == (dated == finds), (pattern, line)
 
 
 def test_the_wiki_schema_gives_the_proposals_file_and_its_line_format():
@@ -218,7 +349,7 @@ def test_the_wiki_schema_keeps_the_answered_proposals_on_a_page_of_their_own():
     examples = re.findall(r"^```\n(# [^\n]+)\n\n(- \[.\] P\d+ )", proposals[1], re.MULTILINE)
     assert examples == [("# Proposals", "- [ ] P12 "), ("# Answered proposals", "- [x] P9 ")]
     # A link by the answered page's name goes to the file, so no page takes it.
-    assert "No page is named `index`, `proposals`, `proposals-answered`, or `retired`" in " ".join(
+    assert "No page is named `index`, `proposals`, `proposals-answered`, `retired`" in " ".join(
         schema.split()
     )
 
@@ -243,6 +374,171 @@ def test_the_wiki_schema_gives_the_retired_file_and_its_line_format():
     assert "the day logs" in said
     # And a reader can find whether a slug was retired with one grep.
     assert "| `^- <slug> · retired ` | `retired.md` |" in schema
+
+
+def test_the_wiki_schema_gives_the_own_tasks_file_and_an_own_tasks_line():
+    schema = WIKI_SCHEMA.read_text()
+    layout = re.search(r"^## Layout\n\n```\n(.*?)^```$", schema, re.MULTILINE | re.DOTALL)
+    assert layout is not None
+    own_tasks = re.search(r"^## Own tasks\n(.*?)(?=^## )", schema, re.MULTILINE | re.DOTALL)
+    assert own_tasks is not None
+    said = " ".join(own_tasks[1].split())
+
+    # The file is in the layout, and a loop's two parties may both be the owner.
+    assert re.search(r"^own-tasks\.md ", layout[1], re.MULTILINE)
+    assert "Both parties may be `me`" in " ".join(schema.split())
+    for rule in (
+        "Both its parties are `me`",
+        # Where one lives, and what the file may hold.
+        "lives on that topic's page",
+        "a line of `own-tasks.md` at the wiki's root",
+        "exactly `# Own tasks`",
+        "no loop with another party",
+        "A wiki with no such task has no such file",
+        # The host keeps the file from growing, and the file is no second list.
+        "On a topic's page it stays for good",
+        "From `own-tasks.md` the host drops its line 30 days after the day it closed",
+        "not a list to work from",
+    ):
+        assert rule in said, rule
+    # Its examples are own tasks, open and closed, and the file's are under its title.
+    shown = [loop for loop in map(parse_loop, own_tasks[1].splitlines()) if loop is not None]
+    assert [(loop.owed_by, loop.owed_to, loop.is_open) for loop in shown] == [
+        ("me", "me", True),
+        ("me", "me", True),
+        ("me", "me", False),
+    ]
+    assert "```\n# Own tasks\n\n- [ ] me → me: " in own_tasks[1]
+    # A link by the file's name goes to the file, so no page takes it.
+    reserved = (
+        "No page is named `index`, `proposals`, `proposals-answered`, `retired`, or `own-tasks`"
+    )
+    assert reserved in " ".join(schema.split())
+
+
+def _pattern(to_find: str) -> tuple[re.Pattern[str], str]:
+    """The pattern the schema gives to find `to_find`, and where it says to look."""
+    row = re.search(
+        rf"^\| {re.escape(to_find)} \| `(.+)` \| `(.+)` \|$", WIKI_SCHEMA.read_text(), re.MULTILINE
+    )
+    assert row is not None, to_find
+    return re.compile(row[1]), row[2]
+
+
+def test_one_grep_finds_every_own_task_and_none_is_taken_for_what_the_owner_waits_on():
+    own = [
+        "- [ ] me → me: clean the gutters · promised 2026-12-05 [ep:obsidian_01]",
+        "- [x] me → me: rake the leaves · promised 2026-11-01 · due 2026-11-08 [ep:obsidian_01] "
+        "· closed 2026-11-08 [ep:obsidian_02]",
+    ]
+    owed_to_others = "- [ ] me → [[jordan-reyes]]: tell me → me: twice · promised 2026-12-05 [ep:a]"
+    waited_on = [
+        "- [ ] [[pinecrest-dental]] → me: X-rays by email · promised 2026-10-01 [ep:obsidian_01]",
+        "- [ ] [[ben-okafor|okie]] → me: the trailer · promised 2026-10-01 [ep:obsidian_01]",
+    ]
+
+    own_tasks, where = _pattern("every own task, open or closed")
+    waiting_on, _ = _pattern("what the owner is waiting on")
+
+    assert all(own_tasks.search(line) for line in own)
+    assert not any(own_tasks.search(line) for line in (owed_to_others, *waited_on))
+    # An own task is on its topic's page or in the root file: both are searched.
+    assert where == "people/ orgs/ topics/ own-tasks.md"
+    assert all(waiting_on.search(line) for line in waited_on)
+    assert not any(waiting_on.search(line) for line in (owed_to_others, *own))
+    # Every other loop pattern that an own task can match looks in the root file too.
+    for find in (
+        "what the owner has promised",
+        "every open loop, or every closed one",
+        "open loops with a given due date (overdue is due before now)",
+        "open loops with an estimated due date (never overdue)",
+        "open loops with no due date, given or estimated",
+    ):
+        assert _pattern(find)[1] == where, find
+
+
+def test_the_instructions_say_where_an_own_task_goes_and_who_may_write_its_file():
+    consolidation, dreaming = _section("Consolidation"), _section("Dreaming")
+
+    for rule in (
+        # Consolidation may write the file, and says what an own task is and where it goes.
+        "and `own-tasks.md`",
+        "An own task is a commitment of the owner's that involves nobody else",
+        "`me → me`, promised",
+        "on its topic's page when it is part of a matter that has one",
+        "otherwise in `own-tasks.md`",
+        # A task that names someone is a loop with them, as before.
+        "the loop is with them",
+        # A closed one stays, and the host clears it.
+        "the host drops it from `own-tasks.md` 30 days after it closed",
+    ):
+        assert rule in consolidation, rule
+    for rule in (
+        # Dreaming may write the file to settle a candidate, and claims it as it claims a page.
+        "`own-tasks.md` too",
+        "whose `pages` is `own-tasks.md`",
+        "name `own-tasks.md` among its `pages`",
+    ):
+        assert rule in dreaming, rule
+
+
+def test_the_instructions_hold_the_rules_for_checkbox_tasks_in_daily_notes():
+    observation, consolidation = _section("Observation"), _section("Consolidation")
+
+    # Observation says which of a note's tasks are done, so consolidation can act on it.
+    for rule in (
+        "`- [ ]` is one still to do, and `- [x]` is one done",
+        "Name each task in the note's observation and say which it is",
+        "a task ticked since",
+    ):
+        assert rule in observation, rule
+    for rule in (
+        # 1. An unticked checkbox task opens a loop, promised on the note's day.
+        "Each unticked one (`- [ ] call the plumber`) opens a loop, promised on the note's day",
+        # 2. With somebody it is a loop with them, as today; with nobody, an own task.
+        "One that involves somebody is a loop with them, on their page or its topic's",
+        "one that involves nobody is an own task",
+        # 3. A date in the task's line is its given due date, read against the note's day.
+        "A date written in the task's line is its due date, a date given, read against the "
+        "note's day",
+        '"by Friday"',
+        '"due 12/12"',
+        "Tasks plugin",
+        # 4. A box ticked in a later version closes its loop, citing that version.
+        "the box was ticked in a later version, and the tick closes the loop",
+        "that version's citation",
+        # 5. A box ticked in the note's first captured version opens none.
+        "When the note's first captured version already shows the box ticked",
+        "the task was never open",
+        # 6. A checklist that isn't a set of tasks opens none.
+        "A checklist that isn't a set of tasks opens no loop: a packing list",
+        # 7. A task that restates a loop the wiki holds adds its citation to that loop.
+        "A task that restates a loop the wiki already holds",
+        "opens no second loop: add the note's citation to that loop's",
+    ):
+        assert rule in consolidation, rule
+
+
+def test_the_instructions_say_how_to_judge_a_daily_notes_tasks():
+    dreaming = _section("Dreaming")
+
+    for rule in (
+        # What the candidate gives, and that its count is no judgment.
+        "A daily note's candidate names no page",
+        "`note` is the id of the episode that is the note's latest version",
+        "`earlier_versions`",
+        "The host counted the boxes and read none of them",
+        # Applied: the missing loops are opened as consolidation opens them, and claimed.
+        "open its loop as consolidation's step 4 opens one for a checkbox task",
+        "citing the `note`",
+        "Name every page you changed in the applied outcome, `own-tasks.md` included",
+        # Dismissed: the boxes aren't tasks, or their tasks need no loop.
+        "Dismiss it when no box is left that needs a loop",
+        "a packing list",
+        # Its loops go on pages its candidate doesn't name.
+        "a `note-tasks` candidate's loops",
+    ):
+        assert rule in dreaming, rule
 
 
 def test_rendering_refuses_a_target_that_already_has_files(tmp_path: Path):

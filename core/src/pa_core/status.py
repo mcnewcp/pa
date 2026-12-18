@@ -1,10 +1,11 @@
 """The status model: how current the PA is, in one file the assistant can read.
 
 The status file holds each source's watermark and expected cadence, the last attempt and
-failure of every job, and how many payloads each source has had quarantined. It never holds
-content: a failure is recorded as a reason written without subjects, names, addresses, or
-bodies. Each job updates its own part and writes the whole file atomically, under the data
-root's lock, so a reader always sees one whole status.
+failure of every job, how many payloads each source has had quarantined, how many items
+the action items page lists, and how many of the owner's check-offs wait for the librarian.
+It never holds content: a failure is recorded as a reason written without subjects, names,
+addresses, or bodies. Each job updates its own part and writes the whole file atomically,
+under the data root's lock, so a reader always sees one whole status.
 
 The assistant judges staleness itself, against its own "now", by the rule `Status.stale`
 keeps: a source is stale when its watermark is more than twice its cadence behind (a cycle's
@@ -81,6 +82,10 @@ class LibrarianRun(_Model):
     cost_usd: float | None = None
     warnings: int | None = None
     """How many lint warnings the run left."""
+    check_offs_unplaced: int | None = None
+    """How many check-offs of the run's batch it left unapplied: the owner's marks on the
+    action items page that it found no loop for, or could place among none of the loops
+    sharing their citations. None for a failed run, and for one that had nothing new."""
 
 
 class DreamingRun(_Model):
@@ -119,6 +124,53 @@ class WikiStatus(_Model):
     waiting on the owner for. None until a run first counts them."""
 
 
+class ActionItemCounts(_Model):
+    """How many open items the action items page lists: counts, never an item."""
+
+    near_term: int = 0
+    """The items overdue or due within the near-term boundary."""
+    mid_term: int = 0
+    long_term: int = 0
+    unsure: int = 0
+    """The items with no due date: neither a given date nor an estimate."""
+    overdue: int = 0
+    """How many of the near-term items are past the day they were given as due. An item is
+    never overdue by an estimate."""
+    given: int = 0
+    """The items with a given due date, in whichever group. With `estimated` and `unsure` it
+    counts every open item once."""
+    estimated: int = 0
+    """The items with an estimated due date and no given one, in whichever group."""
+
+
+class ViewStatus(_Model):
+    """The wiki view: the folder of the owner's vault the host publishes the wiki into."""
+
+    last_published: AwareDatetime | None = None
+    """When a publish last succeeded, whether or not it had anything to write. None until the
+    first, and while no view is named."""
+    last_failure: Failure | None = None
+    """The most recent failed publish, kept after later successes. A failed publish leaves the
+    view as it was, and the next capture cycle tries again."""
+    action_items: ActionItemCounts | None = None
+    """The open items on the action items page as last published. None until a publish first
+    counts them."""
+
+
+class CheckOffCounts(_Model):
+    """The owner's check-offs on the action items page: counts, never a mark or an item."""
+
+    waiting: int | None = None
+    """How many items held a check-off waiting for the librarian at the last publish: one
+    captured since the time the wiki is current through. None until a publish first counts
+    them."""
+    ignored: int | None = None
+    """How many lines of the page the check-off collector's last collection ignored: a tick on
+    a line whose id the host never published, a line typed on the page, text under no item.
+    The publish that follows puts the page back, so it counts what the owner's devices left
+    since the last cycle. None until the collector first runs."""
+
+
 class NightlyStatus(_Model):
     running_since: AwareDatetime | None = None
     """When the nightly job now running started, or None when none is. While it runs it holds
@@ -142,6 +194,8 @@ class Status(_Model):
     """Each collected source's status, saved under its name (`gmail`, `obsidian`, ...)."""
     ingest: JobStatus = JobStatus()
     wiki: WikiStatus = WikiStatus()
+    view: ViewStatus = ViewStatus()
+    check_offs: CheckOffCounts = CheckOffCounts()
     backup: JobStatus = JobStatus()
     nightly: NightlyStatus = NightlyStatus()
     assistant_login: AssistantLogin | None = None

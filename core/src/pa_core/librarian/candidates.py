@@ -8,7 +8,7 @@ what is flagged, in what order it is offered, how much of it, or what each is ca
 memory or left over the cap.
 
 A candidate is a question, not a finding: dreaming decides whether it is a problem. It is
-one of two things:
+one of three things:
 
 - **A lint warning**: an orphan page, a loop past due or open too long, a duplicate candidate,
   an engaged slug that reached the page threshold without a page, or a "needs lookup" marker.
@@ -19,7 +19,16 @@ one of two things:
     or dormant topic, an inactive person or organization) while one of its loops is open;
   - a quiet page: an active one that no observation has linked for a long time;
   - an unengaged page: a person's or an organization's that the owner has never had a hand in
-    (`pa_core.librarian.engagement`), which dreaming may retire.
+    (`pa_core.librarian.engagement`), which dreaming may retire;
+  - a loop nothing places in time (`_unplaced_loops`): an open loop whose estimated due date
+    has passed, which is never past due by it, and an undated one, with neither a due date
+    nor an estimate. Dreaming estimates an undated loop or leaves it, and never proposes it.
+- **Something the wiki lacks**, found by measuring it against L0:
+  - a daily note's tasks: a daily note whose latest version has more unticked checkboxes than
+    the wiki has loops citing the note, in any version (`_note_tasks`). The owner writes a
+    task as a checkbox, and each is a loop, so a box too many may be a task the librarian
+    missed. The host counts the boxes (`pa_core.librarian.metadata`) and reads none of them:
+    the candidate names the note by its episode, and holds none of its text.
 
 They are offered in a fixed order of kinds (`ORDER`), which matters because a run is offered
 only so many (`CANDIDATE_CAP`, unless configured) and the rest wait for the next run:
@@ -33,6 +42,18 @@ only so many (`CANDIDATE_CAP`, unless configured) and the rest wait for the next
    judged before it, and leaving one for the next run costs only the index's order.
 5. Unengaged pages. Whether one may be retired depends on its loops and on whether it is
    another page's duplicate, all judged before it.
+6. Loops nothing places in time, after every kind that can close a loop: all those above.
+   Leaving one for the next run costs only its place on the owner's action items page, so
+   the backlog of them takes what the cap leaves. A passed estimate comes first, since
+   looking at it again may close its loop, and then the undated loops.
+7. A daily note's tasks, last. Settling one only opens loops, which the next run can place,
+   so the backlog of notes takes what the cap leaves too, and never keeps a run from what
+   is wrong with the wiki as it stands.
+
+A loop is one candidate in a run (`_one_per_loop`). One that is open longer than the loop age
+and that nothing places in time is flagged twice, and offered as aging: whether it is settled
+is asked before when it is due. It is offered to be placed once the first question is held
+back.
 
 Days after the run's own date never count. Day logs exist for them wherever a calendar event
 is booked ahead, and what hasn't happened yet has left no page behind.
@@ -40,7 +61,9 @@ is booked ahead, and what hasn't happened yet has left no page behind.
 Dreaming remembers what it has judged, so each run is spent on what's new. The memory is the
 dreaming runs' own commits (`DreamingHistory`, which `pa_core.librarian.dreaming` reads back
 from the wiki's history), and a candidate is the same one from run to run by its identity:
-its kind, its pages, and for a loop the episodes its line cites. Two things hold one back:
+its kind, its pages, and for a loop the episodes its line cites; a daily note's is its kind
+and its latest version's episode, so a note the owner has changed since is a new candidate.
+Two things hold one back:
 
 - **It was dismissed**, until one of its pages changes or `DISMISSAL_DAYS` pass. Not when it
   was dismissed only because the run had no proposal left to give it: it deserved a question,
@@ -55,7 +78,7 @@ together.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from enum import StrEnum
@@ -64,16 +87,19 @@ from pathlib import Path
 from pa_core.librarian.engagement import engaged_days
 from pa_core.librarian.kinds import CandidateKind
 from pa_core.librarian.lint import Finding, Thresholds, lint
-from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.metadata import DailyNote, L0Metadata
 from pa_core.librarian.wiki import (
     DAYS,
     ORGANIZATION,
+    OWN_TASKS,
     PAGE_FOLDERS,
     PERSON,
+    LoopLine,
     Page,
     citations,
     linked_days,
     links,
+    loop_lines,
     open_proposals,
     pages,
 )
@@ -89,10 +115,12 @@ class Candidate:
     kind: CandidateKind
     pages: tuple[str, ...]
     """The pages it's about, relative to the wiki: both pages of a duplicate, a page whose
-    status disagrees with its loops and then every other page holding one of them, and none
-    for a slug without a page."""
+    status disagrees with its loops and then every other page holding one of them, the
+    own-tasks file for a loop in it, and none for a slug without a page or for a daily
+    note."""
     path: str
-    """The file it is flagged in, relative to the wiki: one of `pages`, or a day log."""
+    """The file it is flagged in, relative to the wiki: one of `pages`, or a day log. For a
+    daily note, its day's log, where its observation is if it has one."""
     message: str
     """What was flagged, as lint words it, or as this module does."""
     line: int | None = None
@@ -105,23 +133,33 @@ class Candidate:
     day_logs: tuple[str, ...] = ()
     """For a stale page, the day logs that link it since its last update, relative to the
     wiki, oldest first."""
+    note: str | None = None
+    """For a daily note, the episode of its latest version: which note it is, and all of the
+    note a candidate holds."""
+    earlier_versions: tuple[str, ...] = ()
+    """For a daily note, the episodes of the versions its latest supersedes, oldest first: a
+    loop opened from one of them cites it still."""
 
     @property
     def subject(self) -> str:
-        """What it's about, in a line: its pages (with a loop's episodes), or its slug, or the
-        file it's in."""
+        """What it's about, in a line: its pages (with a loop's episodes), or its note's
+        episode, or its slug, or the file it's in."""
         if self.pages:
             cited = "".join(f" [ep:{episode}]" for episode in self.episodes)
             return ", ".join(self.pages) + cited
+        if self.note:
+            return f"[ep:{self.note}]"
         return f"[[{self.slug}]]" if self.slug else self.path
 
     @property
     def identity(self) -> Identity:
         """Which candidate it is, from run to run: its kind, its pages, and for a loop the
-        episodes its line cites (or its slug, or its file). Its id is only its place in one
-        run."""
+        episodes its line cites (or its note's latest version, or its slug, or its file). Its
+        id is only its place in one run."""
         if self.pages:
             return Identity(str(self.kind), frozenset(self.pages), frozenset(self.episodes))
+        if self.note:
+            return Identity(str(self.kind), episodes=frozenset({self.note}))
         if self.slug:
             return Identity(str(self.kind), slug=self.slug)
         return Identity(str(self.kind), file=self.path)
@@ -143,6 +181,10 @@ class Candidate:
             listed["slug"] = self.slug
         if self.day_logs:
             listed["day_logs"] = list(self.day_logs)
+        if self.note is not None:
+            listed["note"] = self.note
+        if self.earlier_versions:
+            listed["earlier_versions"] = list(self.earlier_versions)
         return listed
 
 
@@ -159,7 +201,8 @@ class Identity:
     pages: frozenset[str] = frozenset()
     """The pages it is about, relative to the wiki."""
     episodes: frozenset[str] = frozenset()
-    """For a loop, the episodes its line cites as opening it."""
+    """For a loop, the episodes its line cites as opening it. For a daily note, which is
+    about no page, the episode of its latest version."""
     slug: str | None = None
     """For a slug without a page, the slug."""
     file: str | None = None
@@ -168,10 +211,13 @@ class Identity:
     @classmethod
     def parse(cls, kind: str, subject: str) -> Identity:
         """The identity of the candidate a dreaming commit lists with `kind` and `subject`: the
-        subject's parts, which are its pages and a loop's citations, or its slug as a link, or
-        its file. No part holds a space or a comma."""
+        subject's parts, which are its pages (the own-tasks file among them, for a loop in
+        it) and a loop's citations, or its slug as a link, or a daily note's citation alone,
+        or its file. No part holds a space or a comma."""
         parts = subject.replace(",", " ").split()
-        found = {part for part in parts if part.partition("/")[0] in PAGE_FOLDERS}
+        found = {
+            part for part in parts if part.partition("/")[0] in PAGE_FOLDERS or part == OWN_TASKS
+        }
         cited = {episode for part in parts for episode in citations(part)}
         linked = [slug for part in parts for slug in links(part)]
         rest = [part for part in parts if part not in found and not citations(part)]
@@ -179,6 +225,8 @@ class Identity:
             return cls(kind, frozenset(found), frozenset(cited))
         if linked:
             return cls(kind, slug=linked[0])
+        if cited:
+            return cls(kind, episodes=frozenset(cited))
         return cls(kind, file=" ".join(rest) or None)
 
 
@@ -273,13 +321,15 @@ def candidates(
 
     A candidate that `history` shows an earlier run dismissed is held back until one of its
     pages changes or `DISMISSAL_DAYS` pass, and one an earlier run proposed, while that
-    proposal is open in the wiki.
+    proposal is open in the wiki. A loop flagged under two kinds is one candidate, of the
+    first kind that isn't held back (`_one_per_loop`); the other is in no part of the `Offer`.
 
     The ids follow from the wiki and the history alone, so the same wiki on the same day
     offers the same candidates under the same ids.
     """
     report = lint(tree, l0=l0, owner=owner, thresholds=thresholds)
     found = pages(tree)
+    loops = loop_lines(tree, found)
     linked = _linked_days(tree, thresholds.today)
     flagged = [
         *_stale(found, linked, thresholds),
@@ -287,11 +337,13 @@ def candidates(
         *(_of_warning(warning) for warning in report.warnings),
         *_quiet(found, linked, thresholds),
         *_unengaged(found, report.engaged_days),
+        *_unplaced_loops(loops, thresholds.today),
+        *_note_tasks(l0.daily_notes, loops),
     ]
     held = _held_back(history, {proposal.id for proposal in open_proposals(tree)})
     # The sort is stable: within a row of `ORDER`, candidates stay as they were found.
     flagged.sort(key=lambda candidate: _RANK[candidate.kind])
-    free = [candidate for candidate in flagged if candidate.identity not in held]
+    free = _one_per_loop(candidate for candidate in flagged if candidate.identity not in held)
     return Offer(
         offered=tuple(
             replace(candidate, id=f"c{number:02d}")
@@ -332,10 +384,41 @@ ORDER: tuple[tuple[CandidateKind, ...], ...] = (
     (CandidateKind.NEEDS_LOOKUP,),
     (CandidateKind.QUIET,),
     (CandidateKind.UNENGAGED,),
+    (CandidateKind.LOOP_ESTIMATE_PASSED,),
+    (CandidateKind.LOOP_UNDATED,),
+    (CandidateKind.NOTE_TASKS,),
 )
 """The fixed order the kinds are offered in, one row per place: what a capped run reaches
 first. The module's docstring gives the reasons. A new kind is a row here."""
 _RANK = {kind: rank for rank, row in enumerate(ORDER) for kind in row}
+_LOOP_KINDS = (
+    CandidateKind.LOOP_PAST_DUE,
+    CandidateKind.LOOP_AGING,
+    CandidateKind.LOOP_ESTIMATE_PASSED,
+    CandidateKind.LOOP_UNDATED,
+)
+"""The kinds that are about one loop line, which each give as their `path` and `line`."""
+
+
+def _one_per_loop(free: Iterable[Candidate]) -> list[Candidate]:
+    """`free`, the candidates history doesn't hold back, in the order offered, less each one
+    about a loop line that an earlier one is about: a loop is one candidate in a run.
+
+    A loop open longer than the loop age that nothing places in time is flagged twice, as
+    aging and as undated or with a passed estimate. Whether it is settled is asked first, so
+    a loop about to be closed isn't dated. The second question is flagged once the first is
+    held back: the run after it was dismissed as still owed, or proposed.
+    """
+    seen: set[tuple[str, int | None]] = set()
+    once: list[Candidate] = []
+    for candidate in free:
+        line = (candidate.path, candidate.line)
+        if candidate.kind in _LOOP_KINDS:
+            if line in seen:
+                continue
+            seen.add(line)
+        once.append(candidate)
+    return once
 
 
 def _held_back(history: DreamingHistory, open_ids: Collection[str]) -> set[Identity]:
@@ -350,9 +433,9 @@ def _held_back(history: DreamingHistory, open_ids: Collection[str]) -> set[Ident
     A dismissed candidate is held back for `DISMISSAL_DAYS`, or until one of its pages
     changes: until a page's content differs from what the run that dismissed it committed,
     whoever changed it (a librarian run, a later dreaming run, the host rewriting a link in it,
-    the owner by hand). A candidate about no page (a slug without one, a marker in a day log)
-    waits out the days. A candidate dismissed for lack of room (`no_room`) isn't held back
-    at all.
+    the owner by hand). A candidate about no page (a slug without one, a marker in a day log,
+    a daily note) waits out the days. A candidate dismissed for lack of room (`no_room`) isn't
+    held back at all.
     """
     held: set[Identity] = set()
     judged: set[Identity] = set()
@@ -493,5 +576,59 @@ def _unengaged(pages: Sequence[Page], engaged: Collection[str]) -> Iterator[Cand
             )
 
 
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+def _unplaced_loops(loops: Iterable[LoopLine], today: date) -> Iterator[Candidate]:
+    """An open loop among `loops`, the wiki's, that nothing places in time on `today`: one
+    with neither a due date nor an estimate, and one whose estimate has passed. A loop with a
+    date someone gave is neither: once that day passes it is past due, which is lint's
+    warning."""
+    for held in loops:
+        path, number, loop = held.path, held.number, held.loop
+        if not loop.is_open or loop.due is not None:
+            continue
+        if loop.estimate is None:
+            kind = CandidateKind.LOOP_UNDATED
+            message = "an undated loop: it has neither a due date nor an estimate"
+        elif loop.estimate < today:
+            kind = CandidateKind.LOOP_ESTIMATE_PASSED
+            passed = _count((today - loop.estimate).days, "day")
+            message = f"a loop whose estimate has passed: due ~{loop.estimate}, {passed} ago"
+        else:
+            continue
+        yield Candidate(
+            id=_UNNUMBERED,
+            kind=kind,
+            pages=(path,),
+            path=path,
+            message=message,
+            line=number,
+            episodes=loop.citations,
+        )
+
+
+def _note_tasks(notes: Sequence[DailyNote], loops: Sequence[LoopLine]) -> Iterator[Candidate]:
+    """A daily note whose latest version has more unticked checkboxes than `loops`, the
+    wiki's, cite the note: a task written there may have no loop.
+
+    A loop cites the note when one of the episodes that opened it is a version of the note,
+    the latest or an earlier one: a loop opened from the note as it first was is the same
+    task's loop after the owner edits the note. Closed loops count, since a task can be done
+    while its box stays unticked. The episode that closed a loop doesn't make it the note's.
+    """
+    for note in notes:
+        citing = sum(1 for held in loops if not set(held.loop.citations).isdisjoint(note.versions))
+        if note.unticked > citing:
+            yield Candidate(
+                id=_UNNUMBERED,
+                kind=CandidateKind.NOTE_TASKS,
+                pages=(),
+                path=f"{DAYS}/{note.day.isoformat()}.md",
+                message="a daily note with more unticked checkboxes than loops citing it: "
+                f"{_count(note.unticked, 'unticked checkbox', 'es')} in its latest version, "
+                f"and {_count(citing, 'loop')} citing the note",
+                note=note.latest,
+                earlier_versions=note.versions[:-1],
+            )
+
+
+def _count(number: int, noun: str, plural: str = "s") -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}{plural}"

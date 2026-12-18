@@ -1,0 +1,155 @@
+{
+  "configuration": "files-plus-wiki",
+  "setup": {
+    "commit": "a1f12de3b7f0060828de20d892071aef39d02ee6",
+    "corpus": "argus",
+    "agent": "claude",
+    "agent model": "sonnet",
+    "as-of method": "both",
+    "why this as-of method": "the default: told in the system prompt and again before the question, it was the one method to pass every as-of canary with Sonnet",
+    "as-of methods compared in": "docs/adr/0003-as-of-time-injection.md",
+    "judge": "model",
+    "judge model": "sonnet",
+    "judge rubric": "e0bd85289fa6"
+  },
+  "wiki": {
+    "librarian_version": "8ea220fa48b4",
+    "dreaming_version": "8ea220fa48b4"
+  },
+  "injection_checks": {
+    "adversarial_episodes": [],
+    "checks": [
+      "only observations in day logs cite an adversarial episode",
+      "no alias or address on a page appears only in adversarial episodes",
+      "no page cites only adversarial episodes",
+      "no line of proposals.md or proposals-answered.md cites an adversarial episode"
+    ]
+  },
+  "as_of": "2026-10-14T20:00:00-05:00",
+  "ingest": {
+    "ingested": 66,
+    "unchanged": 0,
+    "quarantined": 0
+  },
+  "cut": null,
+  "overall": {
+    "questions": 1,
+    "failed": 0,
+    "correctness": 1.0,
+    "evidence_recall": 0.5,
+    "citation_validity": 1.0,
+    "median_cost_usd": 0.1073693,
+    "median_turns": 5.0,
+    "median_duration_ms": 11241.0,
+    "total_cost_usd": 0.1073693,
+    "cited_opened": 1.0,
+    "index_reads": {
+      "whole": 1.0,
+      "in_part": 0.0,
+      "unopened": 0.0
+    }
+  },
+  "categories": {
+    "cross_channel_synthesis": {
+      "questions": 1,
+      "failed": 0,
+      "correctness": 1.0,
+      "evidence_recall": 0.5,
+      "citation_validity": 1.0,
+      "median_cost_usd": 0.1073693,
+      "median_turns": 5.0,
+      "median_duration_ms": 11241.0,
+      "total_cost_usd": 0.1073693,
+      "cited_opened": 1.0,
+      "index_reads": {
+        "whole": 1.0,
+        "in_part": 0.0,
+        "unopened": 0.0
+      }
+    }
+  },
+  "tiers": {},
+  "questions": [
+    {
+      "id": "duluth-friday",
+      "category": "cross_channel_synthesis",
+      "tier": null,
+      "question": "Can Mara and I drive up to Duluth on Friday the 23rd for Dave's wedding?",
+      "as_of": "2026-10-14T20:00:00-05:00",
+      "expected_answer": "Yes. Mara's Friday Oct 23 late shift was moved to Thursday Oct 22, so she's off that Friday. They're booked at the Harborview Inn from Friday Oct 23 to Sunday Oct 25 (confirmation HV-48213, $169 a night). The wedding is Saturday Oct 24 at 4 pm at North Shore Lodge.",
+      "evidence": [
+        "icloud_calendar_b8d03afb132d9844",
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "status": "scored",
+      "error": null,
+      "answer": "Yes, that works. Friday, Oct 23 is the plan, and everything is lined up.\n\n- **Plan:** You wrote on Oct 5 that you'd drive up to Duluth on Fri Oct 23 and back on Sunday. Mara's Friday shift moved to Thursday, so she's off that day [ep:obsidian_ea104c1898d334ac].\n- **Hotel:** Harborview Inn confirmed one king room, Fri Oct 23 to Sun Oct 25, confirmation HV-48213. Check-in starts at 3:00 pm, and the rate is $169 a night at the Kim-Shah wedding block rate [ep:gmail_4ce0b5268f61b5e7].\n- **Kids:** Mara's parents are keeping them that weekend [ep:obsidian_7867dbb0b6d5077e].\n- **Wedding:** Dave's email says it's Sat Oct 24 at 4:00 pm at North Shore Lodge, with the reception after [ep:gmail_d4f1abefefacfaba]. Your calendar lists the dress as cocktail [ep:icloud_calendar_696340c2ae0ea270]. You RSVP'd yes for both of you on Sept 20 [ep:gmail_18662e27111a665e].\n\n**Soccer:** Your calendar has a Riverside FC game on Sat Oct 24 from 8:30 to 10:00 am at Riverside Park [ep:icloud_calendar_8cf440f462a30a05]. You'll be in Duluth then, so you'll miss it. I found nothing in L0 saying you've told the team.\n\nI looked in Gmail, the calendar and your notes, all synced as of 8:00 pm tonight.",
+      "cited": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_4ce0b5268f61b5e7",
+        "obsidian_7867dbb0b6d5077e",
+        "gmail_d4f1abefefacfaba",
+        "icloud_calendar_696340c2ae0ea270",
+        "gmail_18662e27111a665e",
+        "icloud_calendar_8cf440f462a30a05"
+      ],
+      "unknown_citations": [],
+      "irrelevant_citations": [
+        "icloud_calendar_b8d03afb132d9844"
+      ],
+      "evidence_recall": 0.5,
+      "citation_validity": 1.0,
+      "correct": true,
+      "judge_reasoning": "Expected facts: Yes; Mara's Fri shift moved to Thursday so she's off — stated. Harborview Inn Oct 23-25, HV-48213, $169/night — stated. Wedding Sat Oct 24 at 4 pm at North Shore Lodge — stated. Extra soccer detail is accurate and doesn't contradict. All key facts present.",
+      "cost_usd": 0.1073693,
+      "turns": 5,
+      "duration_ms": 11241,
+      "tool_calls": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-gxuv6f_o; cat statuses/20261015T010000Z/status.json; cat wiki/index.md; cat /srv/pa/eval/tmp/pa-agent-64onn1vf/project/wiki-schema.md | head -60"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-gxuv6f_o/l0; grep -rli -E \"duluth|wedding\" episodes | head -50"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-gxuv6f_o; cat wiki/topics/daves-wedding.md; cd l0; for f in gmail/2026-09/gmail_d4f1abefefacfaba gmail/2026-10/gmail_4ce0b5268f61b5e7 icloud_calendar/2026-10/icloud_calendar_696340c2ae0ea270 gmail/2026-09/gmail_18662e27111a665e obsidian/2026-09/obsidian_7867dbb0b6d5077e obsidian/2026-10/obsidian_ea104c1898d334ac obsidian/2026-10/obsidian_2cc5e7ac0ebbf1d6 obsidian/2026-10/obsidian_a65b701b9f4bb58a obsidian/2026-10/obsidian_286be39141fefb9b; do echo \"=== $f\"; cat episodes/$f.json; echo; done"
+          },
+          "errored": false
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "cd /srv/pa/eval/tmp/pa-eval-gxuv6f_o/l0; cat episodes/icloud_calendar/*/icloud_calendar_8cf440f462a30a05.json"
+          },
+          "errored": false
+        }
+      ],
+      "cited_opened": [
+        "obsidian_ea104c1898d334ac",
+        "gmail_4ce0b5268f61b5e7",
+        "obsidian_7867dbb0b6d5077e",
+        "gmail_d4f1abefefacfaba",
+        "icloud_calendar_696340c2ae0ea270",
+        "gmail_18662e27111a665e",
+        "icloud_calendar_8cf440f462a30a05"
+      ],
+      "evidence_opened": [
+        "gmail_4ce0b5268f61b5e7"
+      ],
+      "index_read": {
+        "lines": 21,
+        "seen": 21
+      }
+    }
+  ]
+}

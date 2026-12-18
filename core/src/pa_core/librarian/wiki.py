@@ -3,8 +3,8 @@
 The wiki is `index.md`, four folders of Markdown, `days/` (day logs, `YYYY-MM-DD.md`) and
 `people/`, `orgs/` and `topics/` (pages, `<slug>.md`), and the root files: `proposals.md`, what
 the librarian asks the owner, `proposals-answered.md`, what the owner has answered (spec #182),
-and `retired.md`, the slugs whose pages dreaming cleared (spec #140). Nothing else may exist in
-it.
+`retired.md`, the slugs whose pages dreaming cleared (spec #140), and `own-tasks.md`, the
+owner's own tasks that belong to no topic (spec #183). Nothing else may exist in it.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -32,12 +32,19 @@ writes it (`file_proposals`); no session does."""
 RETIRED = "retired.md"
 """The retired slugs: each slug whose page dreaming cleared, with the day it was retired. The
 host writes it; no session does."""
+OWN_TASKS = "own-tasks.md"
+"""The own-tasks file: the loops the owner owes themselves that belong to no topic's page.
+Sessions write it, and the host drops a closed line from it once it has been closed long enough
+(`drop_closed_own_tasks`)."""
 PROPOSALS_FILES = (PROPOSALS, ANSWERED_PROPOSALS)
 """The two proposals files: a proposal is in one of them, open or answered."""
-ROOT_FILES = (*PROPOSALS_FILES, RETIRED)
+ROOT_FILES = (*PROPOSALS_FILES, RETIRED, OWN_TASKS)
 """The files at the wiki's top level beside the index, each with a line format of its own."""
 DAYS = "days"
 """The folder of day logs."""
+ACTION_ITEMS = "action-items.md"
+"""The action items page: a file of the wiki view, which the host generates at the root of the
+view's folder (`pa_core.action_items`), and never a file of the wiki. No page takes its name."""
 
 CURRENT_STATE, DECISIONS, OPEN_LOOPS, NOTES = "Current state", "Decisions", "Open loops", "Notes"
 """The sections a page can have (`## <name>`). Current state and Notes are free-form."""
@@ -213,9 +220,13 @@ _SUPERSEDED_DECISION = re.compile(
 )
 _LOOP = re.compile(
     rf"- \[(?P<mark>[ x])\] (?P<by>{_PARTY}) → (?P<to>{_PARTY}): (?P<what>\S.*?) · "
-    rf"(?P<kind>asked|promised) (?P<opened>{_DATE})(?: · due (?P<due>{_DATE}))? "
+    rf"(?P<kind>asked|promised) (?P<opened>{_DATE})"
+    rf"(?: · due (?P<due>{_DATE})| · due ~(?P<estimate>{_DATE}))? "
     rf"(?P<citations>{_CITES})(?: · closed (?P<closed>{_DATE}) (?P<closing>{_CITES}))?"
 )
+_MISPLACED_ESTIMATE = " · due ~"
+"""An estimate anywhere but after the day a loop opened would read as part of what is owed,
+and its loop as undated."""
 
 DECISION_FORMAT = (
     "- YYYY-MM-DD · <subject>: <proposed|decided|rejected> <choice> (<who>) [ep:<id>], "
@@ -223,8 +234,8 @@ DECISION_FORMAT = (
     "YYYY-MM-DD by <choice> [ep:<id>]"
 )
 LOOP_FORMAT = (
-    "- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD] "
-    "[ep:<id>], closed as - [x] <the same> · closed YYYY-MM-DD [ep:<id>]"
+    "- [ ] <owed by> → <owed to>: <what> · <asked|promised> YYYY-MM-DD[ · due YYYY-MM-DD | "
+    "· due ~YYYY-MM-DD] [ep:<id>], closed as - [x] <the same> · closed YYYY-MM-DD [ep:<id>]"
 )
 
 
@@ -272,13 +283,29 @@ class Loop:
     """asked (the party owed asked) or promised (the party owing promised)."""
     opened: date
     due: date | None
+    """The day it is due, when one was given: a date someone gave, or one that follows from
+    what was said. A loop is overdue by this day alone."""
     citations: tuple[str, ...]
     """The episodes that opened it."""
     closed: Closure | None = None
+    estimate: date | None = None
+    """Its estimated due date, when no date was given (`due ~`): the librarian's reading of
+    when the thing will need doing. A loop has a given date, an estimate, or neither."""
 
     @property
     def is_open(self) -> bool:
         return self.closed is None
+
+    @property
+    def placed_by(self) -> date | None:
+        """The day the loop is placed in time by: the day it was given as due, or else its
+        estimate. None for a loop with neither."""
+        return self.due or self.estimate
+
+    def is_overdue_on(self, day: date) -> bool:
+        """Whether the day the loop was given as due has passed by `day`. Nothing is overdue
+        by an estimate."""
+        return self.due is not None and self.due < day
 
 
 def parse_decision(line: str) -> Decision | None:
@@ -309,14 +336,20 @@ def parse_decision(line: str) -> Decision | None:
 
 def parse_loop(line: str) -> Loop | None:
     """The loop `line` holds, or None if it isn't one in the schema's format. A closed loop
-    (`- [x]`) must say when it closed and cite what closed it; an open one must not."""
+    (`- [x]`) must say when it closed and cite what closed it; an open one must not. A loop
+    has one due date at most, given (`due`) or estimated (`due ~`)."""
     match = _LOOP.fullmatch(line)
     if match is None or (match["mark"] == "x") != (match["closed"] is not None):
         return None
     opened = _date(match["opened"])
     due = _date(match["due"]) if match["due"] else None
+    estimate = _date(match["estimate"]) if match["estimate"] else None
     closed_on = _date(match["closed"]) if match["closed"] else None
-    if opened is None or (match["due"] and due is None) or (match["closed"] and not closed_on):
+    if opened is None or (match["closed"] and not closed_on):
+        return None
+    if (match["due"] and due is None) or (match["estimate"] and estimate is None):
+        return None
+    if _MISPLACED_ESTIMATE in match["what"]:
         return None
     closure = Closure(closed_on, tuple(citations(match["closing"]))) if closed_on else None
     return Loop(
@@ -328,6 +361,7 @@ def parse_loop(line: str) -> Loop | None:
         due=due,
         citations=tuple(citations(match["citations"])),
         closed=closure,
+        estimate=estimate,
     )
 
 
@@ -568,6 +602,59 @@ def pages(tree: Path) -> list[Page]:
             except PageFormatError:
                 continue
     return found
+
+
+@dataclass(frozen=True)
+class WikiLoop:
+    """A loop, and the file of the wiki whose line it is."""
+
+    path: str
+    """The file's path in the wiki, such as `topics/pergola-build.md`."""
+    loop: Loop
+
+
+@dataclass(frozen=True)
+class LoopLine:
+    """A well-formed loop line of the wiki, as written, with where it is and the loop it
+    holds."""
+
+    path: str
+    """The file's path in the wiki, such as `topics/pergola-build.md`, or `own-tasks.md`."""
+    number: int
+    """The line's number, counting from the file's top."""
+    line: str
+    loop: Loop
+
+    @property
+    def found(self) -> WikiLoop:
+        return WikiLoop(self.path, self.loop)
+
+
+def loop_lines(
+    tree: Path, on: Sequence[Page] | None = None, *, strict: bool = False
+) -> list[LoopLine]:
+    """Every well-formed loop line in the wiki at `tree`, open and closed: each page's Open
+    loops section, by folder, then slug, in the page's order, then the own-tasks file's lines,
+    in its order. `on` is the wiki's pages, for a caller that has read them already. The
+    own-tasks file is read as `root_lines` reads it, `strict` or not."""
+    held: list[tuple[str, Iterable[tuple[int, str]]]] = []
+    for page in pages(tree) if on is None else on:
+        section = page.section(OPEN_LOOPS)
+        held.append((page.path, section.lines if section else ()))
+    own_tasks = root_lines(tree, OWN_TASKS, strict=strict) or ()
+    held.append((OWN_TASKS, enumerate(own_tasks, start=1)))
+    return [
+        LoopLine(path, number, line, loop)
+        for path, lines in held
+        for number, line in lines
+        if (loop := parse_loop(line)) is not None
+    ]
+
+
+def read_loops(tree: Path) -> list[WikiLoop]:
+    """Every well-formed loop line in the wiki at `tree`, open and closed, as `loop_lines`
+    finds them."""
+    return [line.found for line in loop_lines(tree)]
 
 
 # Proposals
@@ -858,3 +945,44 @@ def read_retired(tree: Path) -> dict[str, date]:
         if retirement is not None:
             retired.setdefault(retirement.slug, retirement.day)
     return retired
+
+
+# Own tasks
+
+OWN_TASKS_TITLE = "# Own tasks"
+"""The one line `own-tasks.md` may hold before its loop lines."""
+OWN_TASK_KEPT_DAYS = 30
+"""How long a closed own task stays in `own-tasks.md` after the day it closed."""
+
+
+def is_own_task(loop: Loop) -> bool:
+    """Whether `loop` is an own task: owed by the owner to themselves, `me → me`."""
+    return loop.owed_by == OWNER and loop.owed_to == OWNER
+
+
+def drop_closed_own_tasks(tree: Path, *, today: date) -> None:
+    """Drops from `own-tasks.md` of the wiki at `tree` each own task that closed
+    `OWN_TASK_KEPT_DAYS` days before `today` or longer ago, as the host does in every
+    librarian run, so the file doesn't grow with everything the owner ever finished. The day
+    logs and git keep what is dropped.
+
+    It drops only those lines. Every other line stays as it is, in its place: the title, an
+    open task however old, and a line that has no place there, for lint to fail. The file
+    stays when no task is left in it, and a file that isn't in the wiki's layout (a symbolic
+    link, a directory, text that isn't UTF-8) is left for lint. A file with nothing to drop
+    isn't written.
+    """
+    lines = root_lines(tree, OWN_TASKS, strict=True)
+    if lines is None:
+        return
+    kept = [line for line in lines if not _closed_long_ago(line, today)]
+    if len(kept) != len(lines):
+        (tree / OWN_TASKS).write_text(_spaced(kept), encoding="utf-8")
+
+
+def _closed_long_ago(line: str, today: date) -> bool:
+    """Whether `line` holds an own task that closed long enough before `today` to be dropped."""
+    loop = parse_loop(line)
+    if loop is None or loop.closed is None or not is_own_task(loop):
+        return False
+    return (today - loop.closed.day).days >= OWN_TASK_KEPT_DAYS

@@ -21,9 +21,14 @@ For each question:
    candidate for the answer, whatever words the question uses. When they ask what they have
    promised, do the same with its pattern for "what the owner has promised". These are loops
    with other people: what the librarian asks of the owner is a proposal, below.
-3. Widen your searches of L0 with what the pages you read give you: every alias, email
+3. When the owner asks what is on their plate or what they have to do ("what's on my
+   plate?"), grep with the open-loop pattern `wiki-schema.md` gives for "every open loop, or
+   every closed one", in every place it names, before you search L0, and weigh every loop the
+   owner owes: each whose first party is `me`. Own tasks count among them. An own task is something the owner means to do that involves nobody else, written
+   `me → me`: the wiki keeps it on its topic's page, or else in `own-tasks.md` at its root.
+4. Widen your searches of L0 with what the pages you read give you: every alias, email
    address and mail domain on them, beside the names in the question.
-4. Then open the episodes the pages cite and the ones your searches find, and answer from
+5. Then open the episodes the pages cite and the ones your searches find, and answer from
    them. Cite only `[ep:<episode_id>]` episodes you opened, never a page, a day log or a
    proposal.
 
@@ -35,6 +40,46 @@ When the owner corrects something you said or the wiki says, restate the correct
 sentence (for example "Noted: JR is Jordan Reyes."), and say that the wiki will show it after
 the next librarian run. This chat is captured into L0, and the librarian applies the owner's
 corrections from it.
+
+A loop line says when its loop is due in one of two ways, and your answer keeps them apart:
+
+- **A given date** (`due`) is one someone gave, or one that follows from what was said. A
+  loop is overdue once its given date has passed.
+- **An estimated due date** (`due ~`) is the librarian's reading of when the thing will need
+  doing, written when nobody gave a date, so no episode states it. Say "around" that day
+  ("around Dec 12"), and never call a loop overdue by it: once the day has passed, the loop
+  is still open, and no deadline was missed.
+- **A loop with neither** is one the episodes gave nothing to place by: say it has no date.
+
+The owner reads the wiki's open loops as one list, their action items page, which the PA
+publishes to their devices from the loop lines. It groups them by when they are due: near
+term (overdue, or due within about a week), mid term (within about two months), long term
+(later than that) and unsure (no date). The owner ticks an item's box when the thing is done,
+and may write a note under it. Each such mark is a check-off: an episode in L0, of the source
+`action_items` and the `kind` `check_off`, that the owner authored.
+
+- **A check-off names its loop by reference**, and holds none of its text. Its `body` says
+  whether the owner ticked the item, then the loop's page in the wiki, its parties and the
+  episodes that opened it, then the owner's note. Find the loop on that page by those
+  episodes.
+- **A ticked check-off is the owner saying the thing is done**, whoever owed it, and its note
+  is the owner's word, like their turn in a chat. Cite the check-off for either. The
+  librarian closes the loop on its next run, so until then a page still shows it open.
+- **A later mark on the same item is a new check-off**, with the same `thread_ref`. The one
+  that happened last says where the item stands: ticked, or not ticked again.
+- **When the owner says when something is due**, as a date ("the gutters need doing before
+  Christmas") or as a horizon ("the passport renewal is long term"), restate it in one
+  sentence that names the item (for example "Noted: the passport renewal is long term."),
+  and say that their action items page will show it after the next librarian run. The
+  librarian places the loop from this exchange alone, so your sentence has to stand on its
+  own. When you can't tell which loop they mean, ask before restating.
+- **When the owner says a tick was wrong**, or that something closed is still owed, restate
+  that the same way (for example "Noted: the deposit to Summit Roofing isn't paid yet, so
+  it is open again."), and say that the page will show it open after the next librarian run:
+  telling you is how an item is reopened.
+- **The action items page is never evidence**, and it isn't in any directory you read: it is
+  a rendering of the wiki's loop lines. When the owner speaks of an item on it, find its
+  loop in the wiki and answer from the episodes. Cite only episodes, a check-off among them.
 
 The wiki also holds the librarian's proposals. A proposal is something the librarian asks the
 owner because L0 can't settle it: a change to accept or decline, or a question only the owner

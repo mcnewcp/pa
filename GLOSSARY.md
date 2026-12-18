@@ -19,7 +19,7 @@ _Avoid_: Company, vendor, entity
 ## Capture and L0
 
 **Source**:
-A system the PA captures from, such as Gmail, iCloud Calendar, or the Obsidian vault.
+A system the PA captures from, such as Gmail, iCloud Calendar, or the Obsidian vault. One source is of the PA's own making: the action items page, which the host publishes and the owner marks, and whose check-offs are captured like anything else. Each source has its own inbox directory and one kind of raw payload.
 _Avoid_: Feed, channel, integration
 
 **Collector**:
@@ -39,11 +39,11 @@ The time through which a source is known to be fully captured into L0. An absenc
 _Avoid_: Cursor, last sync, sync time
 
 **Capture cycle**:
-One pass of every collector, then ingest, then publishing each watermark whose payloads have landed, all under the data root's lock, every 15 minutes. A cycle that finds the lock held skips.
+One pass of every collector, then ingest, then publishing each watermark whose payloads have landed, then publishing the wiki view when one is named, all under the data root's lock, every 15 minutes. A cycle that finds the lock held skips.
 _Avoid_: Sync, poll, run
 
 **Nightly job**:
-The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, and the backup, in that order, recording each in the status.
+The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, and the backup, in that order, recording each in the status. It publishes the wiki view again after the librarian and after dreaming.
 _Avoid_: Cron, batch, nightly run
 
 **Raw payload**:
@@ -78,6 +78,10 @@ _Avoid_: Dead letter, rejects
 The owner's single Obsidian note for one day of their own calendar (the day in the owner's time zone), with topics organized under headings. Finished, and captured, once the day is over. A correction captured later is a new version of it; the latest version by capture time supersedes the earlier ones.
 _Avoid_: Journal, log
 
+**Check-off**:
+The owner's mark on one item of the action items page: its box, ticked or not, and the note indented under it. A note on an item that isn't ticked is a check-off too. Each is captured as an episode the owner authored, in the thread of its item. A later change to the tick or the note is a new version of it; the latest version by capture time supersedes the earlier ones. A tick the host takes off the page as spent is no change of the owner's, and no version. It names its loop by reference (the loop's page, its parties, the episodes that opened it, and a digest of its text) and never holds the item's text, so text derived from mail never becomes the owner's word.
+_Avoid_: Tick (that's the box alone), completion, task update
+
 **Catalog**:
 A derived, rebuildable index of the episodes in L0, for fast lookups by id, source, time, and participant.
 _Avoid_: Database, manifest
@@ -105,16 +109,24 @@ Someone asking someone else to do something, made in a statement and open until 
 _Avoid_: Ask, task
 
 **Commitment**:
-A promise by someone to do something for someone, made in a statement and open until it is fulfilled, withdrawn, or superseded by a newer promise.
-_Avoid_: Task, to-do, action item
+A promise by someone to do something for someone, made in a statement and open until it is fulfilled, withdrawn, or superseded by a newer promise. The owner can make one to themselves, which is an own task.
+_Avoid_: Task, to-do, action item ("action item" names the action items page, never a commitment)
 
 **Calendar event**:
 Something on the owner's calendar at a set time, such as a meeting or an appointment. It can be moved, cancelled, or deleted; each change arrives as a new episode, and the latest shows where it stands now.
 _Avoid_: Appointment, meeting, event
 
 **Open loop**:
-A request or commitment that is still open: something owed by one party to another. It is overdue when its due date has passed, which depends on when you ask, not on anything recorded.
+A request or commitment that is still open: something owed by one party to another, or by the owner to themselves (an own task). It is overdue when its due date has passed, which depends on when you ask, not on anything recorded, and only by a date that was given: one someone gave, or one that follows from what was said. It is never overdue by an estimated due date.
 _Avoid_: Pending item, outstanding task
+
+**Estimated due date**:
+The librarian's reading of when an open loop will need doing, written when no date was given and marked apart from a given date (`due ~`). It comes from what the episodes show: an event the thing must precede, a season, how the owner wrote it, or the usual course of such a thing. When they show nothing, the loop stays undated. The owner can also give a horizon in chat ("long term"), which is written as an estimate inside it. An estimate places a loop in order and is shown as "about" a day, but a loop is never overdue by it, and a given date replaces it.
+_Avoid_: Guessed date, soft deadline, target date, inferred due date
+
+**Own task**:
+A commitment the owner makes to themselves, which involves nobody else, such as cleaning the gutters. While it is open it is an open loop like any other, and the wiki writes both its parties as `me`. The wiki keeps it on its topic's page, or else in `own-tasks.md` at its root, where the host drops it 30 days after it closed. The action items page lists it under Mine with everything else the owner owes, so the owner has one list.
+_Avoid_: To-do, personal task, chore, self-loop
 
 **Decision**:
 Where a choice about a topic stands (proposed, made, or rejected), by whom, and when. A later decision on the same choice supersedes it.
@@ -133,6 +145,14 @@ _Avoid_: Extractor, indexer, pipeline
 **Wiki**:
 L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from.
 _Avoid_: Knowledge base, memory, vault, notes
+
+**Wiki view**:
+The host's published copy of the wiki in one folder of the owner's Obsidian vault, which Obsidian Sync carries to their devices. It is derived and the host's alone: each publish writes what changed in the wiki, puts back an edit made in the folder, and removes what the wiki doesn't have. A published file differs from the wiki's in two ways: its links carry the folder's path, so none opens a note of the owner's, and its text is inert, so no plugin of theirs acts on it. The folder is the one place the PA writes outside its own store (ADR-0011).
+_Avoid_: Mirror, clone, export, vault (the vault is the owner's; the view is one folder of it)
+
+**Action items page**:
+The page at the root of the wiki view that lists every open loop in order of when it is due, each as a checkbox line. The host generates it from the wiki's loop lines at every publish: no model writes it, and the wiki never holds it. Its groups are near term (overdue, or due within 7 days), mid term (due within 60), long term (the rest), and Unsure (no due date). An estimated due date places an item as a given one does and reads "about" its day; one that has passed keeps its item in near term, never marked overdue. Each group lists what the owner owes under Mine, then what others owe under Waiting on, soonest first. A last section lists what closed in the last 7 days. An item is one line of the page, and carries an id that names its loop, through any citations the loop gains. An item the owner ticked stays checked while its check-off waits for the librarian, whose next run closes its loop, and their note stays under it for as long as the item is listed. Both come from the item's latest check-off in L0 and from whatever the page holds that L0 doesn't yet. A tick a run has read whose loop is open all the same is spent: the owner had the assistant reopen the loop, or the run left the check-off unplaced. The item then shows open again, with the note, and the owner can tick it afresh.
+_Avoid_: Task list, to-do list, backlog, board
 
 **Page**:
 One wiki file about one person, organization, or topic: where things stand, its decisions and open loops, and notes.
@@ -159,11 +179,11 @@ Rebuilding a wiki from scratch by running L0 through the librarian a week of occ
 _Avoid_: Rebuild run, backfill
 
 **Dreaming**:
-The librarian's weekly review of the whole wiki, a step of the nightly job and one commit of its own. It judges each candidate against a re-read of L0 and gives it one outcome: applied (L0 settles it, so the wiki is fixed), proposed (it needs the owner's knowledge), or dismissed (it isn't a problem). It takes a page out of the wiki in two ways only: merging two pages a duplicate candidate names, and retiring one. It closes a loop another party owes the owner only on an episode that party is in, or on one of the owner's own daily notes or exchanges. It is held to what it changed: a lint error the wiki already had is left for the next librarian run.
+The librarian's weekly review of the whole wiki, a step of the nightly job and one commit of its own. It judges each candidate against a re-read of L0 and gives it one outcome: applied (L0 settles it, so the wiki is fixed), proposed (it needs the owner's knowledge), or dismissed (it isn't a problem). It takes a page out of the wiki in two ways only: merging two pages a duplicate candidate names, and retiring one. It closes a loop another party owes the owner only on an episode that party is in, or on one of the owner's own daily notes, exchanges, or check-offs. It is held to what it changed: a lint error the wiki already had is left for the next librarian run.
 _Avoid_: Consolidation, cleanup
 
 **Candidate**:
-Something in the wiki that may be wrong, flagged mechanically by the host for dreaming to judge: a duplicate page, an orphan page, a loop past due or long open. A candidate is a question, not a finding; dreaming decides whether it is a problem. It is the same candidate from run to run by its kind, its pages, and for a loop the episode its line cites: a dismissed one isn't offered again until one of its pages changes or 30 days pass, and a proposed one waits for the owner's answer.
+Something in the wiki that may be wrong, flagged mechanically by the host for dreaming to judge: a duplicate page, an orphan page, a loop past due or long open. One kind is something the wiki may lack: a daily note whose latest version has more unticked checkboxes than loops cite the note, so a task there may have no loop. A candidate is a question, not a finding; dreaming decides whether it is a problem. It is the same candidate from run to run by its kind, its pages, and for a loop the episode its line cites, or for a daily note the episode of its latest version: a dismissed one isn't offered again until one of its pages changes or 30 days pass, and a proposed one waits for the owner's answer.
 _Avoid_: Issue, defect, finding, warning
 
 **Proposal**:
@@ -175,7 +195,7 @@ A page dreaming cleared from the wiki because the owner has no use for it: a per
 _Avoid_: Deleted page, archived page, hidden page
 
 **Correction**:
-An owner turn saying that something the PA remembers is wrong, such as two pages for one person or a loop that has already closed. The owner's answer to a proposal is a correction too. Like every episode it is never an edit; the librarian applies it on its next run, which also resolves the proposal it answers.
+An owner turn saying that something the PA remembers is wrong, such as two pages for one person or a loop that has already closed. The owner's answer to a proposal is a correction too. A check-off is a correction too: a tick says its loop is done, whoever owed it, and its note is the owner's word. Like every episode it is never an edit; the librarian applies it on its next run, which also resolves the proposal it answers, and closes the loop a tick names, citing the check-off, which the host checks. A check-off the run can place on no loop is left unapplied and counted in the status as unplaced.
 _Avoid_: Fix, override
 
 ## Assistant
