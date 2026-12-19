@@ -825,8 +825,11 @@ print(next(a["address"] for nic in network.values() if nic.get("host_name") == t
     sleep 0.2
   done
   [[ -s $WORK/capture.pcap ]] || stop "tcpdump wrote nothing in $((waited / 5)) seconds"
-  # Line-buffered, so that nothing it saw is lost when its unit is stopped.
-  if in_vm systemd-run --unit "$LOOKUP_UNIT" stdbuf -oL resolvectl monitor </dev/null >/dev/null 2>&1; then
+  # The monitor says READY=1 once resolved has subscribed it, and flushes each lookup as it prints
+  # it (systemd 259). As a notify unit, systemd-run returns only then, and fails if it never does:
+  # a simple unit counts as started once forked, even if the monitor dies at once.
+  if in_vm systemd-run --unit "$LOOKUP_UNIT" -p Type=notify -p TimeoutStartSec=20 \
+    resolvectl monitor </dev/null >/dev/null 2>&1; then
     record lookup_monitor ran
   else
     record lookup_monitor unavailable

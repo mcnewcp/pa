@@ -312,7 +312,13 @@ if command[:2] == ["sh", "-c"] and claude in command:
     args = command[command.index(claude) + 1:]
     events, code = play_claude(args, stdin)
     done("".join(json.dumps(e) + "\n" for e in events), code)
-if command == ["true"] or command[:1] in (["mkdir"], ["pkill"], ["systemd-run"]):
+if command[:1] == ["systemd-run"]:
+    # A simple service counts as started once it's forked, whatever it does next; a notify one
+    # once it says READY=1, as `resolvectl monitor` (systemd 259) does when it's subscribed.
+    if env("STAND_IN_MONITOR_FAILS") == "1" and "Type=notify" in command:
+        done(code=1, err="Job for pa-spike-lookups.service failed.\n")
+    done()
+if command == ["true"] or command[:1] in (["mkdir"], ["pkill"]):
     done()
 if command[:2] == ["systemctl", "stop"]:
     done()
@@ -1174,6 +1180,13 @@ def test_the_capture_runs_on_the_vms_tap_through_sudo_from_before_the_first_sess
         if "/usr/local/bin/claude" in c["argv"] and "--version" not in c["argv"]
     )
     assert monitor < first_session
+
+
+def test_a_lookup_monitor_that_dies_at_once_is_found_unavailable_not_ran(devbox: Devbox):
+    run = the_spike(devbox, STAND_IN_MONITOR_FAILS="1")
+
+    assert run.status == 0, run.said
+    assert devbox.findings()["lookup_monitor"] == "unavailable"
 
 
 def test_drops_the_devbox_logged_for_the_vm_are_counted(devbox: Devbox):
