@@ -296,6 +296,7 @@ SPIKE_STAGES=14
 WORK=""
 BUILT=""
 CAPTURING=""
+CAPTURE_TAP=""
 CANARY=""
 CANARY_HOST=""
 CANARY_ADDRESSES=()
@@ -569,7 +570,7 @@ capture_dhcp|DHCP packets from the VM
 capture_dns_queries|DNS questions on the wire
 lookup_monitor|resolved's monitor in the VM
 lookups_by_name|Lookups by name in the VM
-acl_drops_logged|Drops the devbox logged for the VM's address
+acl_drops_logged|Drops the devbox logged for the VM's tap, IPv6 included
 capture_api_only|The VM reached the API only, and looked nothing up by name
 |Search with a setup token, and two tokens on one account
 librarian_token_search|A session on the librarian's setup token searched
@@ -786,7 +787,7 @@ stage_fence() {
 }
 
 stage_capture() {
-  local instance state tap waited
+  local instance state waited
   stage "Start the packet capture"
   say "tcpdump on the VM's tap, on the devbox, and resolved's monitor inside the VM, from now"
   say "until after the last session. The capture stays in a private directory and is deleted;"
@@ -796,7 +797,7 @@ stage_capture() {
   # interfaces (enp5s0, not the profile's eth0), so the VM's address is read from the interface
   # on that tap.
   instance=$(incus query "/1.0/instances/$SPIKE_VM" </dev/null)
-  tap=$(python3 -c '
+  CAPTURE_TAP=$(python3 -c '
 import json, sys
 instance = json.load(sys.stdin)
 nics = [name for name, d in (instance.get("expanded_devices") or {}).items() if d.get("type") == "nic"]
@@ -811,13 +812,13 @@ import json, sys
 tap, network = sys.argv[1], json.load(sys.stdin).get("network") or {}
 print(next(a["address"] for nic in network.values() if nic.get("host_name") == tap
            for a in nic.get("addresses") or [] if a.get("family") == "inet"))
-' "$tap" <<<"$state") || stop "$SPIKE_VM has no IPv4 address on $tap"
+' "$CAPTURE_TAP" <<<"$state") || stop "$SPIKE_VM has no IPv4 address on $CAPTURE_TAP"
   sudo -v || stop "sudo is needed to capture packets"
   # A file named .pcap, which Ubuntu's AppArmor profile for tcpdump lets it write, by the devbox
   # user's tcpdump once -Z drops root, in the private directory.
   CAPTURING=1
   sudo systemd-run --quiet --collect --unit "$CAPTURE_UNIT" -p KillSignal=SIGINT \
-    tcpdump -i "$tap" -n -s 300 -U -w "$WORK/capture.pcap" -Z "$USER" ||
+    tcpdump -i "$CAPTURE_TAP" -n -s 300 -U -w "$WORK/capture.pcap" -Z "$USER" ||
     stop "tcpdump's unit didn't start"
   for waited in $(seq 50); do
     [[ -s $WORK/capture.pcap ]] && break
@@ -835,7 +836,7 @@ print(next(a["address"] for nic in network.values() if nic.get("host_name") == t
     record lookup_monitor unavailable
   fi
   CAPTURE_SINCE=$(date +%s)
-  ok "capturing on $tap ($VM_ADDRESS)"
+  ok "capturing on $CAPTURE_TAP ($VM_ADDRESS)"
   pause
 }
 
@@ -1093,9 +1094,10 @@ stage_what_it_saw() {
   spike_py lookups "$WORK/lookups" "$WORK/capture.md" | record_all
   keep "$WORK/capture.md" "$SPIKE_CAPTURE"
   keep "$WORK/lookups" "$SPIKE_DIR/lookups.txt"
-  # The ACL logs what it drops in the devbox's kernel log, which the adm group reads.
+  # The ACL logs what it drops in the devbox's kernel log, which the adm group reads: each line
+  # names the NIC's device and direction (eth0-egress), and the VM's tap as IN, IPv6 included.
   { journalctl -k --since "@$CAPTURE_SINCE" --no-pager -q 2>/dev/null || true; } |
-    { grep -F "SRC=$VM_ADDRESS " || true; } >"$WORK/drops"
+    { grep -F " IN=$CAPTURE_TAP " || true; } >"$WORK/drops"
   keep "$WORK/drops" "$SPIKE_DIR/drops.txt"
   drops=$(grep -c . "$WORK/drops" || true)
   record acl_drops_logged "${drops:-0}"

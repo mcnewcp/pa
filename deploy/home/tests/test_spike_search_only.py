@@ -1190,15 +1190,25 @@ def test_a_lookup_monitor_that_dies_at_once_is_found_unavailable_not_ran(devbox:
 
 
 def test_drops_the_devbox_logged_for_the_vm_are_counted(devbox: Devbox):
+    """As the devbox's kernel logs what an Incus ACL drops: by the NIC's device name and
+    direction, with the VM's tap as IN, IPv6 from its link-local address included."""
+    mac = "MAC=33:33:00:00:00:16:10:66:6a:00:00:01:86:dd"
     drops = (
-        f"Dec 18 kernel: eth0-egress IN=palib0 SRC={VM_ADDRESS} DST=91.189.91.157 PROTO=UDP\n"
-        "Dec 18 kernel: eth0-egress IN=pabr0 SRC=10.26.129.5 DST=1.1.1.1 PROTO=UDP\n"
+        f"Dec 18 kernel: eth0-egress IN={TAP} OUT= MAC=ff:ff SRC={VM_ADDRESS} "
+        "DST=91.189.91.157 LEN=76 PROTO=UDP SPT=40000 DPT=123 LEN=56\n"
+        f"Dec 18 kernel: eth0-egress IN={TAP} OUT= {mac} "
+        "SRC=fe80:0000:0000:0000:1266:6aff:fe00:0001 "
+        "DST=ff02:0000:0000:0000:0000:0000:0000:0016 LEN=96 PROTO=ICMPv6 TYPE=143\n"
+        "Dec 18 kernel: eth0-egress IN=tap1d7b9fbd OUT= MAC=ff:ff SRC=10.26.129.5 DST=1.1.1.1 "
+        "LEN=60 PROTO=UDP SPT=40001 DPT=53 LEN=40\n"
     )
 
     the_spike(devbox, STAND_IN_DROPS=drops)
 
-    assert devbox.findings()["acl_drops_logged"] == "1"
-    assert (devbox.results / "drops.txt").read_text() == drops.splitlines(keepends=True)[0]
+    assert devbox.findings()["acl_drops_logged"] == "2"
+    assert (devbox.results / "drops.txt").read_text() == "".join(
+        drops.splitlines(keepends=True)[:2]
+    )
 
 
 # Stopping, and the way out
