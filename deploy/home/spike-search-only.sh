@@ -786,18 +786,32 @@ stage_fence() {
 }
 
 stage_capture() {
-  local state tap waited
+  local instance state tap waited
   stage "Start the packet capture"
   say "tcpdump on the VM's tap, on the devbox, and resolved's monitor inside the VM, from now"
   say "until after the last session. The capture stays in a private directory and is deleted;"
   say "only what it shows is kept."
+  # The tap is the host's end of the VM's one NIC: Incus keeps it in the instance's config, as
+  # volatile.<device>.host_name. The state's network is keyed by the guest's own names for its
+  # interfaces (enp5s0, not the profile's eth0), so the VM's address is read from the interface
+  # on that tap.
+  instance=$(incus query "/1.0/instances/$SPIKE_VM" </dev/null)
+  tap=$(python3 -c '
+import json, sys
+instance = json.load(sys.stdin)
+nics = [name for name, d in (instance.get("expanded_devices") or {}).items() if d.get("type") == "nic"]
+taps = [(instance.get("config") or {}).get(f"volatile.{name}.host_name") for name in nics]
+if len(taps) != 1 or not taps[0]:
+    sys.exit(1)
+print(taps[0])
+' <<<"$instance") || stop "$SPIKE_VM has no one tap to capture on"
   state=$(incus query "/1.0/instances/$SPIKE_VM/state" </dev/null)
-  tap=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["network"]["eth0"]["host_name"])' <<<"$state")
   VM_ADDRESS=$(python3 -c '
 import json, sys
-eth0 = json.load(sys.stdin)["network"]["eth0"]
-print(next(a["address"] for a in eth0["addresses"] if a["family"] == "inet"))
-' <<<"$state") || stop "$SPIKE_VM has no IPv4 address"
+tap, network = sys.argv[1], json.load(sys.stdin).get("network") or {}
+print(next(a["address"] for nic in network.values() if nic.get("host_name") == tap
+           for a in nic.get("addresses") or [] if a.get("family") == "inet"))
+' "$tap" <<<"$state") || stop "$SPIKE_VM has no IPv4 address on $tap"
   sudo -v || stop "sudo is needed to capture packets"
   # A file named .pcap, which Ubuntu's AppArmor profile for tcpdump lets it write, by the devbox
   # user's tcpdump once -Z drops root, in the private directory.

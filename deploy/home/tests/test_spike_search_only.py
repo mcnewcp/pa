@@ -36,6 +36,8 @@ CANARY_ADDRESS = "203.0.113.7"
 API = "160.79.104.10"
 VM_ADDRESS = "10.26.130.50"
 BRIDGE_ADDRESS = "10.26.130.1"
+# The host's end of the VM's NIC, named as Incus names taps.
+TAP = "tap5e0c1a7f"
 CONTINUE = "Press Enter to continue"
 
 # The questions the spike asks, from its own list.
@@ -110,6 +112,7 @@ def a_capture_of_the_fence_holding() -> bytes:
 STAND_IN_INCUS = r"""
 import hashlib, ipaddress, json, os, sys, time
 root = os.environ["STAND_IN_ROOT"]
+TAP = "tap5e0c1a7f"
 argv = sys.argv[1:]
 stdin = ""
 if argv[:1] == ["exec"] or argv[:2] in (["profile", "edit"],):
@@ -175,8 +178,19 @@ if argv[0] == "query":
     if name not in state["vms"]:
         done(code=1, err="not found")
     if path.endswith("/state"):
-        done(json.dumps({"network": {"eth0": {"host_name": "tapspike0", "addresses": [
-            {"family": "inet", "address": "10.26.130.50"}]}}}))
+        # As Incus 6.0.5 reports a running VM: its network keyed by the guest's own interface
+        # names, which aren't the profile's device names, each with the tap it rides on.
+        done(json.dumps({"status": "Running", "network": {
+            "enp5s0": {"type": "broadcast", "state": "up", "host_name": TAP,
+                       "hwaddr": "10:66:6a:00:00:01", "mtu": 1500, "counters": {}, "addresses": [
+                {"family": "inet", "address": "10.26.130.50", "netmask": "24",
+                 "scope": "global"},
+                {"family": "inet6", "address": "fe80::1266:6aff:fe00:1", "netmask": "64",
+                 "scope": "link"}]},
+            "lo": {"type": "loopback", "state": "up", "host_name": "", "hwaddr": "",
+                   "mtu": 65536, "counters": {}, "addresses": [
+                {"family": "inet", "address": "127.0.0.1", "netmask": "8", "scope": "local"},
+                {"family": "inet6", "address": "::1", "netmask": "128", "scope": "local"}]}}}))
     profile = state["profiles"].get(state.get("vm_profiles", {}).get(name, ""), "")
     nic = {"type": "nic", "name": "eth0"}
     if "network: palib0" in profile and env("STAND_IN_UNFENCED") != "1":
@@ -188,7 +202,12 @@ if argv[0] == "query":
     devices = {"root": {"type": "disk", "path": "/", "pool": "pa"}, "eth0": nic}
     if env("STAND_IN_SHARE") == "1":
         devices["share"] = {"type": "disk", "source": "/somewhere", "path": "/srv/x"}
-    done(json.dumps({"name": name, "devices": {}, "expanded_devices": devices}))
+    # Incus keeps the host's end of each NIC under volatile.<device>.host_name while it runs.
+    config = {"volatile.eth0.hwaddr": "10:66:6a:00:00:01", "volatile.last_state.power": "RUNNING"}
+    if state["vms"][name] == "RUNNING":
+        config["volatile.eth0.host_name"] = TAP
+    done(json.dumps({"name": name, "config": config, "expanded_config": config, "devices": {},
+                     "expanded_devices": devices}))
 if argv[:2] == ["file", "push"]:
     source, target = argv[-2], argv[-1]
     name, path = target.split("/", 1)
@@ -359,7 +378,7 @@ root = os.environ["STAND_IN_ROOT"]
 with open(os.path.join(root, "tcpdump-calls"), "a") as calls:
     calls.write(json.dumps(argv) + "\n")
 if os.environ.get("STAND_IN_TCPDUMP") == "fails":
-    sys.exit("tcpdump: tapspike0: No such device exists")
+    sys.exit("tcpdump: tap5e0c1a7f: No such device exists")
 shutil.copyfile(os.path.join(root, "capture.pcap"), argv[argv.index("-w") + 1])
 def stopped(*_):
     open(os.path.join(root, "tcpdump-stopped"), "w").close()
@@ -1139,7 +1158,7 @@ def test_the_capture_runs_on_the_vms_tap_through_sudo_from_before_the_first_sess
     the_spike(devbox)
 
     [call] = [json.loads(line) for line in (devbox.root / "tcpdump-calls").read_text().splitlines()]
-    assert call[call.index("-i") + 1] == "tapspike0"
+    assert call[call.index("-i") + 1] == TAP
     assert call[call.index("-Z") + 1] == "owner"
     [run_unit] = [c for c in devbox.sudo_calls() if c[0] == "systemd-run"]
     assert run_unit[run_unit.index("--unit") + 1] == "pa-search-spike-capture"
