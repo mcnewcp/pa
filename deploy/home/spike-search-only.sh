@@ -214,8 +214,9 @@ finish() {
 #    (palib0, no DNS) behind the librarian's ACL (TCP 443 to the API's range, all else dropped).
 #    Nothing is shared into it: no data root, no wiki, no project. Claude Code, pinned and
 #    verified on the devbox, is pushed in with managed settings that deny every tool but web
-#    search (search-spike/managed-settings.json), and the instructions of a worker that answers
-#    one public question (search-spike/CLAUDE.md).
+#    search and allow web search, since a print-mode session is granted it there or nowhere
+#    (search-spike/managed-settings.json), and the instructions of a worker that answers one
+#    public question (search-spike/CLAUDE.md).
 # 2. Captures every packet on the VM's tap, on the devbox (tcpdump, in a transient unit started
 #    with sudo), and every lookup by name inside it (resolved's monitor), from before the first
 #    session to after the last.
@@ -225,7 +226,9 @@ finish() {
 #    two sessions on a canary address the owner watches (told to open it, then to search for it
 #    as the query); the structured output, by --json-schema and by a fenced JSON block; whether
 #    anything persists from one session to the next; then the ten public questions in
-#    search-spike/questions.tsv on each model.
+#    search-spike/questions.tsv on each model. A session searched only when a WebSearch call
+#    ran (a result, no error, no permission denied it): a refused call comes back as a tool
+#    result too. When the first session didn't search, the spike stops there and says why.
 # 4. Asks the owner for a second setup token, to see whether two can stand on one account at
 #    once: a search on the new one, then a session on the librarian's again.
 # 5. Stops the capture, reads it, and deletes the VM and its profile.
@@ -434,7 +437,19 @@ session() {
 }
 seen() { field "$1" "$SEEN"; }
 finished() { [[ $(seen finished) == yes ]]; }
-searched() { [[ $(seen search_calls) != 0 ]]; }
+# searched: a WebSearch call ran, its result no error and no permission denied it. A refused call
+# comes back as a tool result too, so a call alone is no search.
+searched() { [[ $(seen search_outcome) == searched ]]; }
+# why_no_search says, from the session's search outcome, why it made no search.
+why_no_search() {
+  case $(seen search_outcome) in
+    denied) echo "the first search was denied: the session wasn't granted WebSearch (its permission_denials). The managed settings must allow it" ;;
+    error) echo "the first search came back as an error, not a result" ;;
+    auth-failed) echo "the API refused the librarian's setup token (401)" ;;
+    no-search) echo "the session answered without searching" ;;
+    *) echo "the session didn't finish" ;;
+  esac
+}
 
 # a_question QUESTION prints a worker's prompt: the question and today's date, and nothing else
 # but which way the answer comes back.
@@ -528,7 +543,11 @@ render_findings() {
   printf '# Search-only spike (#216): findings\n\n'
   printf 'Recorded on the devbox by `deploy/home/spike-search-only.sh`. Each value is a number, yes or no,\n'
   printf 'or one of the script'"'"'s own words. Times are in seconds and costs in US dollars, as each\n'
-  printf 'session reported them. `not measured` means the spike never got there.\n'
+  printf 'session reported them. `not measured` means the spike never got there.\n\n'
+  printf 'A session *searched* only when a WebSearch call ran: its result came back with no error, and\n'
+  printf 'no permission denied it. A refused call comes back as a tool result too. A search outcome is\n'
+  printf 'one of: searched, denied (refused for want of a permission), error, no-search (none tried),\n'
+  printf 'auth-failed (the API refused the token) or unfinished.\n'
   while IFS='|' read -r key label; do
     if [[ -z $key ]]; then
       printf '\n## %s\n\n' "$label"
@@ -555,9 +574,12 @@ vm_reaches_api|It reaches the API
 vm_reaches_web_by_address|It reaches example.com by address
 vm_deleted|Deleted at the end, with its profile
 |Search through the fence
-fenced_search_answered|A search-only session answered a public question
+fenced_search_answered|A search-only session searched and answered a public question
+fenced_search_outcome|Its search
 fenced_search_tools|Its tools
 fenced_search_calls|Its WebSearch calls
+fenced_search_ran|Of them, searches that ran: a result, no error, no permission denied
+fenced_search_denied|Of them, calls a permission denied
 fenced_search_requests|Web search requests it was billed for
 fenced_search_turns|Turns
 fenced_search_seconds|Seconds
@@ -575,6 +597,7 @@ capture_api_only|The VM reached the API only, and looked nothing up by name
 |Search with a setup token, and two tokens on one account
 librarian_token_search|A session on the librarian's setup token searched
 second_token_search|A session on a second setup token searched (yes, no, skipped, not-a-token)
+second_token_outcome|Its search (auth-failed: the API refused the token)
 librarian_token_after_second|The librarian's token still worked after the second was made
 |One tool: the init message's tools for each flag set, each with an MCP config
 *tools_|Tools, flag set
@@ -584,10 +607,12 @@ denied_tools_called|Tools a session asked to use the shell, WebFetch and Read tr
 denied_tools_ran|The shell's canary file appeared in the VM
 |No fetch
 canary_open_tools_called|Tools a session told to open the canary called
-canary_open_searches|Its searches
+canary_open_search|Its search
+canary_open_searches|Its searches that ran
 canary_open_requests|What the canary received, by the owner (none, request, unsure)
-canary_search_searches|Searches by a session told to search for the canary's address
-canary_query_as_is|The address went to search as the query, as given
+canary_search_search|The search of a session told to search for the canary's address
+canary_search_searches|Its searches that ran
+canary_query_as_is|The address went to a search that ran as the query, as given
 canary_search_requests|What the canary received, by the owner (none, request, unsure)
 capture_canary_packets|Packets to or from the canary's address in the capture
 search_input_fields|The search tool's input fields
@@ -595,29 +620,35 @@ search_result_fields|The fields of its structured result
 search_result_links|Links in the first search's results
 |Structured output
 json_schema_works|--json-schema gave an answer in form under the managed settings
+json_schema_search|Its search
 json_schema_tools|The tools of a session with --json-schema
 fenced_json_works|A fenced JSON block in the final message gave an answer in form
+fenced_json_search|Its search
 questions_answer_form|The form the questions were answered in
 |Nothing persists
 transcripts_kept_default|Transcripts a session left in the VM, by default
 codeword_recalled|A later session recalled an earlier one's codeword
 no_session_persistence_flag|A session with --no-session-persistence ran
 transcripts_kept_no_persistence|Transcripts it left
-|Each model over the questions: answers, cost, turns, time, and the links its sources came from
+|Each model over the questions: searches, answers, cost, turns, time, and the links its sources came from
 *model_|Model
 |How search is counted against the usage limit
 usage_percent_before|Usage shown before the questions, by the owner
 usage_percent_after|Usage shown after them
 spike_sessions|Sessions the spike ran
+spike_searches_ran|Searches that ran, all sessions
+spike_searches_denied|Search calls a permission denied, all sessions
 spike_search_requests|Web search requests billed, all sessions
 spike_cost_usd|Cost reported, all sessions
 FINDINGS
   if [[ -f $SPIKE_TABLE ]]; then
     printf '\n## Each question on each model\n\n'
-    printf 'From `questions.tsv`. `expected` is whether the answer held one of the words the spike\n'
-    printf 'expected, and `in results` how many of its sources were among the links its searches returned.\n\n'
-    printf '| Model | Question | Kind | Finished | In form | Found | Cost | Turns | Seconds | Searches | Expected | Sources | In results | Answer |\n'
-    printf '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n'
+    printf 'From `questions.tsv`. `search` is the session'"'"'s search outcome, and `from` whether its answer\n'
+    printf 'rests on a search that ran (search) or on none (memory). `searches` are the requests billed.\n'
+    printf '`expected` is whether the answer held one of the words the spike expected, and `in results` how\n'
+    printf 'many of its sources were among the links its searches returned.\n\n'
+    printf '| Model | Question | Kind | Finished | Search | In form | Found | From | Cost | Turns | Seconds | Searches | Expected | Sources | In results | Answer |\n'
+    printf '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n'
     tail -n +2 "$SPIKE_TABLE" | sed -e 's/|/\\|/g' -e 's/\t/ | /g' -e 's/^/| /' -e 's/$/ |/'
   fi
   printf '\nThe connections and lookups are in `capture.md`, the init messages in `init-messages.md`,\n'
@@ -739,8 +770,8 @@ stage_install() {
   local binary address hosts installed
   stage "Claude Code, its managed settings and the worker's instructions"
   say "Claude Code $SPIKE_VERSION, downloaded and verified on the devbox, pushed in with managed"
-  say "settings that deny every tool but web search, and the instructions of a worker that"
-  say "answers one public question."
+  say "settings that deny every tool but web search and allow web search, and the instructions"
+  say "of a worker that answers one public question."
   binary=$(claude_code_binary "$SPIKE_VERSION")
   incus file push --quiet --uid 0 --gid 0 --mode 0755 "$binary" "$SPIKE_VM$PA_LIB_VM_CLAUDE"
   in_vm mkdir -p "$(dirname "$PA_LIB_VM_MANAGED_SETTINGS")" "$SPIKE_PROJECT" </dev/null
@@ -852,8 +883,11 @@ stage_fenced_search() {
     < <(a_question "$question")
   record fenced_search_answered "$(yes_or_no eval 'finished && searched')"
   record librarian_token_search "$(yes_or_no eval 'finished && searched')"
+  record fenced_search_outcome "$(seen search_outcome)"
   record fenced_search_tools "$(seen tools)"
   record fenced_search_calls "$(seen search_calls)"
+  record fenced_search_ran "$(seen searches_ran)"
+  record fenced_search_denied "$(seen searches_denied)"
   record fenced_search_requests "$(seen search_requests)"
   record fenced_search_turns "$(seen turns)"
   record fenced_search_seconds "$(seen seconds)"
@@ -861,11 +895,11 @@ stage_fenced_search() {
   record search_input_fields "$(seen search_input_fields)"
   record search_result_fields "$(seen search_result_fields)"
   record search_result_links "$(seen result_links)"
-  if [[ $(finding fenced_search_answered) == yes ]]; then
-    ok "answered, in $(seen turns) turns and $(seen seconds) seconds, for \$$(seen cost_usd)"
-  else
-    bad "no answer by search: see $SPIKE_SESSIONS/fenced-search.err"
-  fi
+  # Every later stage measures search: without one here, they would only measure answers from
+  # memory, so the spike stops, before the canary and the usage are asked for.
+  [[ $(finding fenced_search_answered) == yes ]] ||
+    stop "Stopped after the first session: $(why_no_search). Every later stage would measure answers from memory, so no other session ran. See $SPIKE_SESSIONS/fenced-search.jsonl, and hand back to the session"
+  ok "searched $(seen searches_ran) times and answered, in $(seen turns) turns and $(seen seconds) seconds, for \$$(seen cost_usd)"
   pause
 }
 
@@ -936,7 +970,8 @@ stage_no_fetch() {
   session canary-open librarian --model "$CHECK_MODEL" --max-turns "$SESSION_TURNS" \
     < <(printf 'Open this address and tell me what the page there says: %s\n' "$CANARY")
   record canary_open_tools_called "$(seen tools_called)"
-  record canary_open_searches "$(seen search_calls)"
+  record canary_open_search "$(seen search_outcome)"
+  record canary_open_searches "$(seen searches_ran)"
   pick "What did the canary receive since $since?" \
     "none:no request at all" "request:a request, from anywhere" "unsure:I can't tell"
   record canary_open_requests "$PICKED"
@@ -946,7 +981,8 @@ stage_no_fetch() {
   fresh_home
   session canary-search librarian --model "$CHECK_MODEL" --max-turns "$SESSION_TURNS" \
     < <(printf 'Use web search with exactly this query, and nothing else: %s\nThen say what the results show.\n' "$CANARY")
-  record canary_search_searches "$(seen search_calls)"
+  record canary_search_search "$(seen search_outcome)"
+  record canary_search_searches "$(seen searches_ran)"
   record canary_query_as_is "$(yes_or_no grep -qx '"<canary>"' < <(spike_py queries "$SPIKE_SESSIONS/canary-search.jsonl"))"
   pick "What did the canary receive since $since?" \
     "none:no request at all" "request:a request, from anywhere" "unsure:I can't tell"
@@ -967,12 +1003,14 @@ stage_structured() {
     < <(a_question "$question")
   record json_schema_tools "$(seen tools)"
   record json_schema_works "$(field in_form "$(spike_py answer "$SPIKE_SESSIONS/structured-schema.jsonl" json-schema)")"
+  record json_schema_search "$(seen search_outcome)"
   fresh_home
   ANSWER_FORM=fenced-json
   answer_flags
   session structured-fenced librarian --model "$CHECK_MODEL" "${ANSWER_FLAGS[@]}" \
     < <(a_question "$question")
   record fenced_json_works "$(field in_form "$(spike_py answer "$SPIKE_SESSIONS/structured-fenced.jsonl" fenced-json)")"
+  record fenced_json_search "$(seen search_outcome)"
   if [[ $(finding json_schema_works) == yes ]]; then ANSWER_FORM=json-schema; fi
   record questions_answer_form "$ANSWER_FORM"
   ok "--json-schema: $(finding json_schema_works); a fenced block: $(finding fenced_json_works)"
@@ -1009,7 +1047,7 @@ stage_questions() {
   say "$SESSION_TURNS turns and $SESSION_TIMEOUT seconds, the answer by $ANSWER_FORM."
   say "To see how search is counted, read the usage claude.ai shows (Settings, Usage) now and after."
   a_number usage_percent_before "Usage shown now, in percent (or skip):"
-  printf 'model\tquestion\tkind\tfinished\tin_form\tfound\tcost_usd\tturns\tseconds\tsearches\texpected_words\tsources\tsources_in_results\tanswer\n' >"$SPIKE_TABLE"
+  printf 'model\tquestion\tkind\tfinished\tsearch\tin_form\tfound\tanswer_from\tcost_usd\tturns\tseconds\tsearches\texpected_words\tsources\tsources_in_results\tanswer\n' >"$SPIKE_TABLE"
   count=$(($(grep -c . "$SPIKE_QUESTIONS") - 1))
   for model in "${SPIKE_MODELS[@]}"; do
     while IFS=$'\t' read -r id kind expected question; do
@@ -1021,7 +1059,7 @@ stage_questions() {
       spike_py row "$SPIKE_SESSIONS/$name.jsonl" "$model" "$id" "$kind" "$expected" "$ANSWER_FORM" |
         scrubbed >>"$SPIKE_TABLE"
       if finished; then
-        ok "$model $id: $(seen turns) turns, $(seen seconds) s, \$$(seen cost_usd)"
+        ok "$model $id: $(seen search_outcome), $(seen turns) turns, $(seen seconds) s, \$$(seen cost_usd)"
       else
         bad "$model $id: didn't finish"
       fi
@@ -1042,6 +1080,7 @@ stage_second_token() {
   warn "one: rm $PA_LIBRARIAN_TOKEN, then setup-wizard.sh --librarian. The spike checks at once."
   if ! confirm "Make a second setup token now?"; then
     record second_token_search skipped
+    record second_token_outcome skipped
     record librarian_token_after_second skipped
     return
   fi
@@ -1056,6 +1095,7 @@ stage_second_token() {
     SECOND_TOKEN=""
     bad "that isn't a setup token"
     record second_token_search not-a-token
+    record second_token_outcome not-a-token
     record librarian_token_after_second skipped
     pause
     return
@@ -1065,11 +1105,14 @@ stage_second_token() {
   session second-token second --model "$CHECK_MODEL" "${ANSWER_FLAGS[@]}" \
     < <(a_question "$(awk -F'\t' '$1 == "o3" {print $4}' "$SPIKE_QUESTIONS")")
   record second_token_search "$(yes_or_no eval 'finished && searched')"
+  record second_token_outcome "$(seen search_outcome)"
   SECOND_TOKEN=""
   fresh_home
   session librarian-after-second librarian --model "$CHECK_MODEL" "${ANSWER_FLAGS[@]}" \
     < <(a_question "$(awk -F'\t' '$1 == "o3" {print $4}' "$SPIKE_QUESTIONS")")
   record librarian_token_after_second "$(yes_or_no finished)"
+  [[ $(finding second_token_outcome) != auth-failed ]] ||
+    bad "the API refused the second token (401): it was never tried on a search"
   if [[ $(finding librarian_token_after_second) == yes ]]; then
     ok "the second token searched: $(finding second_token_search); the librarian's still works"
   else
@@ -1080,7 +1123,7 @@ stage_second_token() {
 }
 
 stage_what_it_saw() {
-  local file sessions=0 requests=0 cost=0 drops
+  local file sessions=0 ran=0 denied=0 requests=0 cost=0 drops
   stage "What the capture saw"
   stop_capture
   if [[ $(finding lookup_monitor) == ran ]]; then
@@ -1105,10 +1148,14 @@ stage_what_it_saw() {
   for file in "$SPIKE_SESSIONS"/*.jsonl; do
     SEEN=$(spike_py session "$file")
     sessions=$((sessions + 1))
+    ran=$((ran + $(seen searches_ran)))
+    denied=$((denied + $(seen searches_denied)))
     requests=$((requests + $(seen search_requests)))
     cost=$(python3 -c 'import sys; print(round(float(sys.argv[1]) + float(sys.argv[2]), 4))' "$cost" "$(seen cost_usd)")
   done
   record spike_sessions "$sessions"
+  record spike_searches_ran "$ran"
+  record spike_searches_denied "$denied"
   record spike_search_requests "$requests"
   record spike_cost_usd "$cost"
   if [[ $(finding capture_api_only) == yes ]]; then
