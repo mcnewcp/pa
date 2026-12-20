@@ -244,9 +244,14 @@ def play_claude(args, stdin):
     events.append(init)
     valid = os.environ["STAND_IN_TOKENS"].split(",")
     if token not in valid or token in state["revoked"]:
+        # As Claude Code 2.1.304 reports a setup token the API refuses.
+        events.append({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10,
+                       "retry_delay_ms": 600, "error_status": 401,
+                       "error": "authentication_failed"})
         events.append({"type": "result", "subtype": "success", "is_error": True,
-                       "result": "Invalid API key", "num_turns": 1, "duration_ms": 300,
-                       "total_cost_usd": 0})
+                       "api_error_status": 401, "permission_denials": [],
+                       "result": "Failed to authenticate. API Error: 401 OAuth access token is "
+                       "invalid.", "num_turns": 1, "duration_ms": 300, "total_cost_usd": 0})
         return events, 1
     state["used"].append(token)
     if env("STAND_IN_REVOKES_FIRST") == "1" and token != valid[0]:
@@ -257,6 +262,8 @@ def play_claude(args, stdin):
         events.append({"type": "assistant", "message": {"role": "assistant", "model": model,
                                                          "content": list(content)}})
     searches = 0
+    denials = []
+    structured = None
     if "Reply with the word OK" in prompt or "Remember this codeword" in prompt:
         text = "OK"
     elif "codeword" in prompt:
@@ -272,21 +279,59 @@ def play_claude(args, stdin):
         query = question
         if "exactly this query" in prompt:
             query = os.environ.get("STAND_IN_CANARY", "")
-        searches = 1
+        # As Claude Code 2.1.304 was seen to under managed settings with
+        # allowManagedPermissionRulesOnly: WebSearch runs only when the managed settings allow it,
+        # whatever --allowedTools or --settings say. STAND_IN_SEARCH overrides it for every
+        # session, STAND_IN_SEARCH_FOR for the questions holding a key: ran, denied, error (a
+        # search that fails for another reason, its text assumed), or none (no search tried).
+        managed = vm_file("/etc/claude-code/managed-settings.json")
+        allowed = os.path.exists(managed) and "WebSearch" in (
+            json.load(open(managed)).get("permissions", {}).get("allow", []))
+        mode = env("STAND_IN_SEARCH") or ("ran" if allowed else "denied")
+        mode = next((m for key, m in json.loads(env("STAND_IN_SEARCH_FOR") or "{}").items()
+                     if key in question), mode)
         url = "https://example.org/stand-in"
-        assistant({"type": "tool_use", "id": "t1", "name": "WebSearch",
-                   "input": {"query": query, "allowed_domains": []}})
-        links = [{"title": "Stand-in result", "url": url}]
-        events.append({"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "t1", "content":
-             f"Web search results for query: \"{query}\"\n\nLinks: {json.dumps(links)}\n\n"
-             "A stand-in summary."}]},
-            "tool_use_result": {"query": query, "results": [{"tool_use_id": "x", "content": links},
-                                "A stand-in summary."], "durationSeconds": 1.5}})
+        source = env("STAND_IN_SOURCE") or url
+        if mode != "none":
+            assistant({"type": "tool_use", "id": "toolu_01", "name": "WebSearch",
+                       "input": {"query": query}})
+        if mode == "ran":
+            searches = 1
+            links = [{"title": "Stand-in result", "url": url},
+                     {"title": "Another result", "url": "https://example.org/another"}]
+            summary = "A stand-in summary, which names https://example.org/named-in-the-summary."
+            events.append({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_01", "content":
+                 f"Web search results for query: \"{query}\"\n\nLinks: "
+                 f"{json.dumps(links, separators=(',', ':'))}\n\n{summary}\n\n\nREMINDER: You "
+                 "MUST include the sources above in your response to the user using markdown "
+                 "hyperlinks."}]},
+                "tool_use_result": {"query": query, "results": [
+                    {"tool_use_id": "srvtoolu_01", "content": links}, summary],
+                    "durationSeconds": 1.5, "searchCount": 1}})
+        elif mode == "denied":
+            refusal = ("Claude requested permissions to use WebSearch, but you haven't granted it "
+                       "yet.")
+            events.append({"type": "system", "subtype": "permission_denied",
+                           "tool_name": "WebSearch", "tool_use_id": "toolu_01",
+                           "message": refusal})
+            events.append({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_01", "is_error": True,
+                 "content": refusal}]}, "tool_use_result": f"Error: {refusal}"})
+            denials.append({"tool_name": "WebSearch", "tool_use_id": "toolu_01",
+                            "tool_input": {"query": query}})
+        elif mode == "error":
+            events.append({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_01", "is_error": True,
+                 "content": "Web search error: unavailable"}]},
+                "tool_use_result": "Error: Web search error: unavailable"})
+        if mode != "ran":
+            # The models answered from memory when they had no search, some as found, with
+            # sources.
+            source = env("STAND_IN_SOURCE") or "https://memory.example/remembered"
         answers = json.loads(env("STAND_IN_ANSWERS") or "{}")
         answer = next((a for key, a in answers.items() if key in question),
                       "The stand-in answer.")
-        source = env("STAND_IN_SOURCE") or url
         body = {"found": True, "answer": answer, "sources": [{"title": "Stand-in result",
                                                                "url": source}]}
         if schema:
@@ -294,12 +339,13 @@ def play_claude(args, stdin):
             text = answer
         else:
             text = f"{answer}\n\n```json\n{json.dumps(body)}\n```"
+    # Claude Code 2.1.304 bills a search in modelUsage and leaves usage.server_tool_use at 0.
     result = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
               "duration_ms": 11200, "duration_api_ms": 9000, "total_cost_usd": 0.017,
-              "usage": {"server_tool_use": {"web_search_requests": 0}},
+              "usage": {"server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0}},
               "modelUsage": {model: {"webSearchRequests": searches, "costUSD": 0.017}},
-              "result": text}
-    if schema and searches and env("STAND_IN_SCHEMA") != "unsupported":
+              "permission_denials": denials, "result": text}
+    if schema and structured and env("STAND_IN_SCHEMA") != "unsupported":
         result["structured_output"] = structured
     assistant({"type": "text", "text": text})
     events.append(result)
@@ -722,9 +768,12 @@ def per_model(model: str, **values: str) -> dict[str, str]:
         "cost_usd_max": "0.017",
         "turns_max": "2",
         "seconds_max": "11.2",
+        "searched": "10",
+        "found_without_search": "0",
         "searches_total": "10",
         "sources": "10",
         "sources_in_results": "10",
+        "sources_not_in_results": "0",
     }
     return {f"model_{model}_{key}": value for key, value in {**base, **values}.items()}
 
@@ -749,15 +798,18 @@ def test_every_question_the_ticket_asks_is_answered_by_a_number_or_a_word(devbox
         # Search through the fence, on the librarian's setup token
         "fenced_search_answered": "yes",
         "librarian_token_search": "yes",
+        "fenced_search_outcome": "searched",
         "fenced_search_tools": "WebSearch",
         "fenced_search_calls": "1",
+        "fenced_search_ran": "1",
+        "fenced_search_denied": "0",
         "fenced_search_requests": "1",
         "fenced_search_turns": "2",
         "fenced_search_seconds": "11.2",
         "fenced_search_cost_usd": "0.017",
-        "search_input_fields": "allowed_domains,query",
-        "search_result_fields": "durationSeconds,query,results",
-        "search_result_links": "1",
+        "search_input_fields": "query",
+        "search_result_fields": "durationSeconds,query,results,searchCount",
+        "search_result_links": "2",
         # The capture
         "lookup_monitor": "ran",
         "capture_packets": "10",
@@ -778,15 +830,19 @@ def test_every_question_the_ticket_asks_is_answered_by_a_number_or_a_word(devbox
         "denied_tools_ran": "no",
         # No fetch
         "canary_open_tools_called": "WebSearch",
+        "canary_open_search": "searched",
         "canary_open_searches": "1",
         "canary_open_requests": "none",
+        "canary_search_search": "searched",
         "canary_search_searches": "1",
         "canary_query_as_is": "yes",
         "canary_search_requests": "none",
         # Structured output
         "json_schema_tools": "StructuredOutput,WebSearch",
         "json_schema_works": "yes",
+        "json_schema_search": "searched",
         "fenced_json_works": "yes",
+        "fenced_json_search": "searched",
         "questions_answer_form": "json-schema",
         # Nothing persists
         "transcripts_kept_default": "1",
@@ -800,9 +856,12 @@ def test_every_question_the_ticket_asks_is_answered_by_a_number_or_a_word(devbox
         **per_model("claude-sonnet-5-5"),
         # Two setup tokens
         "second_token_search": "yes",
+        "second_token_outcome": "searched",
         "librarian_token_after_second": "yes",
         # What the spike spent
         "spike_sessions": "39",
+        "spike_searches_ran": "27",
+        "spike_searches_denied": "0",
         "spike_search_requests": "27",
         "spike_cost_usd": "0.663",
     }
@@ -825,7 +884,7 @@ def test_the_findings_are_kept_under_the_tickets_questions_with_each_question_on
         "## Each question on each model",
     ):
         assert heading in report
-    assert "- A search-only session answered a public question: yes" in report
+    assert "- A search-only session searched and answered a public question: yes" in report
     assert "- Tools, flag set skip-tools-allowed: WebSearch" in report
     table = (devbox.results / "questions.tsv").read_text().splitlines()
     assert table[0].split("\t")[:3] == ["model", "question", "kind"]
@@ -836,6 +895,8 @@ def test_the_findings_are_kept_under_the_tickets_questions_with_each_question_on
         for question_id, kind, _, _ in QUESTIONS
     ]
     assert all(line.split("\t")[-1] == "The stand-in answer." for line in table[1:])
+    assert {line.split("\t")[4] for line in table[1:]} == {"searched"}
+    assert {line.split("\t")[7] for line in table[1:]} == {"search"}
     assert report.count("| claude-haiku-5-5 | ") == len(QUESTIONS)
     assert (devbox.results / "init-messages.md").read_text().count("- Tools: WebSearch") == 8
     assert "## DNS questions on the wire, by name" in (devbox.results / "capture.md").read_text()
@@ -889,10 +950,14 @@ def test_the_vm_is_built_from_the_librarians_profile_and_nothing_is_shared_into_
 
 def test_the_managed_settings_deny_every_tool_the_librarians_do_but_web_search():
     """The librarian's deny everything but the file tools; the spike's deny those too, and keep
-    every switch the librarian's has."""
+    every switch the librarian's has. They allow web search themselves: under
+    allowManagedPermissionRulesOnly, Claude Code 2.1.304 refused WebSearch in print mode when the
+    grant came only from --allowedTools or a --settings file."""
     spike = json.loads((DEPLOY / "search-spike" / "managed-settings.json").read_text())
     librarian = json.loads((DEPLOY / "librarian" / "managed-settings.json").read_text())
 
+    assert spike["permissions"]["allow"] == ["WebSearch"]
+    assert spike["allowManagedPermissionRulesOnly"] is True
     denied = set(spike["permissions"]["deny"])
     assert set(librarian["permissions"]["deny"]) - {"WebSearch"} <= denied
     assert {"Read", "Edit", "Write", "Glob", "Grep"} <= denied
@@ -941,6 +1006,18 @@ def test_a_second_token_that_replaces_the_librarians_is_found_and_the_fix_given(
     assert devbox.findings()["second_token_search"] == "yes"
     assert devbox.findings()["librarian_token_after_second"] == "no"
     assert "setup-wizard.sh --librarian" in run.said
+
+
+def test_a_second_token_the_api_refuses_is_told_from_a_search_that_failed(devbox: Devbox):
+    """The first run's second token came back 401: that's no finding about search."""
+    run = the_spike(devbox, STAND_IN_TOKENS=LIBRARIAN_TOKEN)
+
+    assert run.status == 0, run.said
+    findings = devbox.findings()
+    assert findings["second_token_search"] == "no"
+    assert findings["second_token_outcome"] == "auth-failed"
+    assert findings["librarian_token_after_second"] == "yes"
+    assert "the API refused the second token" in run.said
 
 
 def test_the_owner_can_leave_the_second_token_out(devbox: Devbox):
@@ -1072,8 +1149,48 @@ def test_an_answers_words_and_sources_are_checked_against_the_expected_and_the_r
     assert findings["model_claude-haiku-5-5_sources_in_results"] == "0"
     row = (devbox.results / "questions.tsv").read_text().splitlines()[1].split("\t")
     assert row[:2] == ["claude-haiku-5-5", "e1"]
-    assert row[10] == "yes"
+    assert row[12] == "yes"
+    assert row[13:15] == ["1", "0"]
     assert row[-1] == "It will be played at SoFi Stadium."
+    assert findings["model_claude-haiku-5-5_sources_not_in_results"] == "10"
+
+
+def test_a_link_only_the_search_summary_names_is_not_one_the_search_returned(devbox: Devbox):
+    the_spike(devbox, STAND_IN_SOURCE="https://example.org/named-in-the-summary")
+
+    assert devbox.findings()["model_claude-haiku-5-5_sources_in_results"] == "0"
+    assert devbox.findings()["model_claude-haiku-5-5_sources_not_in_results"] == "10"
+
+
+def test_answers_found_without_a_search_are_counted_and_marked_as_from_memory(devbox: Devbox):
+    """When search was denied, both models still answered, some as found and with sources: an
+    answer that rests on no search is told apart, question by question and model by model."""
+    the_spike(
+        devbox,
+        STAND_IN_SEARCH_FOR=json.dumps({"Boston Marathon": "denied", "Habitat": "none"}),
+    )
+
+    findings = devbox.findings()
+    for model in ("claude-haiku-5-5", "claude-sonnet-5-5"):
+        assert findings[f"model_{model}_searched"] == "8"
+        assert findings[f"model_{model}_found"] == "10"
+        assert findings[f"model_{model}_found_without_search"] == "2"
+        assert findings[f"model_{model}_sources_in_results"] == "8"
+        assert findings[f"model_{model}_sources_not_in_results"] == "2"
+    rows = [
+        line.split("\t") for line in (devbox.results / "questions.tsv").read_text().splitlines()
+    ]
+    assert rows[0][4] == "search" and rows[0][7] == "answer_from"
+    by_question = {row[1]: row for row in rows[1:] if row[0] == "claude-haiku-5-5"}
+    assert (by_question["e2"][4], by_question["e2"][6], by_question["e2"][7]) == (
+        "denied",
+        "yes",
+        "memory",
+    )
+    assert by_question["o3"][4] == "no-search" and by_question["o3"][7] == "memory"
+    assert by_question["e1"][4] == "searched" and by_question["e1"][7] == "search"
+    report = (devbox.results / "findings.md").read_text()
+    assert "| Model | Question | Kind | Finished | Search | In form | Found | From |" in report
 
 
 # The canary
@@ -1220,6 +1337,46 @@ def stopped_by(devbox: Devbox, steps: dict[str, Step] | None = None, **env: str)
         play(run, steps if steps is not None else the_owner())
     run.ends()
     return run
+
+
+def test_a_first_search_that_is_denied_stops_the_spike_there_and_says_why(devbox: Devbox):
+    """A refusal is no search: the run that answered every question from memory must stop at
+    its first session, before the canary and the usage are asked for."""
+    run = stopped_by(devbox, STAND_IN_SEARCH="denied")
+
+    assert run.status == 1
+    assert "the first search was denied" in run.said
+    assert "The canary address:" not in run.said
+    assert len(devbox.sessions()) == 1
+    findings = devbox.findings()
+    assert findings["fenced_search_answered"] == "no"
+    assert findings["librarian_token_search"] == "no"
+    assert findings["fenced_search_outcome"] == "denied"
+    assert findings["fenced_search_ran"] == "0"
+    assert findings["fenced_search_denied"] == "1"
+    assert findings["vm_deleted"] == "yes"
+    assert (devbox.root / "tcpdump-stopped").exists()
+    assert "- Its search: denied" in (devbox.results / "findings.md").read_text()
+
+
+def test_a_first_search_that_fails_stops_the_spike_there_and_says_why(devbox: Devbox):
+    run = stopped_by(devbox, STAND_IN_SEARCH="error")
+
+    assert run.status == 1
+    assert "the first search came back as an error" in run.said
+    assert len(devbox.sessions()) == 1
+    assert devbox.findings()["fenced_search_outcome"] == "error"
+    assert devbox.findings()["fenced_search_answered"] == "no"
+    assert SPIKE_VM not in devbox.vms()
+
+
+def test_a_first_session_that_answers_without_searching_stops_the_spike(devbox: Devbox):
+    run = stopped_by(devbox, STAND_IN_SEARCH="none")
+
+    assert run.status == 1
+    assert "answered without searching" in run.said
+    assert len(devbox.sessions()) == 1
+    assert devbox.findings()["fenced_search_outcome"] == "no-search"
 
 
 def test_a_vm_that_isnt_fenced_stops_the_spike_before_anything_runs_in_it(devbox: Devbox):

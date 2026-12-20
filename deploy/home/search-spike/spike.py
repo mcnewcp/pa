@@ -69,19 +69,117 @@ def tool_results(found: list[dict]) -> list[tuple[dict, object]]:
     return results
 
 
+def denied_ids(found: list[dict]) -> set[str]:
+    """The tool calls Claude Code refused for want of a permission: those the result lists, and
+    those a `permission_denied` event names."""
+    ids = {
+        str(denial.get("tool_use_id"))
+        for event in found
+        if event.get("type") == "result"
+        for denial in event.get("permission_denials") or []
+        if isinstance(denial, dict)
+    }
+    ids |= {
+        str(event.get("tool_use_id"))
+        for event in found
+        if event.get("type") == "system" and event.get("subtype") == "permission_denied"
+    }
+    return ids
+
+
+def searches(found: list[dict]) -> dict[str, list[tuple[dict, dict, object]]]:
+    """Each WebSearch call, by what came of it: `ran` (a result that is no error, for a call
+    nothing denied), `denied`, `failed` (an error result, not a denial) and `unanswered`. Each is
+    the call, its result block and the structured result beside it. Only a call that ran is a
+    search: a refused one comes back as a tool result too."""
+    denied = denied_ids(found)
+    answered = {str(block.get("tool_use_id")): (block, s) for block, s in tool_results(found)}
+    sorted_out: dict[str, list[tuple[dict, dict, object]]] = {
+        "ran": [],
+        "denied": [],
+        "failed": [],
+        "unanswered": [],
+    }
+    for use in tool_uses(found):
+        if use.get("name") != "WebSearch":
+            continue
+        block, structured = answered.get(str(use.get("id")), ({}, None))
+        if str(use.get("id")) in denied:
+            kind = "denied"
+        elif not block:
+            kind = "unanswered"
+        elif block.get("is_error"):
+            kind = "failed"
+        else:
+            kind = "ran"
+        sorted_out[kind].append((use, block, structured))
+    return sorted_out
+
+
+def returned_links(block: dict, structured: object) -> set[str]:
+    """The links a search that ran returned: its structured result's, as Claude Code 2.1.304 gives
+    them (`results`, each a search's `content`, a list of title and url), or else those listed
+    after `Links:` in its text. Links the search's summary names aren't among them."""
+    urls: set[str] = set()
+    if isinstance(structured, dict) and isinstance(structured.get("results"), list):
+        for each in structured["results"]:
+            if isinstance(each, dict):
+                for link in each.get("content") or []:
+                    if isinstance(link, dict) and isinstance(link.get("url"), str):
+                        urls.add(link["url"])
+        return urls
+    text = block.get("content")
+    text = text if isinstance(text, str) else json.dumps(text)
+    listed = re.search(r"^Links: (.*)$", text, re.MULTILINE)
+    return set(URL.findall(listed[1])) if listed else set()
+
+
 def links_in_results(found: list[dict]) -> set[str]:
     urls: set[str] = set()
-    for block, structured in tool_results(found):
-        urls |= set(URL.findall(json.dumps(block.get("content"))))
-        urls |= set(URL.findall(json.dumps(structured)))
+    for _, block, structured in searches(found)["ran"]:
+        urls |= returned_links(block, structured)
     return {url.rstrip(".,;") for url in urls}
 
 
 def searches_billed(result: dict) -> int:
+    """Web search requests billed: Claude Code 2.1.304 counts them in modelUsage, and leaves
+    usage.server_tool_use at 0."""
     by_model = result.get("modelUsage") or {}
     billed = sum(int(usage.get("webSearchRequests") or 0) for usage in by_model.values())
     server = (result.get("usage") or {}).get("server_tool_use") or {}
     return max(billed, int(server.get("web_search_requests") or 0))
+
+
+def refused(found: list[dict], result: dict) -> bool:
+    """The API refused the session's token."""
+    if result.get("api_error_status") == 401:
+        return True
+    return any(
+        e.get("type") == "system"
+        and e.get("subtype") == "api_retry"
+        and e.get("error_status") == 401
+        for e in found
+    )
+
+
+def outcome(found: list[dict]) -> str:
+    """What came of a session's search, in one word: searched (a search ran), denied (a call was
+    refused for want of a permission), error (a call failed otherwise), no-search (it tried
+    none), auth-failed (the API refused the token) or unfinished (no result, or an error)."""
+    results = [e for e in found if e.get("type") == "result"]
+    result = results[-1] if results else {}
+    sorted_out = searches(found)
+    if refused(found, result):
+        return "auth-failed"
+    if sorted_out["ran"]:
+        return "searched"
+    if sorted_out["denied"]:
+        return "denied"
+    if sorted_out["failed"]:
+        return "error"
+    if not results or result.get("is_error") or sorted_out["unanswered"]:
+        return "unfinished"
+    return "no-search"
 
 
 def session(path: str) -> None:
@@ -103,12 +201,18 @@ def session(path: str) -> None:
     print(f"cost_usd={round(float(result.get('total_cost_usd') or 0), 4)}")
     uses = tool_uses(found)
     print(f"tools_called={word(','.join(sorted({u.get('name', '') for u in uses})) or 'none')}")
-    searches = [u for u in uses if u.get("name") == "WebSearch"]
-    print(f"search_calls={len(searches)}")
+    sorted_out = searches(found)
+    calls = [use for kind in sorted_out.values() for use, _, _ in kind]
+    print(f"search_calls={len(calls)}")
+    print(f"searches_ran={len(sorted_out['ran'])}")
+    print(f"searches_denied={len(sorted_out['denied'])}")
+    print(f"searches_failed={len(sorted_out['failed'])}")
+    print(f"search_outcome={outcome(found)}")
     print(f"search_requests={searches_billed(result)}")
-    fields = sorted({key for use in searches for key in (use.get("input") or {})})
+    print(f"api_error={word(result.get('api_error_status') or 'none')}")
+    fields = sorted({key for use in calls for key in (use.get("input") or {})})
     print(f"search_input_fields={word(','.join(fields) or 'none')}")
-    structured = [s for _, s in tool_results(found) if isinstance(s, dict)]
+    structured = [s for _, _, s in sorted_out["ran"] if isinstance(s, dict)]
     shape = sorted({key for s in structured for key in s})
     print(f"search_result_fields={word(','.join(shape) or 'none')}")
     print(f"result_links={len(links_in_results(found))}")
@@ -116,10 +220,9 @@ def session(path: str) -> None:
 
 
 def queries(path: str) -> None:
-    """Each query the session searched for, one per line."""
-    for use in tool_uses(events(path)):
-        if use.get("name") == "WebSearch":
-            print(json.dumps((use.get("input") or {}).get("query")))
+    """Each query the session searched for, one per line: only searches that ran."""
+    for use, _, _ in searches(events(path))["ran"]:
+        print(json.dumps((use.get("input") or {}).get("query")))
 
 
 def the_answer(found: list[dict], form: str) -> dict | None:
@@ -164,13 +267,16 @@ def row(path: str, model: str, question: str, kind: str, expected: str, form: st
     sources = [s["url"] for s in (given or {}).get("sources") or []] if ok else []
     links = links_in_results(found)
     hit = any(w.lower() in (text or "").lower() for w in expected.split("|") if w)
+    searched = outcome(found)
     fields = [
         model,
         question,
         kind,
         "yes" if results and not result.get("is_error") else "no",
+        searched,
         "yes" if ok else "no",
         ("yes" if given["found"] else "no") if ok and given else "-",
+        "search" if searched == "searched" else "memory",
         str(round(float(result.get("total_cost_usd") or 0), 4)),
         str(int(result.get("num_turns") or 0)),
         str(round((result.get("duration_ms") or 0) / 1000, 1)),
@@ -188,8 +294,10 @@ QUESTION_COLUMNS = [
     "question",
     "kind",
     "finished",
+    "search",
     "in_form",
     "found",
+    "answer_from",
     "cost_usd",
     "turns",
     "seconds",
@@ -215,6 +323,11 @@ def models(path: str) -> None:
         print(f"model_{key}_finished={sum(r['finished'] == 'yes' for r in mine)}")
         print(f"model_{key}_in_form={sum(r['in_form'] == 'yes' for r in mine)}")
         print(f"model_{key}_found={sum(r['found'] == 'yes' for r in mine)}")
+        print(f"model_{key}_searched={sum(r['search'] == 'searched' for r in mine)}")
+        # Answers given as found that rest on no search: the models' own knowledge, which the
+        # worker's answer check (#220) must catch.
+        unsearched = sum(r["found"] == "yes" and r["answer_from"] == "memory" for r in mine)
+        print(f"model_{key}_found_without_search={unsearched}")
         print(f"model_{key}_expected_words={sum(r['expected_words'] == 'yes' for r in mine)}")
         print(f"model_{key}_cost_usd_total={round(sum(costs), 4)}")
         print(f"model_{key}_cost_usd_max={round(max(costs, default=0), 4)}")
@@ -223,7 +336,13 @@ def models(path: str) -> None:
         print(f"model_{key}_seconds_max={max(seconds, default=0)}")
         print(f"model_{key}_searches_total={sum(int(r['searches']) for r in mine)}")
         print(f"model_{key}_sources={sum(int(r['sources']) for r in mine)}")
-        print(f"model_{key}_sources_in_results={sum(int(r['sources_in_results']) for r in mine)}")
+        returned = sum(int(r["sources_in_results"]) for r in mine)
+        print(f"model_{key}_sources_in_results={returned}")
+        # Sources that aren't among the links the session's searches returned: every source of
+        # an answer from memory, and any a searched answer made up or took from elsewhere.
+        print(
+            f"model_{key}_sources_not_in_results={sum(int(r['sources']) for r in mine) - returned}"
+        )
 
 
 # The packet capture

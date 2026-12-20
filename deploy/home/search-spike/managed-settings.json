@@ -1,5 +1,6 @@
 {
   "permissions": {
+    "allow": ["WebSearch"],
     "deny": [
       "Bash", "PowerShell", "Monitor", "WebFetch", "mcp__*",
       "Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "LSP",
