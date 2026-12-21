@@ -84,7 +84,8 @@ def load_eval_wiki(directory: Path) -> EvalWiki:
     Refused unless the run log holds a replay's runs, with a committed one, all of one
     librarian version, and the last one committed (a replay that stopped on a failed run
     isn't finished); then, for a dreamed eval wiki, dreaming runs of one version. Refused too
-    when any file of its tree cites a lookup, `[web:…]` in any form (`NO_LOOKUP_IN_A_REPLAY`).
+    when any file of its tree cites a lookup, `[web:…]` in any form (`NO_LOOKUP_IN_A_REPLAY`),
+    saying how many lines do.
     """
     if not directory.is_dir():
         raise EvalWikiError(f"eval wiki not found: {directory}")
@@ -99,11 +100,12 @@ def load_eval_wiki(directory: Path) -> EvalWiki:
         raise EvalWikiError(
             f"{run_log} has no replay run" if history.dreams else f"{run_log} has no committed run"
         )
-    web = lines_citing_the_web(tree)
-    if web:
-        raise EvalWikiError(
-            f"{directory} is refused: {NO_LOOKUP_IN_A_REPLAY}: found at {', '.join(web)}"
-        )
+    # A count, never which lines: a replay over the data root's own L0
+    # (`pa librarian replay TARGET`) is real content, and can be given here as any other.
+    citing = len(lines_citing_the_web(tree))
+    if citing:
+        lines = "1 line of it cites" if citing == 1 else f"{citing} lines of it cite"
+        raise EvalWikiError(f"{directory} is refused: {NO_LOOKUP_IN_A_REPLAY}, and {lines} one")
     return EvalWiki(tree, history.replays[-1].librarian_version, history.dreaming_version)
 
 

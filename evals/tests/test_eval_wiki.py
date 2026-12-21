@@ -203,7 +203,7 @@ def test_a_replayed_eval_wiki_with_a_web_citation_is_refused_by_the_rule(tmp_pat
 
     assert str(refused.value) == (
         f"{directory} is refused: lookups never run in a replay, so a replayed wiki holds no "
-        "[web:…] line: found at topics/daves-wedding.md:12"
+        "[web:…] line, and 1 line of it cites one"
     )
 
 
@@ -214,11 +214,11 @@ def test_a_dreamed_eval_wiki_with_a_web_citation_anywhere_is_refused_too(tmp_pat
     day = directory / "wiki" / "days" / "2026-09-14.md"
     day.write_text(day.read_text() + "- Something [WEB:W2]\n")
 
-    with pytest.raises(EvalWikiError, match=r"no \[web:…\] line: found at "):
+    with pytest.raises(EvalWikiError) as refused:
         load_eval_wiki(directory)
 
-    with pytest.raises(EvalWikiError, match=r"days/2026-09-14\.md:2, proposals\.md:3$"):
-        load_eval_wiki(directory)
+    # A count, never a page's name: a replay over the data root's own L0 is real content.
+    assert str(refused.value).endswith("no [web:…] line, and 2 lines of it cite one")
 
 
 def test_the_glossary_says_what_a_dreamed_eval_wiki_is():
