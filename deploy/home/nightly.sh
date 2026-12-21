@@ -12,10 +12,13 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
 job_environment
-# Its own sandbox, backup repository and password file: a librarian command or restic variables
-# from the environment could run claude elsewhere, or point the backup elsewhere.
-unset PA_LIBRARIAN_COMMAND RESTIC_PASSWORD RESTIC_PASSWORD_COMMAND RESTIC_REPOSITORY_FILE
+# Its own sandboxes, backup repository and password file: a librarian or research worker command
+# or restic variables from the environment could run claude elsewhere, or point the backup
+# elsewhere.
+unset PA_LIBRARIAN_COMMAND PA_RESEARCH_COMMAND RESTIC_PASSWORD RESTIC_PASSWORD_COMMAND \
+  RESTIC_REPOSITORY_FILE
 export PA_LIBRARIAN_SANDBOX=$DEPLOY_DIR/librarian-sandbox.sh
+export PA_RESEARCH_SANDBOX=$DEPLOY_DIR/research-sandbox.sh
 # How often the job dreams is the deployment's to say (lib.sh), never the environment's: unset,
 # `pa nightly` would dream weekly.
 export PA_LIBRARIAN_DREAMING_INTERVAL_DAYS=$PA_DREAMING_INTERVAL_DAYS

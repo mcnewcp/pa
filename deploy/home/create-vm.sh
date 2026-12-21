@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: create-vm.sh [--vm assistant|librarian]
+# Usage: create-vm.sh [--vm assistant|librarian|research]
 #
 # Creates a PA VM, by default the assistant's, from its profile (profile.yaml, or the
-# librarian's in librarian/) and waits for cloud-init to finish. Re-running updates the profile
+# librarian's in librarian/, or the research worker's in research/) and waits for cloud-init to finish. Re-running updates the profile
 # (limits apply live) and leaves an existing VM alone.
 #
 # The assistant's VM is built open (#91): its profile's NIC, on its fenced bridge, is shadowed by
@@ -11,11 +11,13 @@
 # it and it holds no credential yet; fence-vm.sh fences it next, and mount-store.sh refuses it
 # until then.
 #
-# The librarian's VM is left stopped: it runs only for librarian runs (librarian-sandbox.sh).
+# The librarian's VM is left stopped: it runs only for librarian runs (librarian-sandbox.sh). So
+# is the research worker's, which runs only for the research step (research-sandbox.sh). Both are
+# fenced from their first boot, on the librarian's bridge.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 take_vm_option "$@"
-((${#ARGS[@]} == 0)) || die "usage: create-vm.sh [--vm assistant|librarian]"
+((${#ARGS[@]} == 0)) || die "usage: create-vm.sh [--vm assistant|librarian|research]"
 
 incus profile show "$PA_PROFILE" >/dev/null 2>&1 || incus profile create "$PA_PROFILE" </dev/null
 incus profile edit "$PA_PROFILE" <"$PA_VM_PROFILE_FILE"
@@ -62,5 +64,10 @@ case $PA_VM_ROLE in
       die "$PA_USER is uid $vm_uid in $PA_VM but you are uid $(id -u): it couldn't write the wiki"
     incus stop "$PA_VM"
     log "$PA_VM is created, and stopped until a run starts it"
+    ;;
+  research)
+    # Nothing it writes reaches the devbox, so its uid is its own.
+    incus stop "$PA_VM"
+    log "$PA_VM is created, and stopped until a research step starts it"
     ;;
 esac

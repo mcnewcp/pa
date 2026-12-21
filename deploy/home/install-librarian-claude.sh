@@ -10,18 +10,4 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 select_vm librarian
 
-version=$PA_LIBRARIAN_CLAUDE_VERSION
-binary=$(claude_code_binary "$version")
-
-vm_running || { incus start "$PA_VM"; started=1; }
-trap '[[ ${started:-} ]] && incus stop "$PA_VM"' EXIT
-wait_for_agent
-
-incus file push --quiet --uid 0 --gid 0 --mode 0755 "$binary" "$PA_VM$PA_LIB_VM_CLAUDE"
-incus exec "$PA_VM" -- mkdir -p "$(dirname "$PA_LIB_VM_MANAGED_SETTINGS")"
-incus file push --quiet --uid 0 --gid 0 --mode 0644 "$PA_LIBRARIAN_MANAGED_SETTINGS" \
-  "$PA_VM$PA_LIB_VM_MANAGED_SETTINGS"
-
-installed=$(incus exec "$PA_VM" -- runuser -u "$PA_USER" -- "$PA_LIB_VM_CLAUDE" --version)
-[[ $installed == "$version "* ]] || die "$PA_VM runs Claude Code $installed, not $version"
-log "$PA_VM runs Claude Code $installed, with the managed settings"
+install_fenced_claude "$PA_LIBRARIAN_CLAUDE_VERSION" "$PA_LIBRARIAN_MANAGED_SETTINGS"
