@@ -83,6 +83,42 @@ REFUSED = {
     "the line separator": (found("Check-in · 4 p.m."), "separates a fact line's parts"),
     "a list marker at the start": (found("- Check-in is at 4 p.m."), "begins with"),
     "an empty answer": (found("  "), "it is empty"),
+    "a tab": (found("Check-in\tis at 4 p.m."), "a control or format character (U+0009)"),
+    "a bell": (found("Check-in is at 4 p.m.\a"), "a control or format character (U+0007)"),
+    "a bidi override": (
+        found("Check-in is at \u202e.m.p 4"),
+        "a control or format character (U+202E)",
+    ),
+    "a zero-width space": (
+        found("Check-in is at 4\u200bp.m."),
+        "a control or format character (U+200B)",
+    ),
+    "a separator spaced with no-break spaces": (
+        found("Check-in is at 4 p.m.\u00a0·\u00a0retrieved 2027-03-01"),
+        "a space other than a plain space (U+00A0)",
+    ),
+    "a thin space": (found("Check-in is at 4\u2009p.m."), "a space other than a plain space"),
+    # What can't be stored and written back as it came, or has no meaning in plain words.
+    "a lone surrogate": (
+        found("Check-in is at 4 p.m.\ud800"),
+        "a surrogate, private-use, or unassigned character (U+D800)",
+    ),
+    "a private-use character": (
+        found("Check-in is at 4 p.m. \ue000"),
+        "a surrogate, private-use, or unassigned character (U+E000)",
+    ),
+    "an unassigned code point": (
+        found("Check-in is at 4\u0378 p.m."),
+        "a surrogate, private-use, or unassigned character (U+0378)",
+    ),
+    "a noncharacter": (
+        found("Check-in is at 4 p.m.\uffff"),
+        "a surrogate, private-use, or unassigned character (U+FFFF)",
+    ),
+    "a source that can't be stored": (
+        found("Check-in is at 4 p.m.", Source(title="Lodge \udc80", url=LODGE.url)),
+        "a source holds a character that can't be stored (U+DC80)",
+    ),
     "a found answer with no source": (
         Answer(found=True, answer="Check-in is at 4 p.m.", sources=()),
         "it names no source",

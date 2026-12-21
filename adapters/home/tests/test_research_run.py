@@ -9,14 +9,18 @@ here is fictional.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import textwrap
+from collections import Counter
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from email.utils import format_datetime
 from pathlib import Path
@@ -25,15 +29,25 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pa_core.librarian.lint import Thresholds, lint
+from pa_core.librarian.lint import Finding, LintReport, Thresholds, lint
+from pa_core.librarian.lookups import FAILED_NIGHTS, asked_questions
 from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.research import ResearchOutcome
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Search, Source
 from pa_core.librarian.session import LibrarianRunError
+from pa_core.librarian.wiki import parse_fact, parse_question
+from pa_core.librarian.worker import WorkerFailure, WorkerReply, WorkerSearch
 from pa_core.owner import Owner
 from pa_home import research as research_step
 from pa_home import research_project
 from pa_home.cli import main
-from pa_home.config import DataRoot, load_research_config
+from pa_home.config import (
+    DataRoot,
+    load_librarian_config,
+    load_owner,
+    load_research_config,
+    load_time_zone,
+)
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.lock import data_root_lock
 from pa_home.research_log import FilesystemResearchLog
@@ -149,7 +163,7 @@ def answered(answer: str = FOUND, *sources: Source, query: str | None = None) ->
     }
 
 
-def replies(data_root: Path, by_question: dict[str, dict[str, Any]]) -> None:
+def replies(data_root: Path, by_question: dict[str, Any]) -> None:
     """The worker's session for each question, by the question (`research`), beside the
     librarian's script as it was."""
     path = data_root.parent / "script.json"
@@ -466,36 +480,32 @@ DENIED = {**answered(), "searches": [{**answered()["searches"][0], "denied": Tru
 NO_ANSWER_GIVEN = {**answered(), "answer": None}
 
 NOT_CLEAN = {
-    "found nothing": (SEARCHED_NOTHING, Outcome.NO_ANSWER, None),
-    "too long": (answered("The lodge " + "a" * 290 + "."), Outcome.FAILED, "301 characters"),
-    "names a site": (
-        answered("The lodge.example.com page gives 4 p.m."),
-        Outcome.FAILED,
-        "address",
-    ),
-    "from memory": (MEMORY, Outcome.FAILED, "no search ran"),
-    "a source no search returned": (UNRETURNED, Outcome.FAILED, "isn't among the links"),
-    "a denied search": (DENIED, Outcome.FAILED, "no search ran"),
-    "no answer given": (NO_ANSWER_GIVEN, Outcome.FAILED, "shape"),
-    "the session failed": ({"fail": "Something went wrong"}, Outcome.FAILED, "failed"),
+    "too long": (answered("The lodge " + "a" * 290 + "."), "301 characters", 2),
+    "names a site": (answered("The lodge.example.com page gives 4 p.m."), "address", 2),
+    "no answer given": (NO_ANSWER_GIVEN, "shape", 2),
+    "from memory": (MEMORY, "no search ran", 1),
+    "a source no search returned": (UNRETURNED, "isn't among the links", 1),
+    "a denied search": (DENIED, "no search ran", 1),
+    "the session failed": ({"fail": "Something went wrong"}, "failed", 1),
 }
+"""A failed lookup: an answer out of form is asked for once more in the same step (#221), and
+any other failure is the night's."""
 
 
 @pytest.mark.parametrize("case", NOT_CLEAN, ids=list(NOT_CLEAN))
-def test_a_lookup_that_doesnt_go_cleanly_is_logged_and_its_line_stays(data_root: Path, case: str):
+def test_a_failed_lookup_is_logged_and_its_line_stays(data_root: Path, case: str):
     asked = ask(data_root, question_line(CHECK_IN))
     before = commits(data_root)
-    reply, outcome, why = NOT_CLEAN[case]
+    reply, why, sent = NOT_CLEAN[case]
     replies(data_root, {CHECK_IN: reply})
 
     assert research() == 0
 
-    [lookup] = records(data_root)
-    assert (lookup.question, lookup.outcome) == (CHECK_IN, outcome)
-    assert (lookup.answer, lookup.retrieved, lookup.sources) == (None, None, ())
-    if why is None:
-        assert lookup.failure is None
-    else:
+    logged = records(data_root)
+    assert len(sessions(data_root, "research")) == len(logged) == sent
+    for lookup in logged:
+        assert (lookup.question, lookup.outcome) == (CHECK_IN, Outcome.FAILED)
+        assert (lookup.answer, lookup.retrieved, lookup.sources) == (None, None, ())
         assert lookup.failure is not None and why in lookup.failure
         # Why it failed holds nothing that came back.
         assert "lodge" not in lookup.failure.lower()
@@ -597,6 +607,601 @@ def test_without_the_workers_command_nothing_is_sent_and_the_step_says_why(
     # Off, it needs no worker.
     monkeypatch.setenv("PA_RESEARCH_QUESTIONS_PER_NIGHT", "0")
     assert research() == 0
+
+
+# Lookups that don't go cleanly (#221): no answer, a re-ask, retries, reuse, a question on two
+# pages, a fact asked again, and a recording discarded or cut short. A night is the step run
+# at 2 a.m. on a day after the librarian run that asked.
+
+
+def night(n: int = 0) -> date:
+    """The `n`th night after the librarian run that asked."""
+    return TODAY + timedelta(days=1 + n)
+
+
+def research_on(day: date) -> ResearchOutcome:
+    """The research step over the data root, told it is 2 a.m. on `day`, configured as
+    `pa research run` is."""
+    return research_step.run(
+        DataRoot(Path(os.environ["PA_DATA_DIR"])),
+        owner=load_owner(),
+        time_zone=load_time_zone(),
+        librarian=load_librarian_config(),
+        config=load_research_config(),
+        now=lambda: datetime.combine(day, time(2), CHICAGO),
+    )
+
+
+def marked(question: str, day: date, asked: date = DAY) -> str:
+    """A question line the host marked as having got no answer on `day`."""
+    return (
+        f"- [needs lookup: {question}] · asked {asked.isoformat()} · no answer {day} [ep:{HOTEL}]"
+    )
+
+
+def fact(answer: str, day: date, lookup: str) -> str:
+    return f"- {answer.removesuffix('.')} · retrieved {day.isoformat()} [web:{lookup}]"
+
+
+def edit(data_root: Path, text: str, path: str = PAGE) -> None:
+    """`path` written as `text` and committed by hand, as the owner might."""
+    (data_root / "wiki" / path).parent.mkdir(parents=True, exist_ok=True)
+    (data_root / "wiki" / path).write_text(text)
+    git(data_root, "add", "-A")
+    owner = ("-c", "user.name=Owner", "-c", "user.email=owner@example.com")
+    git(data_root, *owner, "commit", "-q", "-m", "an edit by hand")
+
+
+TOO_LONG = answered("The lodge " + "a" * 290 + ".")
+"""An answer out of form: 301 characters."""
+FAILING = {"fail": "Something went wrong"}
+
+
+def test_a_question_found_false_is_marked_no_answer_and_not_sent_the_next_night(
+    data_root: Path,
+):
+    asked = ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: SEARCHED_NOTHING})
+
+    outcome = research_on(night(0))
+
+    [lookup] = records(data_root)
+    assert lookup.outcome is Outcome.NO_ANSWER
+    assert committed(data_root) == asked.replace(
+        question_line(CHECK_IN), marked(CHECK_IN, night(0))
+    )
+    assert (outcome.marked, outcome.facts) == (1, 0)
+    assert fields(commits(data_root)[0])["Research-Marked"] == "1"
+    assert lint_errors(data_root) == []
+    before = commits(data_root)
+    for later in (night(1), night(30)):
+        research_on(later)
+    assert len(sessions(data_root, "research")) == 1
+    assert len(records(data_root)) == 1
+    assert commits(data_root) == before
+
+
+def test_an_answer_out_of_form_is_asked_for_once_more_and_recorded_when_in_form(
+    data_root: Path,
+):
+    asked = ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: [TOO_LONG, answered()]})
+
+    outcome = research_on(night(0))
+
+    assert [s["question"] for s in sessions(data_root, "research")] == [CHECK_IN, CHECK_IN]
+    first, second = records(data_root)
+    assert (first.id, first.outcome) == ("W1", Outcome.FAILED)
+    assert first.failure is not None and "301 characters" in first.failure
+    assert (second.id, second.outcome) == ("W2", Outcome.ANSWERED)
+    assert committed(data_root) == asked.replace(
+        question_line(CHECK_IN), fact(FOUND, night(0), "W2")
+    )
+    assert outcome.counts == {"answered": 1, "no answer": 0, "failed": 1}
+
+
+def test_a_second_answer_out_of_form_fails_the_lookup_for_the_night(data_root: Path):
+    asked = ask(data_root, question_line(CHECK_IN))
+    before = commits(data_root)
+    replies(data_root, {CHECK_IN: TOO_LONG})
+
+    outcome = research_on(night(0))
+
+    assert len(sessions(data_root, "research")) == 2
+    assert [lookup.outcome for lookup in records(data_root)] == [Outcome.FAILED] * 2
+    assert committed(data_root) == asked
+    assert (outcome.commit, commits(data_root)) == (None, before)
+
+
+def test_a_lookup_that_fails_on_three_nights_is_recorded_as_no_answer_on_the_third(
+    data_root: Path,
+):
+    asked = ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: FAILING})
+
+    research_on(night(0))
+    research_on(night(1))
+    assert committed(data_root) == asked
+    research_on(night(2))
+
+    assert [lookup.outcome for lookup in records(data_root)] == [Outcome.FAILED] * 3
+    assert committed(data_root) == asked.replace(
+        question_line(CHECK_IN), marked(CHECK_IN, night(2))
+    )
+    research_on(night(3))
+    assert len(sessions(data_root, "research")) == 3
+
+
+def test_a_lookup_that_fails_and_then_succeeds_is_recorded_on_the_second_night(
+    data_root: Path,
+):
+    asked = ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: [FAILING, answered()]})
+
+    research_on(night(0))
+    assert committed(data_root) == asked
+    research_on(night(1))
+
+    assert committed(data_root) == asked.replace(
+        question_line(CHECK_IN), fact(FOUND, night(1), "W2")
+    )
+
+
+SECOND_PAGE = "topics/kim-wedding-weekend.md"
+
+
+def test_an_answer_in_the_log_is_recorded_without_a_session_within_the_window_and_sent_after(
+    data_root: Path,
+):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered()})
+    research_on(night(0))
+    # A page that asks the same question later, as a rebuilt wiki would.
+    weekend = page(question_line(CHECK_IN, TODAY)).replace("# Kim wedding", "# Kim weekend")
+    edit(data_root, weekend, SECOND_PAGE)
+
+    outcome = research_on(night(6))
+
+    assert len(sessions(data_root, "research")) == 1
+    assert len(records(data_root)) == 1
+    assert committed(data_root, SECOND_PAGE) == weekend.replace(
+        question_line(CHECK_IN, TODAY), fact(FOUND, night(0), "W1")
+    )
+    assert (outcome.from_log, outcome.facts, outcome.lookups) == (1, 1, ())
+    assert fields(commits(data_root)[0])["Research-Recorded"] == "W1"
+    # After the window, the question is sent again.
+    edit(data_root, weekend, SECOND_PAGE)
+    research_on(night(7))
+    assert len(sessions(data_root, "research")) == 2
+    assert committed(data_root, SECOND_PAGE) == weekend.replace(
+        question_line(CHECK_IN, TODAY), fact(FOUND, night(7), "W2")
+    )
+
+
+def test_the_reuse_window_is_configuration(data_root: Path, monkeypatch: pytest.MonkeyPatch):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered()})
+    research_on(night(0))
+    weekend = page(question_line(CHECK_IN, TODAY)).replace("# Kim wedding", "# Kim weekend")
+    edit(data_root, weekend, SECOND_PAGE)
+    monkeypatch.setenv("PA_RESEARCH_REUSE_DAYS", "2")
+
+    research_on(night(2))
+
+    assert len(sessions(data_root, "research")) == 2
+
+
+def test_one_question_on_two_pages_makes_one_session_and_one_record_and_both_get_the_fact(
+    data_root: Path,
+):
+    ask(data_root, question_line(CHECK_IN))
+    weekend = page(question_line(CHECK_IN, TODAY)).replace("# Kim wedding", "# Kim weekend")
+    edit(data_root, weekend, SECOND_PAGE)
+    replies(data_root, {CHECK_IN: answered()})
+
+    outcome = research_on(night(0))
+
+    assert len(sessions(data_root, "research")) == 1
+    [lookup] = records(data_root)
+    line = fact(FOUND, night(0), lookup.id)
+    assert committed(data_root).splitlines()[-1] == line
+    assert committed(data_root, SECOND_PAGE).splitlines()[-1] == line
+    assert outcome.facts == 2
+    assert lint_errors(data_root) == []
+
+
+EARLIER = "Check-in at North Shore Lodge is at 3 p.m."
+
+
+def test_a_fact_asked_again_and_answered_is_replaced_by_the_new_fact_line(data_root: Path):
+    asked = ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered(EARLIER)})
+    research_on(night(0))
+    old = fact(EARLIER, night(0), "W1")
+    # Asked again under the fact, as dreaming does for a fact to check again.
+    again = question_line(CHECK_IN, night(20))
+    edit(data_root, asked.replace(question_line(CHECK_IN), f"{old}\n{again}"))
+    replies(data_root, {CHECK_IN: answered()})
+
+    outcome = research_on(night(20))
+
+    assert committed(data_root) == asked.replace(
+        question_line(CHECK_IN), fact(FOUND, night(20), "W2")
+    )
+    assert (outcome.facts, outcome.dropped) == (1, 1)
+    recorded = fields(commits(data_root)[0])
+    assert (recorded["Research-Facts"], recorded["Research-Dropped"]) == ("1", "1")
+    assert lint_errors(data_root) == []
+
+
+def test_a_fact_asked_again_with_no_answer_is_still_on_its_page(data_root: Path):
+    asked = ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered(EARLIER)})
+    research_on(night(0))
+    old = fact(EARLIER, night(0), "W1")
+    again = question_line(CHECK_IN, night(20))
+    edit(data_root, asked.replace(question_line(CHECK_IN), f"{old}\n{again}"))
+    replies(data_root, {CHECK_IN: SEARCHED_NOTHING})
+
+    research_on(night(20))
+
+    assert committed(data_root) == asked.replace(
+        question_line(CHECK_IN), f"{old}\n{marked(CHECK_IN, night(20), night(20))}"
+    )
+
+
+def failing_lint_at_recording(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lint with one rule more, that every fact line breaks: a rule the answer's form didn't
+    foresee, which is what a lint error at recording would be."""
+
+    def stricter(tree: Path, **given: Any) -> LintReport:
+        report = lint(tree, **given)
+        broken = tuple(
+            Finding(str(path.relative_to(tree)), "a rule every fact line breaks", number)
+            for path in sorted(tree.rglob("*.md"))
+            for number, line in enumerate(path.read_text().splitlines(), start=1)
+            if "[web:" in line
+        )
+        return replace(report, errors=report.errors + broken)
+
+    monkeypatch.setattr("pa_core.librarian.research.lint", stricter)
+
+
+def test_a_recording_that_fails_lint_commits_nothing_and_the_next_run_records_from_the_log(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    asked = ask(data_root, question_line(CHECK_IN))
+    before = commits(data_root)
+    replies(data_root, {CHECK_IN: answered()})
+    capsys.readouterr()
+
+    with monkeypatch.context() as patched:
+        failing_lint_at_recording(patched)
+        assert research() == 1
+
+    # The wiki is as last committed, the log keeps the answer, and the error is kept.
+    assert commits(data_root) == before
+    assert committed(data_root) == asked
+    assert (data_root / "wiki" / PAGE).read_text() == asked
+    assert git(data_root, "status", "--porcelain") == ""
+    [lookup] = records(data_root)
+    assert lookup.outcome is Outcome.ANSWERED
+    kept = DataRoot(data_root).run_errors / "research-run.txt"
+    assert "a rule every fact line breaks" in kept.read_text()
+    err = capsys.readouterr().err
+    assert str(kept) in err
+    assert "a rule every fact line breaks" not in err and FOUND not in err
+    # The next run records the logged answer without a session.
+
+    outcome = research_on(TODAY)
+
+    assert len(sessions(data_root, "research")) == 1
+    assert committed(data_root) == asked.replace(question_line(CHECK_IN), fact(FOUND, TODAY, "W1"))
+    assert outcome.from_log == 1
+
+
+def test_a_question_removed_before_its_answer_came_leaves_the_wiki_and_keeps_the_answer(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    ask(data_root, question_line(CHECK_IN), question_line(PARKING))
+    replies(data_root, {CHECK_IN: answered()})
+    monkeypatch.setenv("PA_RESEARCH_QUESTIONS_PER_NIGHT", "1")
+    with monkeypatch.context() as patched:
+        failing_lint_at_recording(patched)
+        with pytest.raises(LibrarianRunError):
+            research_on(night(0))
+    monkeypatch.delenv("PA_RESEARCH_QUESTIONS_PER_NIGHT")
+    # Before the next night, the question leaves its page.
+    edit(data_root, page(question_line(PARKING)))
+    before = commits(data_root)
+    replies(data_root, {PARKING: SEARCHED_NOTHING})
+
+    outcome = research_on(night(1))
+
+    # Only the question still asked is sent; the answer that came back is recorded nowhere.
+    assert [s["question"] for s in sessions(data_root, "research")] == [CHECK_IN, PARKING]
+    assert committed(data_root) == page(marked(PARKING, night(1)))
+    assert outcome.from_log == 0
+    assert len(commits(data_root)) == len(before) + 1
+    assert [(r.question, r.outcome) for r in records(data_root)] == [
+        (CHECK_IN, Outcome.ANSWERED),
+        (PARKING, Outcome.NO_ANSWER),
+    ]
+
+
+def test_after_a_recording_commit_is_reverted_the_next_librarian_run_finds_its_cursor(
+    data_root: Path,
+):
+    ask(data_root, question_line(CHECK_IN))
+    run = fields(commits(data_root)[0])
+    replies(data_root, {CHECK_IN: answered()})
+    research_on(night(0))
+    recording = git(data_root, "rev-parse", "HEAD").strip()
+    owner = ("-c", "user.name=Owner", "-c", "user.email=owner@example.com")
+    git(data_root, *owner, "revert", "--no-edit", recording)
+    assert committed(data_root).splitlines()[-1] == question_line(CHECK_IN)
+    target = data_root / "inbox" / "gmail" / "rsvp.eml"
+    target.write_bytes(
+        email(TODAY).replace(b"wedding-0001", b"wedding-0002").replace(b"Hotel block", b"RSVP")
+    )
+    assert main(["ingest"]) == 0
+    script(data_root, observation=[{"observe": True, "links": {"RSVP": ["kim-wedding"]}}])
+
+    assert main(["librarian", "run"]) == 0
+
+    _, second = sessions(data_root, "observation")
+    assert [episode["subject"] for episode in second["episodes"]] == ["RSVP"]
+    assert fields(commits(data_root)[0])["Cursor"] != run["Cursor"]
+    # Within the window, the next step records the same answer again from the log: a fact is
+    # dropped for good only with its question's line.
+    research_on(night(1))
+    assert len(sessions(data_root, "research")) == 1
+    assert committed(data_root).splitlines()[-1] == fact(FOUND, night(0), "W1")
+
+
+def test_a_step_killed_mid_session_keeps_what_it_logged_and_the_next_records_and_resends(
+    data_root: Path,
+):
+    """A power cut in the middle of a night: the first lookup's answer is logged and not
+    committed, and the second's record stands as sent. The next run records the first from
+    the log with no session, and sends the second again under a new id."""
+    asked = ask(data_root, question_line(CHECK_IN), question_line(PARKING, DAY + timedelta(1)))
+    before = commits(data_root)
+    parking = answered("North Shore Lodge has free guest parking.")
+    replies(data_root, {CHECK_IN: answered(), PARKING: [{"crash": True}, parking]})
+
+    killed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from pa_home.cli import main; sys.exit(main())",
+            "research",
+            "run",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert killed.returncode == -signal.SIGKILL
+    assert [(r.id, r.question, r.outcome) for r in records(data_root)] == [
+        ("W1", CHECK_IN, Outcome.ANSWERED),
+        ("W2", PARKING, Outcome.SENT),
+    ]
+    assert commits(data_root) == before
+    assert git(data_root, "show", f"HEAD:{PAGE}") == asked
+
+    research_on(TODAY)
+
+    assert [s["question"] for s in sessions(data_root, "research")] == [
+        CHECK_IN,
+        PARKING,
+        PARKING,
+    ]
+    assert [(r.id, r.outcome) for r in records(data_root)] == [
+        ("W1", Outcome.ANSWERED),
+        ("W2", Outcome.SENT),
+        ("W3", Outcome.ANSWERED),
+    ]
+    assert committed(data_root) == asked.replace(
+        question_line(CHECK_IN), fact(FOUND, TODAY, "W1")
+    ).replace(
+        question_line(PARKING, DAY + timedelta(1)),
+        fact("North Shore Lodge has free guest parking.", TODAY, "W3"),
+    )
+    assert lint_errors(data_root) == []
+
+
+def test_a_lookup_whose_outcome_cant_be_logged_ends_the_night_failed_and_the_step_goes_on(
+    data_root: Path,
+):
+    """Whatever keeps a lookup's outcome from being written (here a search query holding a
+    lone surrogate, which no record can store), the lookup ends the night as a failed record
+    saying so in no words of its own, and is tried again the next night like any failure."""
+    asked = ask(data_root, question_line(CHECK_IN), question_line(PARKING, DAY + timedelta(1)))
+    unstorable = answered(query="North Shore Lodge check-in \ud800")
+    parking = answered("North Shore Lodge has free guest parking.")
+    replies(data_root, {CHECK_IN: [unstorable, answered()], PARKING: parking})
+
+    assert research_on(night(0)).counts == {"answered": 1, "no answer": 0, "failed": 1}
+
+    first, second = records(data_root)
+    assert (first.id, first.question, first.outcome) == ("W1", CHECK_IN, Outcome.FAILED)
+    assert first.failure == "its outcome couldn't be written to the research log"
+    assert (first.answer, first.searches) == (None, ())
+    assert (second.question, second.outcome) == (PARKING, Outcome.ANSWERED)
+    assert committed(data_root) == asked.replace(
+        question_line(PARKING, DAY + timedelta(1)),
+        fact("North Shore Lodge has free guest parking.", night(0), "W2"),
+    )
+
+    research_on(night(1))
+
+    assert committed(data_root).splitlines()[-2] == fact(FOUND, night(1), "W3")
+
+
+# Every lookup settles (#221): played over many nights, each question is answered, marked no
+# answer, or stops being sent, within a bound the rules set, however the worker behaves and
+# whatever day its line says it was asked.
+
+
+class PowerCut(BaseException):
+    """The step dies mid-session, as at a power cut, leaving the session's record as sent."""
+
+
+SEARCHED = (WorkerSearch(query="North Shore Lodge Duluth", links=(LODGE.url,)),)
+BEHAVIOURS: dict[str, WorkerReply | WorkerFailure | PowerCut] = {
+    "answers": WorkerReply(
+        reported={"found": True, "answer": FOUND, "sources": [LODGE.model_dump()]},
+        searches=SEARCHED,
+        web_search_requests=1,
+    ),
+    "finds nothing": WorkerReply(
+        reported={"found": False, "answer": "", "sources": []},
+        searches=SEARCHED,
+        web_search_requests=1,
+    ),
+    "answers out of form": WorkerReply(
+        reported={"found": True, "answer": "The lodge " + "a" * 291, "sources": []},
+        searches=SEARCHED,
+        web_search_requests=1,
+    ),
+    "fails": WorkerFailure("the worker's session could not run or failed"),
+    "crashes": PowerCut(),
+}
+"""What a session gives back, as the worker gives it, or the step dying in it."""
+
+
+class Worker:
+    """The research worker: for each question, one behaviour a session (`BEHAVIOURS`), in
+    turn and round again, counting each question's sessions by night."""
+
+    def __init__(self, behaviours: dict[str, tuple[str, ...]]) -> None:
+        self.behaviours = behaviours
+        self.sessions: Counter[tuple[str, date]] = Counter()
+
+    def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
+        turn = sum(n for (asked, _), n in self.sessions.items() if asked == question)
+        self.sessions[(question, day)] += 1
+        cycle = self.behaviours[question]
+        reply = BEHAVIOURS[cycle[turn % len(cycle)]]
+        if isinstance(reply, PowerCut):
+            raise PowerCut
+        return reply
+
+
+Lines = dict[str, list[tuple[str, int, tuple[str, ...]]]]
+"""By page, each question line: its question, its asked date as nights after the first night
+the step runs (negative before it), and the worker's behaviours for the question."""
+
+SETTLING: dict[str, tuple[Lines, int]] = {
+    # Each case's lines, and its reuse window in days.
+    "fails, asked before the first night": ({PAGE: [(CHECK_IN, -11, ("fails",))]}, 7),
+    "fails, asked on the first night": ({PAGE: [(CHECK_IN, 0, ("fails",))]}, 7),
+    "fails, asked a night after the first": ({PAGE: [(CHECK_IN, 1, ("fails",))]}, 7),
+    "fails, asked two nights after the first": ({PAGE: [(CHECK_IN, 2, ("fails",))]}, 7),
+    "fails, asked a year later": ({PAGE: [(CHECK_IN, 365, ("fails",))]}, 7),
+    "answers out of form": ({PAGE: [(CHECK_IN, -11, ("answers out of form",))]}, 7),
+    "crashes the step": ({PAGE: [(CHECK_IN, -11, ("crashes",))]}, 7),
+    "crashes the step, asked a year later": ({PAGE: [(CHECK_IN, 365, ("crashes",))]}, 7),
+    "crashes the step in the re-ask": (
+        {PAGE: [(CHECK_IN, -11, ("answers out of form", "crashes"))]},
+        7,
+    ),
+    "crashes the step, then fails": ({PAGE: [(CHECK_IN, -11, ("crashes", "fails"))]}, 7),
+    "fails, then answers": ({PAGE: [(CHECK_IN, -11, ("fails", "answers"))]}, 7),
+    "fails, then finds nothing, asked a night after the first": (
+        {PAGE: [(CHECK_IN, 1, ("fails", "finds nothing"))]},
+        1,
+    ),
+    "answers while one asked later crashes the step, the window a day": (
+        {PAGE: [(CHECK_IN, -11, ("answers",)), (PARKING, -10, ("crashes",))]},
+        1,
+    ),
+    "answers while one asked later crashes the step, the window a week": (
+        {PAGE: [(CHECK_IN, -11, ("answers",)), (PARKING, -10, ("crashes",))]},
+        7,
+    ),
+    "crashes the step before one asked later that fails": (
+        {PAGE: [(CHECK_IN, -11, ("crashes",)), (PARKING, -10, ("fails",))]},
+        7,
+    ),
+    "on two pages, asked a year later on one, and fails": (
+        {PAGE: [(CHECK_IN, 365, ("fails",))], SECOND_PAGE: [(CHECK_IN, -2, ("fails",))]},
+        7,
+    ),
+    "on two pages, asked later on one, fails and then answers": (
+        {
+            PAGE: [(CHECK_IN, 2, ("fails", "answers"))],
+            SECOND_PAGE: [(CHECK_IN, -2, ("fails", "answers"))],
+        },
+        1,
+    ),
+}
+
+
+def nights_allowed(asked: int) -> int:
+    """The most nights a question whose earliest line is `asked` nights after the first night
+    is sent on, alone in its case: `FAILED_NIGHTS`, and up to `FAILED_NIGHTS - 1` more when
+    that day comes after the first night and before the question could settle, since the
+    failures before the day it was asked stop counting then."""
+    return FAILED_NIGHTS + (FAILED_NIGHTS - 1 if 0 < asked < FAILED_NIGHTS else 0)
+
+
+@pytest.mark.parametrize("case", SETTLING, ids=list(SETTLING))
+def test_every_question_settles_and_stops_being_sent_within_its_bound(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, case: str
+):
+    """The bound: a question is sent on at most `nights_allowed` nights for each question of
+    its case (one asked earlier that crashes the step holds back the ones after it, and an
+    answer it keeps from being recorded is sent again past a short window), and at most twice
+    a night (a re-ask). Within the sum of its questions' `nights_allowed` nights and one more,
+    every question's lines are settled on every page asking it, as its fact line or marked no
+    answer, and nothing is sent again."""
+    lines, reuse_days = SETTLING[case]
+    ask(data_root, question_line(CHECK_IN))
+    for path, asking in lines.items():
+        text = page(*(question_line(question, night(day)) for question, day, _ in asking))
+        edit(data_root, text.replace("# Kim wedding", f"# {path}"), path)
+    behaviours = {q: cycle for asking in lines.values() for q, _, cycle in asking}
+    earliest = {q: min(d for a in lines.values() for o, d, _ in a if o == q) for q in behaviours}
+    allowed = {q: len(behaviours) * nights_allowed(earliest[q]) for q in behaviours}
+    settles_by = sum(nights_allowed(day) for day in earliest.values())
+    worker = Worker(behaviours)
+    monkeypatch.setattr(
+        research_step, "research_worker", lambda config: contextlib.nullcontext(worker)
+    )
+    monkeypatch.setenv("PA_RESEARCH_REUSE_DAYS", str(reuse_days))
+
+    for n in range(settles_by + 1):
+        with contextlib.suppress(PowerCut):
+            research_on(night(n))
+
+    waiting = [a for a in asked_questions(DataRoot(data_root).wiki) if a.question.no_answer is None]
+    assert waiting == []
+    answered = {r.id: r.question for r in records(data_root) if r.outcome is Outcome.ANSWERED}
+    for path, asking in lines.items():
+        settled: set[str | None] = set()
+        for line in committed(data_root, path).splitlines():
+            if fact := parse_fact(line):
+                settled.add(answered.get(fact.lookup))
+            elif (question := parse_question(line)) and question.no_answer:
+                settled.add(question.question)
+        assert settled == {question for question, _, _ in asking}, path
+    for question in behaviours:
+        by_night = [n for (asked, _), n in worker.sessions.items() if asked == question]
+        assert len(by_night) <= allowed[question], (question, by_night)
+        assert max(by_night) <= 2, (question, by_night)
+    # Nothing is sent once they have settled.
+    sent = worker.sessions.total()
+    for n in range(settles_by + 1, settles_by + 4):
+        research_on(night(n))
+    assert worker.sessions.total() == sent
+    # The recordings kept the wiki to lint, but for the asked dates the case wrote later
+    # than today, and only a step that died left a record as sent.
+    assert [e for e in lint_errors(data_root) if "a day after today" not in e] == []
+    stopped = {r.question for r in records(data_root) if r.outcome is Outcome.SENT}
+    assert all("crashes" in behaviours[question] for question in stopped)
 
 
 # The worker's sandbox (#226)

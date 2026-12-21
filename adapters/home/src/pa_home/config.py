@@ -15,7 +15,7 @@ from pa_core.action_items import THRESHOLDS, Thresholds
 from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.librarian.dreaming import DREAMING_SETTINGS, DreamingSettings, ProposalCaps
-from pa_core.librarian.lookups import QUESTION_CAPS, QUESTIONS_PER_NIGHT, QuestionCaps
+from pa_core.librarian.lookups import QUESTION_CAPS, QUESTIONS_PER_NIGHT, REUSE_DAYS, QuestionCaps
 from pa_core.librarian.wiki import GIT_DIR as WIKI_GIT_DIR
 from pa_core.librarian.wiki import TREE as WIKI_TREE
 from pa_core.owner import Owner
@@ -66,6 +66,7 @@ RESEARCH_MAX_TURNS_VAR = "PA_RESEARCH_MAX_TURNS"
 RESEARCH_TIMEOUT_VAR = "PA_RESEARCH_TIMEOUT_SECONDS"
 RESEARCH_COMMAND_VAR = "PA_RESEARCH_COMMAND"
 RESEARCH_SANDBOX_VAR = "PA_RESEARCH_SANDBOX"
+RESEARCH_REUSE_VAR = "PA_RESEARCH_REUSE_DAYS"
 # Backup is configured with restic's own variables, so an off-box repository's credentials
 # (also restic's own variables) need no translation.
 BACKUP_REPOSITORY_VARS = ("RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE")
@@ -288,6 +289,10 @@ class ResearchConfig:
     """The sandbox the worker's sessions run in, the worker's VM (research-sandbox.sh): started
     before the step's first question and stopped after its last
     (`pa_home.research_worker.research_worker`). None when there is none."""
+    reuse_days: int = REUSE_DAYS
+    """How many days an outcome in the research log stands for its question: within them the
+    question is never sent again, and the log's outcome is recorded (`pa_core.librarian.lookups`).
+    """
 
 
 @dataclass(frozen=True)
@@ -546,9 +551,10 @@ def load_diagnostician_config(environ: Mapping[str, str] = os.environ) -> Diagno
 
 def load_research_config(environ: Mapping[str, str] = os.environ) -> ResearchConfig:
     """The research step's configuration: 5 questions a night, each on Haiku 5.5 at its
-    default effort, in at most 8 turns and 5 minutes, unless configured otherwise. No command
-    runs the worker's sessions unless one is configured, or a sandbox: with a sandbox, sessions
-    run `claude` through it (`<sandbox> claude`) unless a command is configured too.
+    default effort, in at most 8 turns and 5 minutes, and a log's outcome used for 7 days,
+    unless configured otherwise. No command runs the worker's sessions unless one is
+    configured, or a sandbox: with a sandbox, sessions run `claude` through it
+    (`<sandbox> claude`) unless a command is configured too.
     """
     default = ResearchConfig()
     command = environ.get(RESEARCH_COMMAND_VAR, "").strip()
@@ -570,6 +576,7 @@ def load_research_config(environ: Mapping[str, str] = os.environ) -> ResearchCon
         timeout_seconds=_positive(environ, RESEARCH_TIMEOUT_VAR, default.timeout_seconds),
         command=session_command,
         sandbox=sandbox_command,
+        reuse_days=_positive_integer(environ, RESEARCH_REUSE_VAR, default.reuse_days),
     )
 
 

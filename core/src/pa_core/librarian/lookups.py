@@ -8,10 +8,12 @@ step holds a question to it again before sending it, by the same function, so a 
 written before a rule existed still can't leave.
 
 The form is mechanical. A question is one line of plain words, 200 characters at most, with no
-web or email address, no run of 7 or more digits, and nothing of the wiki's structure: no link,
-no citation, no bracket, no ` · `. Names of people, organizations, and places are allowed.
-What a question means can't be checked mechanically; the fence on meaning is that it reaches
-only the model endpoint and the search behind it, the caps, and the owner's review.
+control, format, surrogate, private-use, or unassigned character and no space but the plain
+one, no web or email address, no run of
+7 or more digits, and nothing of the wiki's structure: no link, no citation, no bracket, no
+` · `. Names of people, organizations, and places are allowed. What a question means can't be
+checked mechanically; the fence on meaning is that it reaches only the model endpoint and the
+search behind it, the caps, and the owner's review.
 
 Asking is bounded by two caps (`QuestionCaps`): the questions a run may ask, and the questions
 that may wait in the wiki at once. A run is told its room, and the questions it adds past it
@@ -22,25 +24,36 @@ its place, or moves unchanged, is the same question, and spends none of the room
 The research step (`pa_core.librarian.research`) asks the rest of this module:
 
 - **What to send** (`questions_to_send`): each question once, by its exact text, held to the
-  form again, asked earliest first, up to the night's cap.
+  form again, asked earliest first, up to the night's cap. A question marked `no answer` isn't
+  sent as it stands, and one the research log already settles isn't sent at all
+  (`settled`): an outcome within the reuse window (`REUSE_DAYS`), so no question is sent
+  twice within it, or a lookup that failed on its third night (`FAILED_NIGHTS`), a night
+  whose step stopped mid-session counting as failed.
 - **The answer's form** (`answer_problems`), what comes back on its way onto a page: one line
-  of plain words, 300 characters at most, with no web or email address and nothing Markdown or
-  Obsidian gives meaning to, and 1 to 3 sources when found. Round brackets are plain words, as
-  in a question; square, curly, and angle brackets and the backtick aren't. The worker is held
-  to the same numbers by the answer's schema (`ANSWER_SCHEMA`), and the host checks anyway.
+  of plain words, 300 characters at most, with no control, format, surrogate, private-use, or
+  unassigned character, no space but the plain one, no web or email address, and nothing
+  Markdown or Obsidian gives meaning to, and 1 to 3 sources when found, none of them holding
+  what can't be stored. Round brackets are plain words, as in a question; square,
+  curly, and angle brackets and the backtick aren't. The worker is held to the same numbers by
+  the answer's schema (`ANSWER_SCHEMA`), and the host checks anyway.
 - **Whether it was found** (`grounding_problems`), which is the host's to say, never the
   worker's: an answer counts only when a search ran in its session and returned links, and
   every source it names is one of those links, exactly (#216).
-- **The lookup's outcome** (`judged`), and **recording** (`recorded_pages`): an answered
-  question's lines become its fact line, written from the research log's record alone.
+- **The lookup's outcome** (`judged`), and whether an answer out of form is asked for once
+  more (`asks_again`).
+- **Recording** (`recording`): an answered question's lines become its fact line, written
+  from the research log's record alone, and the older fact lines of the same question on
+  that page are dropped; a question with no answer has its lines marked so, and keeps any
+  older fact line.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +63,10 @@ from pa_core.librarian.wiki import (
     EXTERNAL_FACTS,
     LINK,
     WEB_ADDRESS,
+    Fact,
     Question,
     pages,
+    parse_fact,
     parse_question,
 )
 from pa_core.librarian.worker import WorkerFailure, WorkerReply, WorkerSearch
@@ -71,6 +86,71 @@ _BRACKETS = re.compile(r"[\[\]{}<>`]")
 angle brackets, and the backtick. Round brackets are plain words."""
 _SEPARATOR = " · "
 
+_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+"""What `str.splitlines` breaks a line at: a text with one is more than one line, which is
+said as that."""
+
+
+def _character_problems(text: str) -> list[str]:
+    """What in `text` isn't a plain character, by its code point alone, so that what is said
+    holds none of the text: a control or format character other than a line break (a tab, a
+    bell, a bidi override, a zero-width space), any space but the plain one (a no-break
+    space would let ` · ` be forged unseen), and a surrogate, private-use, or unassigned code
+    point (`_NO_MEANING`). One problem of each kind, at its first character.
+    """
+    problems: list[str] = []
+    control = next(
+        (
+            character
+            for character in text
+            if unicodedata.category(character) in ("Cc", "Cf") and character not in _LINE_BREAKS
+        ),
+        None,
+    )
+    if control is not None:
+        problems.append(
+            f"it holds a control or format character (U+{ord(control):04X}): write plain "
+            "words, with plain spaces"
+        )
+    space = next(
+        (
+            character
+            for character in text
+            if character != " "
+            and character not in _LINE_BREAKS
+            and (character.isspace() or unicodedata.category(character) == "Zs")
+            and unicodedata.category(character) not in ("Cc", "Cf")
+        ),
+        None,
+    )
+    if space is not None:
+        problems.append(
+            f"it holds a space other than a plain space (U+{ord(space):04X}): space words "
+            "with plain spaces"
+        )
+    odd = next((c for c in text if unicodedata.category(c) in _NO_MEANING), None)
+    if odd is not None:
+        problems.append(
+            f"it holds a surrogate, private-use, or unassigned character (U+{ord(odd):04X}): "
+            "write plain words"
+        )
+    return problems
+
+
+_NO_MEANING = ("Cs", "Co", "Cn")
+"""The code points plain words never hold. A lone surrogate (Cs) is no character at all, and
+can't be written as UTF-8, so its record could never be stored. A private-use character (Co)
+and an unassigned code point or noncharacter (Cn) can be stored, but mean nothing in plain
+words: each shows as a font or a later Unicode makes it, or as nothing, so like a format
+character it could carry what the reader can't see, and a noncharacter may be dropped on the
+way to the owner's devices."""
+
+
+def _unstorable(text: str) -> str | None:
+    """The first lone surrogate in `text`, which can't be written as UTF-8; None when it has
+    none."""
+    return next((c for c in text if unicodedata.category(c) == "Cs"), None)
+
 
 def question_problems(question: str) -> list[str]:
     """What keeps `question`, a lookup's bare question, from leaving the devbox: each problem
@@ -88,6 +168,7 @@ def question_problems(question: str) -> list[str]:
     problems: list[str] = []
     if "".join(question.splitlines()) != question:
         problems.append("it is more than one line: a question is one line of plain words")
+    problems += _character_problems(question)
     if len(question) > QUESTION_LIMIT:
         problems.append(
             f"it is {len(question)} characters, more than the {QUESTION_LIMIT} a question may "
@@ -342,8 +423,11 @@ def answer_problems(answer: Answer) -> list[str]:
 
     An answer that found nothing carries no answer, and has no form to keep. A found one is
     one line of plain words, `ANSWER_LIMIT` characters at most, beginning with a letter or a
-    digit, with no web or email address and nothing Markdown or Obsidian gives meaning to, and
-    names 1 to `SOURCES_LIMIT` sources.
+    digit, with no control, format, surrogate, private-use, or unassigned character and no
+    space but the plain one (a no-break space around `·` would forge a fact line's tail
+    unseen), no web or email address, and nothing Markdown or Obsidian gives meaning to, and
+    names 1 to `SOURCES_LIMIT` sources, none holding a lone surrogate, which no record could
+    store.
     """
     if not answer.found:
         return []
@@ -354,6 +438,7 @@ def answer_problems(answer: Answer) -> list[str]:
     else:
         if "".join(text.splitlines()) != text:
             problems.append("it is more than one line: an answer is one line of plain words")
+        problems += _character_problems(text)
         if len(text) > ANSWER_LIMIT:
             problems.append(
                 f"it is {len(text)} characters, more than the {ANSWER_LIMIT} an answer may have"
@@ -365,6 +450,13 @@ def answer_problems(answer: Answer) -> list[str]:
         problems += [f"it holds {what}" for pattern, what in _MARKUP if pattern.search(text)]
         if _SEPARATOR in text:
             problems.append("it holds ` · `, which separates a fact line's parts")
+    unstorable = next(
+        (c for s in answer.sources if (c := _unstorable(s.title + s.url)) is not None), None
+    )
+    if unstorable is not None:
+        problems.append(
+            f"a source holds a character that can't be stored (U+{ord(unstorable):04X})"
+        )
     if not answer.sources:
         problems.append("it names no source: a found answer names what it rests on")
     elif len(answer.sources) > SOURCES_LIMIT:
@@ -403,10 +495,38 @@ QUESTIONS_PER_NIGHT = 5
 none, and the deployment sets it."""
 
 
+REUSE_DAYS = 7
+"""How many days an outcome in the research log stands for its question, unless configured
+otherwise: within them the question is never sent again, and the log's outcome is used, so a
+rebuilt wiki or a recording that was discarded costs no second search."""
+FAILED_NIGHTS = 3
+"""How many nights a failed lookup is tried on: on the last, it is settled as no answer."""
+
+_UNSETTLED = frozenset({Outcome.FAILED, Outcome.SENT})
+"""What a failed night is: a lookup that failed, or one an earlier step left as sent when it
+stopped before its outcome was written. Every step writes each of its records' outcomes before
+it settles anything, so a record that stands as sent is an earlier night's."""
+
+
+@dataclass(frozen=True)
+class NoAnswer:
+    """A question settled as having got no answer: its lines are marked so on `day`."""
+
+    question: str
+    day: date
+    """The day its lines are marked with: the day the lookup found nothing, or the night of
+    its last failure."""
+
+
+Settled = Lookup | NoAnswer
+"""What a question's lines are recorded with: its answered lookup, whose fact line replaces
+them, or no answer, which marks them."""
+
+
 @dataclass(frozen=True)
 class Sending:
     """Which of the wiki's waiting questions leave tonight, each question once however many
-    pages ask it."""
+    pages ask it, and which are settled by the research log without leaving."""
 
     send: tuple[str, ...]
     """The questions to send, in form, asked earliest first, up to the night's cap."""
@@ -414,27 +534,110 @@ class Sending:
     """The questions in form past the cap, which wait for a later night."""
     refused: tuple[str, ...]
     """The questions out of form (`question_problems`), which never leave as they stand."""
+    settled: tuple[Settled, ...] = ()
+    """The questions in form the log already settles (`settled`), in the order they were
+    asked: recorded tonight with no session."""
 
 
-def questions_to_send(asked: Sequence[AskedQuestion], cap: int) -> Sending:
-    """Which of the `asked` questions (`asked_questions`) leave tonight, at most `cap` of them.
-
-    A question is its exact text: one asked on two pages, or twice on one, is one question,
-    asked when its earliest line was. Each is held to the question's form again, by the
-    function lint holds the lines to, so a question written before a rule existed still can't
-    leave. The questions in form are sent asked earliest first, then by where they stand in
-    the wiki (by page, then by line), and those past the cap wait.
-    """
+def _waiting(asked: Sequence[AskedQuestion]) -> dict[str, tuple[date, str, int]]:
+    """The questions waiting in `asked`, by their exact text, each with where its earliest
+    line waiting stands: its asked date, its page, and its line. A line marked `no answer`
+    isn't waiting."""
     earliest: dict[str, tuple[date, str, int]] = {}
     for line in asked:
+        if line.question.no_answer is not None:
+            continue
         place = (line.question.asked, line.path, line.line)
         text = line.question.question
         earliest[text] = min(earliest.get(text, place), place)
+    return earliest
+
+
+def settled(
+    asked: Sequence[AskedQuestion],
+    records: Sequence[Lookup],
+    now: datetime,
+    *,
+    reuse_days: int = REUSE_DAYS,
+) -> dict[str, Settled]:
+    """The questions waiting in `asked` that the research log's `records` settle at `now`, an
+    aware time whose zone is the owner's, by question; a question they don't settle waits to
+    be sent.
+
+    A question is settled by its latest record that is answered or no answer, when that
+    record is within `reuse_days` of today: an answer by the day it was retrieved, no answer
+    by the day it was sent. Otherwise it is settled as no answer once it failed on
+    `FAILED_NIGHTS` nights, counting only failures sent since that record and on or after the
+    day its earliest waiting line was asked; two failures in one night are one night. A record
+    that stands as sent is a failed night too: its step stopped before anything came back, and
+    a step that stops at the same point every night must not send the question for ever. An
+    asked date later than today bounds nothing, so a line dated in the future still settles.
+    """
+    today = now.date()
+    zone = now.tzinfo
+
+    def day(lookup: Lookup) -> date:
+        return lookup.sent_at.astimezone(zone).date()
+
+    found: dict[str, Settled] = {}
+    for question, (asked_on, _, _) in _waiting(asked).items():
+        # A day later than today bounds nothing: it was asked no later than tonight, so a
+        # failure tonight counts tonight. Lint refuses such a line, and a session puts it right.
+        since = asked_on if asked_on <= today else date.min
+        mine = sorted(
+            (r for r in records if r.question == question),
+            key=lambda r: (r.sent_at, r.number),
+        )
+        last = next((r for r in reversed(mine) if r.outcome not in _UNSETTLED), None)
+        if last is not None:
+            on = last.retrieved if last.retrieved is not None else day(last)
+            if (today - on).days < reuse_days:
+                found[question] = (
+                    last if last.outcome is Outcome.ANSWERED else NoAnswer(question, on)
+                )
+                continue
+        nights = {
+            day(r)
+            for r in mine
+            if r.outcome in _UNSETTLED
+            and (last is None or r.sent_at > last.sent_at)
+            and day(r) >= since
+        }
+        if len(nights) >= FAILED_NIGHTS:
+            found[question] = NoAnswer(question, max(nights))
+    return found
+
+
+def questions_to_send(
+    asked: Sequence[AskedQuestion],
+    cap: int,
+    *,
+    records: Sequence[Lookup] = (),
+    now: datetime | None = None,
+    reuse_days: int = REUSE_DAYS,
+) -> Sending:
+    """Which of the `asked` questions (`asked_questions`) leave tonight, at most `cap` of them,
+    given the research log's `records` at `now` (`settled`); without `now`, the log settles
+    nothing.
+
+    A question is its exact text: one asked on two pages, or twice on one, is one question,
+    asked when its earliest waiting line was. A line marked `no answer` isn't waiting, so its
+    question isn't sent again as it stands. Each question is held to the question's form
+    again, by the function lint holds the lines to, so a question written before a rule
+    existed still can't leave. The questions in form that the log doesn't settle are sent
+    asked earliest first, then by where they stand in the wiki (by page, then by line), and
+    those past the cap wait.
+    """
+    earliest = _waiting(asked)
     ordered = sorted(earliest, key=earliest.__getitem__)
     refused = tuple(question for question in ordered if question_problems(question))
-    in_form = [question for question in ordered if question not in refused]
+    by_log = settled(asked, records, now, reuse_days=reuse_days) if now is not None else {}
+    in_form = [q for q in ordered if q not in refused and q not in by_log]
     return Sending(
-        send=tuple(in_form[: max(cap, 0)]), waiting=tuple(in_form[max(cap, 0) :]), refused=refused
+        send=tuple(in_form[: max(cap, 0)]),
+        waiting=tuple(in_form[max(cap, 0) :]),
+        refused=refused,
+        settled=tuple(by_log[q] for q in ordered if q in by_log and q not in refused),
     )
 
 
@@ -488,23 +691,84 @@ def judged(sent: Lookup, reply: WorkerReply | WorkerFailure, *, retrieved: date)
     )
 
 
-def recorded_pages(tree: Path, answered: Sequence[Lookup]) -> dict[str, str]:
-    """The pages of the wiki at `tree` the `answered` lookups change, by path, each with its
-    new text: every question line whose question a lookup answered is its fact line, written
-    from the lookup alone (`Lookup.fact`). Nothing else on a page changes, its `updated` date
-    included: that says when the librarian last brought the page in line with its episodes.
+def asks_again(reply: WorkerReply | WorkerFailure) -> bool:
+    """Whether `reply` is an answer out of form (its shape or `answer_problems`), which is
+    asked for once more in the same step. A session that failed, and an answer in form that
+    its searches don't back (`grounding_problems`), are the night's failure, tried again the
+    next night."""
+    if isinstance(reply, WorkerFailure):
+        return False
+    answer = as_answer(reply.reported)
+    return answer is None or bool(answer_problems(answer))
+
+
+@dataclass(frozen=True)
+class Recording:
+    """What recording does to the wiki: the pages it changes, by path, each with its new text,
+    and how many lines of each kind it wrote or dropped."""
+
+    pages: Mapping[str, str]
+    facts: int = 0
+    """The question lines it replaced with their fact lines."""
+    no_answers: int = 0
+    """The question lines it marked `no answer`."""
+    dropped: int = 0
+    """The older fact lines of a question answered again, and second lines of one question on
+    one page, that it dropped."""
+
+
+def recording(tree: Path, outcomes: Sequence[Settled], records: Sequence[Lookup]) -> Recording:
+    """What recording the settled `outcomes` does to the wiki at `tree`, given the research
+    log's `records`: each waiting question line of an answered question becomes its fact line,
+    written from the lookup alone (`Lookup.fact`), and each of a question with no answer is
+    marked `no answer` with its day. A line already marked is left as it is, and a question
+    on no page is recorded nowhere.
+
+    Where an answer is recorded, every other fact line on that page whose lookup asked the
+    same question is dropped (git and the log keep it), as is any second waiting line of the
+    question there; a question with no answer leaves its page's older fact line as it was.
+    Nothing else on a page changes, its `updated` date included: that says when the librarian
+    last brought the page in line with its episodes.
     """
-    facts = {lookup.question: fact for lookup in answered if (fact := lookup.fact) is not None}
-    lines_of: dict[str, dict[int, str]] = {}
+    facts = {o.question: fact for o in outcomes if isinstance(o, Lookup) and (fact := o.fact)}
+    nothing = {o.question: o.day for o in outcomes if isinstance(o, NoAnswer)}
+    asked_by = {r.id: r.question for r in records}
+    edits: dict[str, dict[int, tuple[str, Fact | None, str]]] = {}
+    """By page and line: the question of each waiting line recorded, its fact line when it
+    was answered, and its new line."""
     for asked in asked_questions(tree):
-        fact = facts.get(asked.question.question)
-        if fact is not None:
-            lines_of.setdefault(asked.path, {})[asked.line] = fact.line
+        question = asked.question
+        if question.no_answer is not None:
+            continue
+        if (fact := facts.get(question.question)) is not None:
+            new = (question.question, fact, fact.line)
+        elif (day := nothing.get(question.question)) is not None:
+            new = (question.question, None, replace(question, no_answer=day).line)
+        else:
+            continue
+        edits.setdefault(asked.path, {})[asked.line] = new
+    written = marked = dropped = 0
     edited: dict[str, str] = {}
-    for path, replaced in lines_of.items():
+    for path, replaced in edits.items():
+        answered = {question for question, fact, _ in replaced.values() if fact is not None}
+        seen: set[str] = set()
+        kept: list[str] = []
         lines = (tree / path).read_text(encoding="utf-8").splitlines(keepends=True)
-        for number, line in replaced.items():
-            ending = lines[number - 1][len(lines[number - 1].rstrip("\r\n")) :]
-            lines[number - 1] = line + ending
-        edited[path] = "".join(lines)
-    return edited
+        for number, line in enumerate(lines, start=1):
+            text = line.rstrip("\r\n")
+            if number not in replaced:
+                fact = parse_fact(text)
+                if fact is not None and asked_by.get(fact.lookup) in answered:
+                    dropped += 1
+                else:
+                    kept.append(line)
+                continue
+            question, fact, new = replaced[number]
+            if fact is not None and question in seen:
+                dropped += 1
+                continue
+            seen.add(question)
+            written, marked = (written + 1, marked) if fact else (written, marked + 1)
+            kept.append(new + line[len(text) :])
+        edited[path] = "".join(kept)
+    return Recording(edited, facts=written, no_answers=marked, dropped=dropped)

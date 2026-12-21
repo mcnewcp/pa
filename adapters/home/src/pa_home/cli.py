@@ -971,7 +971,8 @@ def _research(data_root: DataRoot) -> None:
     committed = "nothing to commit" if outcome.commit is None else f"committed {outcome.commit[:8]}"
     print(
         f"research: sent {len(outcome.lookups)} ({counts}); {outcome.waiting} waiting{refused}; "
-        f"{outcome.facts} fact lines recorded; {committed}"
+        f"{outcome.from_log} settled from the log; {outcome.facts} fact lines recorded, "
+        f"{outcome.marked} marked no answer; {committed}"
     )
 
 

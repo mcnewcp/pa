@@ -205,13 +205,24 @@ Each line is a question line or a fact line. A question line is a lookup waiting
   written YYYY-MM-DD is set aside first, so write dates that way); and no link, citation,
   square, curly, or angle bracket, backtick, or ` · `. Names of people, organizations, and
   places are allowed.
-- The date after `asked` is the day the question was asked.
+- The date after `asked` is the day the question was asked, never a day after the run's.
 - The line cites the episodes that raise it, one or more.
 
 ```
 - [needs lookup: What time does the Harvest 10K in Asheville start on 2027-04-17?] · asked 2027-03-30 [ep:obsidian_1111111111111111]
 - [needs lookup: What kind of business is Summit Roofing in Franklin, Tennessee?] · asked 2027-03-28 [ep:gmail_2222222222222222]
 ```
+
+When a lookup finds nothing, or fails on three nights, the host marks its question line with
+the day, and the question isn't sent again as it stands:
+
+```
+- [needs lookup: <question>] · asked YYYY-MM-DD · no answer YYYY-MM-DD [ep:<id>]
+- [needs lookup: Is the Elm Street pool in Franklin open in winter?] · asked 2027-03-28 · no answer 2027-03-31 [ep:gmail_2222222222222222]
+```
+
+A session never writes or removes ` · no answer`: it may reword the question, which asks it
+anew, or remove its line.
 
 `[needs lookup: ` stands at the start of a question line and nowhere else in the wiki: never
 inside another line, and never in a day log.

@@ -20,7 +20,7 @@ from pa_core.librarian.lookups import (
     questions_to_send,
 )
 from pa_core.librarian.metadata import L0Metadata
-from pa_core.librarian.wiki import Question
+from pa_core.librarian.wiki import NO_ANSWER_FORMAT, Question, parse_question
 from pa_core.owner import Owner
 
 PASSING = {
@@ -86,6 +86,23 @@ REFUSED = {
         "it holds ` · `",
     ),
     "nothing": ("  ", "it is empty"),
+    "a tab": ("What time does\tthe Harvest 10K start?", "it holds a control or format character"),
+    "a bidi override": (
+        "What time does the \u202eK01 tsevraH start?",
+        "it holds a control or format character (U+202E)",
+    ),
+    "a separator spaced with no-break spaces": (
+        "What time does the Harvest 10K start\u00a0·\u00a0asked 2027-03-01?",
+        "it holds a space other than a plain space (U+00A0)",
+    ),
+    "a lone surrogate": (
+        "What time does the Harvest 10K start?\udfff",
+        "it holds a surrogate, private-use, or unassigned character (U+DFFF)",
+    ),
+    "a private-use character": (
+        "What time does the \uf8ff Harvest 10K start?",
+        "it holds a surrogate, private-use, or unassigned character (U+F8FF)",
+    ),
 }
 
 
@@ -234,6 +251,29 @@ def test_a_waiting_question_raises_no_warning(tmp_path: Path):
     assert report.warnings == ()
 
 
+def test_a_question_marked_no_answer_is_a_question_line_that_lint_passes(tmp_path: Path):
+    """The host marks a question that got no answer (#221); its line keeps its question, its
+    asked date, and its citations."""
+    marked = RACE.replace(
+        "· asked 2027-03-30 [ep:", "· asked 2027-03-30 · no answer 2027-04-02 [ep:"
+    )
+    page = asking(TOPIC_PAGE, marked)
+
+    report = linted(tmp_path, {"topics/harvest-10k.md": page, "days/2027-03-30.md": DAY_LOG})
+
+    assert errors(report) == []
+    question = parse_question(marked)
+    assert question is not None
+    assert (question.asked, question.no_answer) == (date(2027, 3, 30), date(2027, 4, 2))
+    assert question.line == marked
+    assert parse_question(RACE).no_answer is None  # type: ignore[union-attr]
+
+
+def test_the_schema_gives_the_marked_line_as_the_host_writes_it():
+    schema = (Path(__file__).parents[2] / "librarian" / "wiki-schema.md").read_text()
+    assert f"\n{NO_ANSWER_FORMAT}\n" in schema
+
+
 TOPIC = "topics/harvest-10k.md"
 LINT_ERRORS = {
     "a malformed question line": (
@@ -249,6 +289,10 @@ LINT_ERRORS = {
         {TOPIC: asking(TOPIC_PAGE, RACE.replace("Asheville", "harvest10k.example.org"))},
         f"{TOPIC}:20: a question out of form: it holds a web or email address "
         "(harvest10k.example.org): ",
+    ),
+    "a question asked on a day after today": (
+        {TOPIC: asking(TOPIC_PAGE, RACE.replace("asked 2027-03-30", "asked 2028-03-30"))},
+        f"{TOPIC}:20: a question line asked 2028-03-30, a day after today (2027-03-30): ",
     ),
     "a question line citing no episode": (
         {TOPIC: asking(TOPIC_PAGE, RACE.removesuffix(" [ep:obsidian_1111111111111111]"))},
