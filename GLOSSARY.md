@@ -154,6 +154,10 @@ _Avoid_: Web fact, search result, lookup answer, research finding
 The host's record of every **Lookup** it sent to the web: the question as sent, when, the outcome, the answer and its sources, what was searched, and the cost. Each answer has an id of its own, never reused, and a record is never changed once it has its outcome. It is real content, kept under the data root beside L0 and backed up with it, and shared with no VM.
 _Avoid_: Lookup history, search log, research cache
 
+**Research worker**:
+A headless session whose only tool is web search, in a VM of its own that holds nothing of the store. The host gives it one **Lookup**'s question and today's date, in a fresh session that keeps nothing afterwards, and it gives back an answer in a fixed form: found or not, one or two plain sentences, and its sources. Whether the answer counts is the host's to say, never the worker's.
+_Avoid_: Searcher, research agent, web agent
+
 **Wiki**:
 L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from or, for an **External fact**, its **Lookup**.
 _Avoid_: Knowledge base, memory, vault, notes

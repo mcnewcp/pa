@@ -15,7 +15,7 @@ from pa_core.action_items import THRESHOLDS, Thresholds
 from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.librarian.dreaming import DREAMING_SETTINGS, DreamingSettings, ProposalCaps
-from pa_core.librarian.lookups import QUESTION_CAPS, QuestionCaps
+from pa_core.librarian.lookups import QUESTION_CAPS, QUESTIONS_PER_NIGHT, QuestionCaps
 from pa_core.librarian.wiki import GIT_DIR as WIKI_GIT_DIR
 from pa_core.librarian.wiki import TREE as WIKI_TREE
 from pa_core.owner import Owner
@@ -56,6 +56,14 @@ DIAGNOSTICIAN_MODEL_VAR = "PA_DIAGNOSTICIAN_MODEL"
 DIAGNOSTICIAN_EFFORT_VAR = "PA_DIAGNOSTICIAN_EFFORT"
 DIAGNOSTICIAN_MAX_TURNS_VAR = "PA_DIAGNOSTICIAN_MAX_TURNS"
 DIAGNOSTICIAN_TIMEOUT_VAR = "PA_DIAGNOSTICIAN_TIMEOUT_SECONDS"
+# The research step: how many questions it sends a night (0 for none), the research worker's
+# model and effort, the caps on each of its sessions, and the command that runs `claude` for it.
+RESEARCH_QUESTIONS_VAR = "PA_RESEARCH_QUESTIONS_PER_NIGHT"
+RESEARCH_MODEL_VAR = "PA_RESEARCH_MODEL"
+RESEARCH_EFFORT_VAR = "PA_RESEARCH_EFFORT"
+RESEARCH_MAX_TURNS_VAR = "PA_RESEARCH_MAX_TURNS"
+RESEARCH_TIMEOUT_VAR = "PA_RESEARCH_TIMEOUT_SECONDS"
+RESEARCH_COMMAND_VAR = "PA_RESEARCH_COMMAND"
 # Backup is configured with restic's own variables, so an off-box repository's credentials
 # (also restic's own variables) need no translation.
 BACKUP_REPOSITORY_VARS = ("RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE")
@@ -249,6 +257,31 @@ class DiagnosticianConfig:
     """The most turns the session may take, each time it is started or resumed."""
     timeout_seconds: float = 3600
     """The longest the session may run, each time it is started or resumed."""
+
+
+RESEARCH_MODEL = "claude-haiku-5-5"
+"""The model the research worker's sessions run on, unless configured: it searched before 9 of
+10 answers in the spike, at under a quarter of Sonnet's cost (#216)."""
+
+
+@dataclass(frozen=True)
+class ResearchConfig:
+    """How the research step runs: how much it sends, and how the worker's sessions run."""
+
+    questions_per_night: int = QUESTIONS_PER_NIGHT
+    """The most questions the step sends a night; 0 sends none and records nothing. The
+    deployment sets it."""
+    model: str = RESEARCH_MODEL
+    effort: str | None = None
+    """The worker's effort; None runs it at the CLI's default, as the spike did."""
+    max_turns: int = 8
+    """The most turns one session may take: a search, the answer, and the end take 3."""
+    timeout_seconds: float = 300
+    """The longest one session may run."""
+    command: tuple[str, ...] | None = None
+    """What runs `claude` for a worker's session: a command that reaches the worker's VM,
+    whose managed settings leave it web search alone. None runs no session at all: on the host,
+    a session would have whatever tools the host's settings give it."""
 
 
 @dataclass(frozen=True)
@@ -502,6 +535,24 @@ def load_diagnostician_config(environ: Mapping[str, str] = os.environ) -> Diagno
         effort=environ.get(DIAGNOSTICIAN_EFFORT_VAR, "").strip() or default.effort,
         max_turns=_positive_integer(environ, DIAGNOSTICIAN_MAX_TURNS_VAR, default.max_turns),
         timeout_seconds=_positive(environ, DIAGNOSTICIAN_TIMEOUT_VAR, default.timeout_seconds),
+    )
+
+
+def load_research_config(environ: Mapping[str, str] = os.environ) -> ResearchConfig:
+    """The research step's configuration: 5 questions a night, each on Haiku 5.5 at its
+    default effort, in at most 8 turns and 5 minutes, unless configured otherwise. No command
+    runs the worker's sessions unless one is configured."""
+    default = ResearchConfig()
+    command = environ.get(RESEARCH_COMMAND_VAR, "").strip()
+    return ResearchConfig(
+        questions_per_night=_whole_number(
+            environ, RESEARCH_QUESTIONS_VAR, default.questions_per_night
+        ),
+        model=environ.get(RESEARCH_MODEL_VAR, "").strip() or default.model,
+        effort=environ.get(RESEARCH_EFFORT_VAR, "").strip() or default.effort,
+        max_turns=_positive_integer(environ, RESEARCH_MAX_TURNS_VAR, default.max_turns),
+        timeout_seconds=_positive(environ, RESEARCH_TIMEOUT_VAR, default.timeout_seconds),
+        command=tuple(shlex.split(command)) if command else None,
     )
 
 

@@ -18,16 +18,33 @@ that may wait in the wiki at once. A run is told its room, and the questions it 
 are errors its session puts right in the same run (`cap_problems`). A question it rewords in
 its place, or moves unchanged, is the same question, and spends none of the room
 (`new_questions`).
+
+The research step (`pa_core.librarian.research`) asks the rest of this module:
+
+- **What to send** (`questions_to_send`): each question once, by its exact text, held to the
+  form again, asked earliest first, up to the night's cap.
+- **The answer's form** (`answer_problems`), what comes back on its way onto a page: one line
+  of plain words, 300 characters at most, with no web or email address and nothing Markdown or
+  Obsidian gives meaning to, and 1 to 3 sources when found. Round brackets are plain words, as
+  in a question; square, curly, and angle brackets and the backtick aren't. The worker is held
+  to the same numbers by the answer's schema (`ANSWER_SCHEMA`), and the host checks anyway.
+- **Whether it was found** (`grounding_problems`), which is the host's to say, never the
+  worker's: an answer counts only when a search ran in its session and returned links, and
+  every source it names is one of those links, exactly (#216).
+- **The lookup's outcome** (`judged`), and **recording** (`recorded_pages`): an answered
+  question's lines become its fact line, written from the research log's record alone.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
+from pa_core.librarian.research_log import Lookup, Outcome, Search, Source
 from pa_core.librarian.wiki import (
     CITATION,
     EXTERNAL_FACTS,
@@ -37,6 +54,7 @@ from pa_core.librarian.wiki import (
     pages,
     parse_question,
 )
+from pa_core.librarian.worker import WorkerFailure, WorkerReply, WorkerSearch
 
 QUESTION_LIMIT = 200
 """The most characters a question may have: a question can't carry a paragraph out."""
@@ -241,3 +259,252 @@ def cap_problems(
             f"{where}"
         )
     return [(asked[room], problem)]
+
+
+ANSWER_LIMIT = 300
+"""The most characters an answer may have: it reads as one line on a page."""
+SOURCES_LIMIT = 3
+"""The most sources a found answer may name."""
+
+ANSWER_SCHEMA: Mapping[str, Any] = {
+    "type": "object",
+    "properties": {
+        "found": {"type": "boolean"},
+        "answer": {"type": "string", "maxLength": ANSWER_LIMIT},
+        "sources": {
+            "type": "array",
+            "maxItems": SOURCES_LIMIT,
+            "items": {
+                "type": "object",
+                "properties": {"title": {"type": "string"}, "url": {"type": "string"}},
+                "required": ["title", "url"],
+            },
+        },
+    },
+    "required": ["found", "answer", "sources"],
+}
+"""The answer's shape, as the worker's session is held to it (`--json-schema`), with the
+answer's limits as numbers. The session may not keep to them, so the host checks the answer
+whatever the session did (`answer_problems`)."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What the worker said it found, in the answer's shape: whether it found anything, the
+    answer, and the sources it rests on."""
+
+    found: bool
+    answer: str
+    sources: tuple[Source, ...]
+
+
+def as_answer(reported: object) -> Answer | None:
+    """`reported`, what a session gave as its answer, read as an answer; None when it isn't in
+    the schema's shape (`ANSWER_SCHEMA`), whose limits `answer_problems` checks."""
+    if not isinstance(reported, Mapping) or set(reported) != {"found", "answer", "sources"}:
+        return None
+    found, answer, sources = reported["found"], reported["answer"], reported["sources"]
+    if not isinstance(found, bool) or not isinstance(answer, str) or not isinstance(sources, list):
+        return None
+    read: list[Source] = []
+    for source in sources:
+        if not isinstance(source, Mapping) or set(source) != {"title", "url"}:
+            return None
+        title, url = source["title"], source["url"]
+        if not isinstance(title, str) or not isinstance(url, str):
+            return None
+        read.append(Source(title=title, url=url))
+    return Answer(found=found, answer=answer, sources=tuple(read))
+
+
+_MARKUP = (
+    (re.compile(r"[\[\]{}]"), "a bracket: square or curly"),
+    (re.compile(r"`"), "a backtick"),
+    (re.compile(r"[<>]"), "an angle bracket"),
+    (re.compile(r"\|"), "a pipe"),
+    (re.compile(r"#"), "a #"),
+    (
+        re.compile(r"[*_^\\]|~~|==|%%|\$(?!\d)|&(?:#\d+|#x[0-9a-f]+|[a-z]+);", re.IGNORECASE),
+        "a character Markdown or Obsidian gives meaning to (an asterisk, underscore, caret, "
+        "backslash, doubled tilde, equals sign, or percent sign, an HTML entity, or a dollar "
+        "sign before anything but a digit)",
+    ),
+)
+"""What Markdown or Obsidian gives meaning to, which plain words don't need, so that web text
+can't forge a citation, a link, a tag, a marker, or markup on a page: each kind with what an
+answer is told it holds. Round brackets are plain words, as in a question. A dollar sign before
+a digit is a price: no math opens or closes there."""
+
+
+def answer_problems(answer: Answer) -> list[str]:
+    """What keeps `answer` from becoming a fact line, each problem in words that hold none of
+    its text, so that the research log and the status may say them; none when it is in form.
+
+    An answer that found nothing carries no answer, and has no form to keep. A found one is
+    one line of plain words, `ANSWER_LIMIT` characters at most, beginning with a letter or a
+    digit, with no web or email address and nothing Markdown or Obsidian gives meaning to, and
+    names 1 to `SOURCES_LIMIT` sources.
+    """
+    if not answer.found:
+        return []
+    text = answer.answer
+    problems: list[str] = []
+    if not text.strip():
+        problems.append("it is empty: a found answer says what was found")
+    else:
+        if "".join(text.splitlines()) != text:
+            problems.append("it is more than one line: an answer is one line of plain words")
+        if len(text) > ANSWER_LIMIT:
+            problems.append(
+                f"it is {len(text)} characters, more than the {ANSWER_LIMIT} an answer may have"
+            )
+        if not text[0].isalnum():
+            problems.append("it begins with something other than a letter or a digit")
+        if WEB_ADDRESS.search(text):
+            problems.append("it holds a web or email address: an answer names no website")
+        problems += [f"it holds {what}" for pattern, what in _MARKUP if pattern.search(text)]
+        if _SEPARATOR in text:
+            problems.append("it holds ` · `, which separates a fact line's parts")
+    if not answer.sources:
+        problems.append("it names no source: a found answer names what it rests on")
+    elif len(answer.sources) > SOURCES_LIMIT:
+        problems.append(
+            f"it names {len(answer.sources)} sources, more than the {SOURCES_LIMIT} an answer "
+            "may name"
+        )
+    return problems
+
+
+def grounding_problems(
+    answer: Answer, searches: Sequence[WorkerSearch], *, billed: int | None
+) -> list[str]:
+    """What keeps `answer` from counting as what the web said, given the `searches` its
+    session made and the searches it was `billed` for (None when it doesn't say); none when
+    it counts.
+
+    `found` is the session's word, and a session sure of an answer gives it from memory and
+    marks it found (#216). So an answer, found or not, counts only when a search ran in its
+    session and returned links, and, when the session reports what it was billed, it was
+    billed for one. A found answer's every source is, character for character, one of the
+    links those searches returned. Anything else is a failed lookup, never a no answer.
+    """
+    returned = {link for search in searches if search.ran for link in search.links}
+    if not returned:
+        return ["no search ran and returned links in its session: an answer rests on a search"]
+    if billed is not None and billed < 1:
+        return ["its session was billed for no search: an answer rests on a search"]
+    if answer.found and any(source.url not in returned for source in answer.sources):
+        return ["a source it names isn't among the links its searches returned"]
+    return []
+
+
+QUESTIONS_PER_NIGHT = 5
+"""The most questions the research step sends in a night, unless configured otherwise; 0 sends
+none, and the deployment sets it."""
+
+
+@dataclass(frozen=True)
+class Sending:
+    """Which of the wiki's waiting questions leave tonight, each question once however many
+    pages ask it."""
+
+    send: tuple[str, ...]
+    """The questions to send, in form, asked earliest first, up to the night's cap."""
+    waiting: tuple[str, ...]
+    """The questions in form past the cap, which wait for a later night."""
+    refused: tuple[str, ...]
+    """The questions out of form (`question_problems`), which never leave as they stand."""
+
+
+def questions_to_send(asked: Sequence[AskedQuestion], cap: int) -> Sending:
+    """Which of the `asked` questions (`asked_questions`) leave tonight, at most `cap` of them.
+
+    A question is its exact text: one asked on two pages, or twice on one, is one question,
+    asked when its earliest line was. Each is held to the question's form again, by the
+    function lint holds the lines to, so a question written before a rule existed still can't
+    leave. The questions in form are sent asked earliest first, then by where they stand in
+    the wiki (by page, then by line), and those past the cap wait.
+    """
+    earliest: dict[str, tuple[date, str, int]] = {}
+    for line in asked:
+        place = (line.question.asked, line.path, line.line)
+        text = line.question.question
+        earliest[text] = min(earliest.get(text, place), place)
+    ordered = sorted(earliest, key=earliest.__getitem__)
+    refused = tuple(question for question in ordered if question_problems(question))
+    in_form = [question for question in ordered if question not in refused]
+    return Sending(
+        send=tuple(in_form[: max(cap, 0)]), waiting=tuple(in_form[max(cap, 0) :]), refused=refused
+    )
+
+
+def judged(sent: Lookup, reply: WorkerReply | WorkerFailure, *, retrieved: date) -> Lookup:
+    """The record of `sent`, a lookup as it left, given what came back: answered, on
+    `retrieved`, when the answer is in form and rests on its session's searches; no answer
+    when the worker found nothing after searching; failed otherwise, with why, in words that
+    hold none of what came back.
+
+    The worker's `found` is never taken on its word (`grounding_problems`). Every search the
+    session made that reached the search provider is kept, with what it was billed and cost.
+    """
+    if isinstance(reply, WorkerFailure):
+        return sent.model_copy(
+            update={
+                "outcome": Outcome.FAILED,
+                "failure": reply.reason,
+                "cost_usd": reply.cost_usd,
+                "cost_basis": reply.cost_basis,
+            }
+        )
+    record: dict[str, object] = {
+        "searches": tuple(
+            Search(query=search.query, allowed_domains=search.allowed_domains)
+            for search in reply.searches
+        ),
+        "web_search_requests": reply.web_search_requests,
+        "cost_usd": reply.cost_usd,
+        "cost_basis": reply.cost_basis,
+    }
+    answer = as_answer(reply.reported)
+    problems = (
+        ["it isn't in the answer's shape"]
+        if answer is None
+        else answer_problems(answer)
+        + grounding_problems(answer, reply.searches, billed=reply.web_search_requests)
+    )
+    if answer is None or problems:
+        failure = "the answer was refused: " + "; ".join(problems)
+        return sent.model_copy(update={**record, "outcome": Outcome.FAILED, "failure": failure})
+    if not answer.found:
+        return sent.model_copy(update={**record, "outcome": Outcome.NO_ANSWER})
+    return sent.model_copy(
+        update={
+            **record,
+            "outcome": Outcome.ANSWERED,
+            "answer": answer.answer,
+            "retrieved": retrieved,
+            "sources": answer.sources,
+        }
+    )
+
+
+def recorded_pages(tree: Path, answered: Sequence[Lookup]) -> dict[str, str]:
+    """The pages of the wiki at `tree` the `answered` lookups change, by path, each with its
+    new text: every question line whose question a lookup answered is its fact line, written
+    from the lookup alone (`Lookup.fact`). Nothing else on a page changes, its `updated` date
+    included: that says when the librarian last brought the page in line with its episodes.
+    """
+    facts = {lookup.question: fact for lookup in answered if (fact := lookup.fact) is not None}
+    lines_of: dict[str, dict[int, str]] = {}
+    for asked in asked_questions(tree):
+        fact = facts.get(asked.question.question)
+        if fact is not None:
+            lines_of.setdefault(asked.path, {})[asked.line] = fact.line
+    edited: dict[str, str] = {}
+    for path, replaced in lines_of.items():
+        lines = (tree / path).read_text(encoding="utf-8").splitlines(keepends=True)
+        for number, line in replaced.items():
+            ending = lines[number - 1][len(lines[number - 1].rstrip("\r\n")) :]
+            lines[number - 1] = line + ending
+        edited[path] = "".join(lines)
+    return edited
