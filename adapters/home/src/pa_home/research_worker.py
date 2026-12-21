@@ -3,10 +3,12 @@ web search, and what its stream shows it did (spec #184, `pa_core.librarian.work
 
 A session is told the question and the day on standard input, as two lines, and nothing else:
 no name of the owner's, no page, no episode, no appended system prompt, and no settings. It runs
-in an empty directory of its own, removed after it, with no variable of the PA's in its
-environment, and keeps no transcript (`--no-session-persistence`). It gives its answer through
-the answer's schema (`--json-schema`, `pa_core.librarian.lookups.ANSWER_SCHEMA`), which the
-spike found to hold under the worker's managed settings where a fenced block didn't (#216).
+in the research worker's project (`pa_home.research_project`), rendered for the step into a
+temporary directory removed after it, whose instructions are all it holds, with no variable of
+the PA's in its environment, and keeps no transcript (`--no-session-persistence`). It gives its
+answer through the answer's schema (`--json-schema`, `pa_core.librarian.lookups.ANSWER_SCHEMA`),
+which the spike found to hold under the worker's managed settings where a fenced block didn't
+(#216).
 
 What the session did is read from its stream, in the shapes Claude Code 2.1.304 prints them
 (docs/research/search-only-spike.md, appendix F):
@@ -22,20 +24,39 @@ What the session did is read from its stream, in the shapes Claude Code 2.1.304 
 - the answer is the result event's `structured_output`; the searches billed are its
   `modelUsage.<model>.webSearchRequests`, summed over models.
 
-Where the session runs is its command's to say (`ResearchConfig.command`): the CLI on the host,
-or a command that reaches the worker's VM, which holds the fence (#226).
+Where the session runs is its command's to say (`ResearchConfig.command`): a command that
+reaches the worker's VM, which holds the fence. With the worker's sandbox configured
+(`ResearchConfig.sandbox`, research-sandbox.sh), a step wraps its sessions in it, as a librarian
+run is wrapped in the librarian's (`pa_home.librarian`):
+
+- `<sandbox> start <project>` is given the step's rendered project before its first session, and
+  only once there is a question to send: it makes the project the sessions' working directory
+  where they run (in the VM: read-only, and nothing else shared);
+- `<sandbox> kill` kills every session process in it, when a session runs out of time: killing
+  the command that started a session there doesn't reach it, and it must be dead before the step
+  sends the next question;
+- `<sandbox> stop` takes it down after the step's last session, whatever happened, even after a
+  failed start. It is never called for a step that started nothing.
+
+The session's environment in the VM is the sandbox's to clear: the command on the host runs in
+this process's, less the PA's own variables, and the worker's sandbox starts each session in the
+VM from an empty one.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any
 
+from pa_core.errors import PaError
 from pa_core.librarian.lookups import ANSWER_SCHEMA
 from pa_core.librarian.worker import WorkerFailure, WorkerReply, WorkerSearch
 from pa_home.claude_cli import (
@@ -47,6 +68,12 @@ from pa_home.claude_cli import (
     without_capture,
 )
 from pa_home.config import ResearchConfig
+from pa_home.research_project import render_research_project
+
+
+class ResearchSandboxError(PaError):
+    """The sandbox the research worker's sessions run in could not be set up, rid of a session,
+    or taken down."""
 
 
 def worker_prompt(question: str, day: date) -> str:
@@ -54,13 +81,80 @@ def worker_prompt(question: str, day: date) -> str:
     return f"Today's date: {day.isoformat()}\nQuestion: {question}\n"
 
 
+@contextmanager
+def research_worker(config: ResearchConfig) -> Iterator[ClaudeResearchWorker]:
+    """The research worker for one step, run as `config` says: the worker's project rendered
+    into a temporary directory, and, with a sandbox, the sandbox started at the step's first
+    question and stopped after its last, whatever happened. Both are gone when it exits."""
+    with tempfile.TemporaryDirectory(prefix="pa-research-") as directory:
+        project = Path(directory) / "project"
+        render_research_project(project)
+        sandbox = WorkerSandbox(config.sandbox, project)
+        try:
+            yield ClaudeResearchWorker(
+                config, command=config.command or (), project=project, sandbox=sandbox
+            )
+        finally:
+            sandbox.stop()
+
+
+@dataclass
+class WorkerSandbox:
+    """The worker's sandbox for one step (the module docstring says what each command does):
+    started once, on the first question; never stopped or killed unless a start was tried."""
+
+    command: Sequence[str] | None
+    """The sandbox's command, or None for no sandbox, when each of these does nothing."""
+    project: Path
+    _started: bool = field(default=False, init=False)
+
+    def start(self) -> None:
+        if self.command is None or self._started:
+            return
+        # A failed start may leave it half up: stop takes it down.
+        self._started = True
+        _sandbox_command(self.command, "start", str(self.project))
+
+    def kill(self) -> None:
+        if self.command is not None and self._started:
+            _sandbox_command(self.command, "kill")
+
+    def stop(self) -> None:
+        if self.command is not None and self._started:
+            self._started = False
+            _sandbox_command(self.command, "stop")
+
+
+def _sandbox_command(sandbox: Sequence[str], *args: str) -> None:
+    command = [*sandbox, *args]
+    try:
+        # Its progress goes to stderr, which is the owner's terminal; it reads nothing, and
+        # nothing it prints is kept.
+        completed = subprocess.run(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False
+        )
+    except OSError as error:
+        raise ResearchSandboxError(
+            f"Could not run the research worker's sandbox {command[0]!r}: {error}"
+        ) from error
+    if completed.returncode != 0:
+        raise ResearchSandboxError(
+            f"The research worker's sandbox failed to {args[0]} (exit {completed.returncode}): "
+            f"{' '.join(command)}"
+        )
+
+
 @dataclass(frozen=True)
 class ClaudeResearchWorker:
-    """Asks each question in a fresh `claude -p` session run by `command`, as `config` says to
-    run one."""
+    """Asks each question in a fresh `claude -p` session run by `command` in `project`, as
+    `config` says to run one, in `sandbox` when there is one."""
 
     config: ResearchConfig
     command: Sequence[str]
+    project: Path
+    """The rendered worker's project: the session's working directory on the host. In the
+    sandbox, the sandbox gives the session its own (`WorkerSandbox`)."""
+    sandbox: WorkerSandbox | None = None
 
     def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
         config = self.config
@@ -74,23 +168,27 @@ class ClaudeResearchWorker:
             "--json-schema",
             json.dumps(ANSWER_SCHEMA),
         ]
-        with tempfile.TemporaryDirectory(prefix="pa-research-") as empty:
-            try:
-                session = run_print_stream(
-                    self.command,
-                    args,
-                    prompt=worker_prompt(question, day),
-                    cwd=empty,
-                    timeout_seconds=config.timeout_seconds,
-                    env=_environment(os.environ),
-                )
-            except ClaudeCliTimeoutError:
-                return WorkerFailure(
-                    f"the worker's session ran out of time ({config.timeout_seconds:g} seconds)"
-                )
-            except ClaudeCliError:
-                # Its message may quote what the session said: none of it is kept.
-                return WorkerFailure("the worker's session could not run or failed")
+        if self.sandbox is not None:
+            self.sandbox.start()
+        try:
+            session = run_print_stream(
+                self.command,
+                args,
+                prompt=worker_prompt(question, day),
+                cwd=self.project,
+                timeout_seconds=config.timeout_seconds,
+                env=_environment(os.environ),
+            )
+        except ClaudeCliTimeoutError:
+            # Killing the command on the host doesn't reach a session in the VM.
+            if self.sandbox is not None:
+                self.sandbox.kill()
+            return WorkerFailure(
+                f"the worker's session ran out of time ({config.timeout_seconds:g} seconds)"
+            )
+        except ClaudeCliError:
+            # Its message may quote what the session said: none of it is kept.
+            return WorkerFailure("the worker's session could not run or failed")
         return reply(session)
 
 

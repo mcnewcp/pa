@@ -10,8 +10,13 @@ here is fictional.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import stat
 import subprocess
+import sys
+import textwrap
 from datetime import date, datetime, time, timedelta
 from email.utils import format_datetime
 from pathlib import Path
@@ -24,8 +29,9 @@ from pa_core.librarian.lint import Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Search, Source
 from pa_core.owner import Owner
+from pa_home import research_project
 from pa_home.cli import main
-from pa_home.config import DataRoot
+from pa_home.config import DataRoot, load_research_config
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.lock import data_root_lock
 from pa_home.research_log import FilesystemResearchLog
@@ -69,6 +75,7 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in_claude: 
         "PA_RESEARCH_EFFORT",
         "PA_RESEARCH_MAX_TURNS",
         "PA_RESEARCH_TIMEOUT_SECONDS",
+        "PA_RESEARCH_SANDBOX",
     ):
         monkeypatch.delenv(var, raising=False)
     return root
@@ -228,9 +235,10 @@ def test_the_worker_is_given_the_question_and_the_day_and_nothing_else(data_root
 
     [session] = sessions(data_root, "research")
     assert session["prompt"] == f"Today's date: {TODAY.isoformat()}\nQuestion: {CHECK_IN}\n"
-    # No page, no episode, no name of the owner's: not in its directory, its environment,
-    # or its arguments, which hold no settings and no system prompt.
-    assert session["cwd_entries"] == []
+    # No page, no episode, no name of the owner's: not in its directory, which holds the
+    # worker's project alone, its environment, or its arguments, which hold no settings and no
+    # system prompt.
+    assert session["cwd_entries"] == ["CLAUDE.md"]
     assert not Path(session["cwd"]).is_relative_to(data_root)
     assert session["pa_environment"] == []
     argv = session["argv"]
@@ -587,3 +595,191 @@ def test_without_the_workers_command_nothing_is_sent_and_the_step_says_why(
     # Off, it needs no worker.
     monkeypatch.setenv("PA_RESEARCH_QUESTIONS_PER_NIGHT", "0")
     assert research() == 0
+
+
+# The worker's sandbox (#226)
+
+
+def stand_in_sandbox(directory: Path, claude: Path) -> Path:
+    """A sandbox that "shares" the step's project by symbolic link at `directory / "vm" /
+    "research"`, records each command but `claude` to `sandbox.jsonl`, and runs the stand-in
+    `claude` there. As in a VM, `claude` runs apart from the command that started it, so killing
+    that command doesn't kill it; `kill` does, recording whether the session was still alive.
+    `sandbox-fail` holding a command's name makes that command fail."""
+    script = directory / "sandbox"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        + textwrap.dedent(
+            f"""\
+            import json, os, signal, subprocess, sys
+            from pathlib import Path
+            HERE = Path({str(directory)!r})
+            CLAUDE = {str(claude)!r}
+            """
+        )
+        + textwrap.dedent(
+            """\
+            command, *args = sys.argv[1:]
+            vm = HERE / "vm"
+            if command == "kill":
+                pid = int((HERE / "claude.pid").read_text())
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    args = ["alive"]
+                except ProcessLookupError:
+                    args = ["dead"]
+            if command != "claude":
+                with (HERE / "sandbox.jsonl").open("a") as log:
+                    log.write(json.dumps([command, *args]) + "\\n")
+            failing = HERE / "sandbox-fail"
+            if failing.exists() and failing.read_text().strip() == command:
+                print(f"the sandbox can't {command}", file=sys.stderr)
+                sys.exit(1)
+            if command == "start":
+                vm.mkdir()
+                (vm / "research").symlink_to(args[0])
+                modes = {p.name: oct(p.stat().st_mode & 0o777)
+                         for p in [Path(args[0]), *Path(args[0]).rglob("*")]}
+                (HERE / "shared-modes.json").write_text(json.dumps(modes))
+            elif command == "stop":
+                if vm.exists():
+                    for link in vm.iterdir():
+                        link.unlink()
+                    vm.rmdir()
+            elif command == "claude":
+                output = HERE / "claude.out"
+                with output.open("w") as out:
+                    session = subprocess.Popen([CLAUDE, *args], cwd=vm / "research",
+                                               stdout=out, start_new_session=True)
+                    (HERE / "claude.pid").write_text(str(session.pid))
+                    code = session.wait()
+                sys.stdout.write(output.read_text())
+                sys.exit(code)
+            """
+        )
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script
+
+
+@pytest.fixture
+def sandbox(data_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The worker configured with a stand-in sandbox and no command of its own; the sandbox's
+    commands are logged in the returned file."""
+    claude = Path(os.environ["PA_RESEARCH_COMMAND"])
+    monkeypatch.delenv("PA_RESEARCH_COMMAND")
+    monkeypatch.setenv("PA_RESEARCH_SANDBOX", str(stand_in_sandbox(tmp_path, claude)))
+    return tmp_path / "sandbox.jsonl"
+
+
+def sandbox_commands(log: Path) -> list[list[str]]:
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def test_a_step_in_the_sandbox_starts_it_before_the_first_question_and_stops_it_after_the_last(
+    data_root: Path, sandbox: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # A checkout made with a umask that leaves its files to the devbox user alone.
+    checkout = tmp_path / "checkout" / "research-worker"
+    shutil.copytree(research_project.RESEARCH_PROJECT, checkout)
+    (checkout / "CLAUDE.md").chmod(0o600)
+    checkout.chmod(0o700)
+    monkeypatch.setattr(research_project, "RESEARCH_PROJECT", checkout)
+    ask(data_root, question_line(CHECK_IN), question_line(PARKING))
+    replies(data_root, {CHECK_IN: answered(), PARKING: answered("The lodge has free parking.")})
+
+    assert research() == 0
+
+    [start, stop] = sandbox_commands(sandbox)
+    assert stop == ["stop"]
+    command, project = start
+    assert command == "start"
+    assert not Path(project).is_relative_to(data_root)
+    # Both sessions ran there, in the worker's project as the sandbox shared it.
+    first, second = sessions(data_root, "research")
+    for session in (first, second):
+        assert Path(session["cwd"]) == Path(project).resolve()
+        assert session["cwd_entries"] == ["CLAUDE.md"]
+    assert [lookup.outcome for lookup in records(data_root)] == [Outcome.ANSWERED] * 2
+    # The worker's user in the VM isn't the devbox's: the project is readable to all.
+    modes = json.loads((tmp_path / "shared-modes.json").read_text())
+    assert modes == {"project": "0o755", "CLAUDE.md": "0o644"}
+    # The project went with the step.
+    assert not Path(project).exists()
+
+
+def test_a_step_with_nothing_to_send_never_starts_the_sandbox(data_root: Path, sandbox: Path):
+    ask(data_root)
+
+    assert research() == 0
+
+    assert sandbox_commands(sandbox) == []
+
+
+def test_a_timed_out_session_is_killed_in_the_sandbox_before_the_step_goes_on(
+    data_root: Path, sandbox: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    ask(data_root, question_line(CHECK_IN), question_line(PARKING))
+    replies(
+        data_root,
+        {CHECK_IN: {**answered(), "sleep": 30}, PARKING: answered("The lodge has free parking.")},
+    )
+    monkeypatch.setenv("PA_RESEARCH_TIMEOUT_SECONDS", "1")
+
+    assert research() == 0
+
+    # Killed while it still ran, before the next question was sent.
+    assert sandbox_commands(sandbox) == [
+        ["start", sandbox_commands(sandbox)[0][1]],
+        ["kill", "alive"],
+        ["stop"],
+    ]
+    assert [session["question"] for session in sessions(data_root, "research")] == [
+        CHECK_IN,
+        PARKING,
+    ]
+    [timed_out, answered_after] = records(data_root)
+    assert timed_out.failure == "the worker's session ran out of time (1 seconds)"
+    assert answered_after.outcome is Outcome.ANSWERED
+
+
+def test_a_sandbox_that_fails_to_start_sends_nothing_and_is_still_taken_down(
+    data_root: Path, sandbox: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    ask(data_root, question_line(CHECK_IN))
+    before = commits(data_root)
+    replies(data_root, {CHECK_IN: answered()})
+    (tmp_path / "sandbox-fail").write_text("start")
+
+    assert research() == 1
+
+    assert "research worker's sandbox failed to start" in capsys.readouterr().err
+    assert [command for command, *_ in sandbox_commands(sandbox)] == ["start", "stop"]
+    assert sessions(data_root, "research") == []
+    assert commits(data_root) == before
+
+
+def test_a_sandbox_that_fails_to_stop_fails_the_step_and_the_log_keeps_its_answers(
+    data_root: Path, sandbox: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered()})
+    (tmp_path / "sandbox-fail").write_text("stop")
+
+    assert research() == 1
+
+    assert "research worker's sandbox failed to stop" in capsys.readouterr().err
+    [lookup] = records(data_root)
+    assert lookup.outcome is Outcome.ANSWERED
+
+
+def test_a_configured_command_overrides_the_sandboxs_own():
+    environ = {"PA_RESEARCH_SANDBOX": "deploy/home/research-sandbox.sh --quiet"}
+
+    config = load_research_config(environ)
+    assert config.command == ("deploy/home/research-sandbox.sh", "--quiet", "claude")
+    assert config.sandbox == ("deploy/home/research-sandbox.sh", "--quiet")
+    environ["PA_RESEARCH_COMMAND"] = "claude"
+    assert load_research_config(environ).command == ("claude",)
+    assert load_research_config({}).sandbox is None
+    assert load_research_config({}).command is None

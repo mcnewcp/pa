@@ -61,6 +61,7 @@ from pa_home.gmail_api import DEFAULT_AUTH_PORT, GoogleGmailClient, authorize
 from pa_home.librarian_project import render_librarian_project
 from pa_home.lock import LockHeld, data_root_lock, skipped
 from pa_home.nightly import nightly_job
+from pa_home.research_project import render_research_project
 from pa_home.view import PublishOutcome, publish_view
 
 
@@ -262,6 +263,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         required=True,
         help="Where the sessions see the wiki (an absolute path, as the session sees it).",
     )
+    research_project = commands.add_parser(
+        "research-project",
+        help="Manage the research worker's project, which the worker's sessions run in.",
+    )
+    research_project_commands = research_project.add_subparsers(
+        dest="research_project_command", required=True
+    )
+    render_research = research_project_commands.add_parser(
+        "render",
+        help="Write a copy of the research worker's project, the same for either instance, "
+        "such as for a read-only share into the worker's VM.",
+    )
+    render_research.add_argument("target", type=Path, help="New or empty directory to render into.")
     librarian_parser = commands.add_parser("librarian", help="Keep the wiki over L0.")
     librarian_commands = librarian_parser.add_subparsers(dest="librarian_command", required=True)
     librarian_commands.add_parser(
@@ -399,6 +413,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "librarian-project":
             _render_librarian_project(args.target, l0=args.l0, wiki=args.wiki)
+            return 0
+        if args.command == "research-project":
+            target = args.target.expanduser().resolve()
+            render_research_project(target)
+            print(f"rendered the research worker's project into {target}")
             return 0
         if args.command == "inspect":
             return _inspect(args.paths, args.fmt)

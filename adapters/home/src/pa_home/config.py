@@ -57,13 +57,15 @@ DIAGNOSTICIAN_EFFORT_VAR = "PA_DIAGNOSTICIAN_EFFORT"
 DIAGNOSTICIAN_MAX_TURNS_VAR = "PA_DIAGNOSTICIAN_MAX_TURNS"
 DIAGNOSTICIAN_TIMEOUT_VAR = "PA_DIAGNOSTICIAN_TIMEOUT_SECONDS"
 # The research step: how many questions it sends a night (0 for none), the research worker's
-# model and effort, the caps on each of its sessions, and the command that runs `claude` for it.
+# model and effort, the caps on each of its sessions, the sandbox its sessions run in (the
+# worker's VM), and the command that runs `claude` there.
 RESEARCH_QUESTIONS_VAR = "PA_RESEARCH_QUESTIONS_PER_NIGHT"
 RESEARCH_MODEL_VAR = "PA_RESEARCH_MODEL"
 RESEARCH_EFFORT_VAR = "PA_RESEARCH_EFFORT"
 RESEARCH_MAX_TURNS_VAR = "PA_RESEARCH_MAX_TURNS"
 RESEARCH_TIMEOUT_VAR = "PA_RESEARCH_TIMEOUT_SECONDS"
 RESEARCH_COMMAND_VAR = "PA_RESEARCH_COMMAND"
+RESEARCH_SANDBOX_VAR = "PA_RESEARCH_SANDBOX"
 # Backup is configured with restic's own variables, so an off-box repository's credentials
 # (also restic's own variables) need no translation.
 BACKUP_REPOSITORY_VARS = ("RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE")
@@ -282,6 +284,10 @@ class ResearchConfig:
     """What runs `claude` for a worker's session: a command that reaches the worker's VM,
     whose managed settings leave it web search alone. None runs no session at all: on the host,
     a session would have whatever tools the host's settings give it."""
+    sandbox: tuple[str, ...] | None = None
+    """The sandbox the worker's sessions run in, the worker's VM (research-sandbox.sh): started
+    before the step's first question and stopped after its last
+    (`pa_home.research_worker.research_worker`). None when there is none."""
 
 
 @dataclass(frozen=True)
@@ -541,9 +547,19 @@ def load_diagnostician_config(environ: Mapping[str, str] = os.environ) -> Diagno
 def load_research_config(environ: Mapping[str, str] = os.environ) -> ResearchConfig:
     """The research step's configuration: 5 questions a night, each on Haiku 5.5 at its
     default effort, in at most 8 turns and 5 minutes, unless configured otherwise. No command
-    runs the worker's sessions unless one is configured."""
+    runs the worker's sessions unless one is configured, or a sandbox: with a sandbox, sessions
+    run `claude` through it (`<sandbox> claude`) unless a command is configured too.
+    """
     default = ResearchConfig()
     command = environ.get(RESEARCH_COMMAND_VAR, "").strip()
+    sandbox = environ.get(RESEARCH_SANDBOX_VAR, "").strip()
+    sandbox_command = tuple(shlex.split(sandbox)) if sandbox else None
+    if command:
+        session_command: tuple[str, ...] | None = tuple(shlex.split(command))
+    elif sandbox_command:
+        session_command = (*sandbox_command, "claude")
+    else:
+        session_command = None
     return ResearchConfig(
         questions_per_night=_whole_number(
             environ, RESEARCH_QUESTIONS_VAR, default.questions_per_night
@@ -552,7 +568,8 @@ def load_research_config(environ: Mapping[str, str] = os.environ) -> ResearchCon
         effort=environ.get(RESEARCH_EFFORT_VAR, "").strip() or default.effort,
         max_turns=_positive_integer(environ, RESEARCH_MAX_TURNS_VAR, default.max_turns),
         timeout_seconds=_positive(environ, RESEARCH_TIMEOUT_VAR, default.timeout_seconds),
-        command=tuple(shlex.split(command)) if command else None,
+        command=session_command,
+        sandbox=sandbox_command,
     )
 
 
