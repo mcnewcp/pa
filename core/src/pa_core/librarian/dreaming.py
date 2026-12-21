@@ -567,7 +567,7 @@ def _dream(
         the same kind: the session is resumed to put them back."""
         found = linter(tree)
         changed = answered_page_findings(before, tree_state(tree), instead=ONLY_ADDS)
-        written = written_fact_findings(facts_were, tree)
+        written = written_fact_findings(facts_were, pages(tree))
         return replace(found, errors=(*found.errors, *changed, *written))
 
     result, outcomes = run_reporting_session(

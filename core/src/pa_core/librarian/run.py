@@ -626,7 +626,7 @@ def _consolidate(
             Finding(past.path, problem, past.line)
             for past, problem in cap_problems(asked, asked_questions(tree), question_caps)
         ]
-        written = written_fact_findings(facts_were, tree)
+        written = written_fact_findings(facts_were, pages(tree))
         return replace(found, errors=(*found.errors, *stale, *filed, *unclosed, *capped, *written))
 
     result = run_session(

@@ -406,76 +406,93 @@ type PlacedFacts = dict[str, Counter[str]]
 def placed_facts(tree: Path) -> PlacedFacts:
     """Where the fact lines of the wiki at `tree` stand: for each page, the lookups its fact
     lines cite."""
-    return {page.path: _fact_ids(page) for page in pages(tree)}
+    return {page.path: Counter(lookup for _, lookup in _facts(page)) for page in pages(tree)}
 
 
-def _fact_ids(page: Page) -> Counter[str]:
+def _facts(page: Page) -> list[tuple[int, str]]:
+    """The fact lines of `page`, each as its line number and the lookup it cites."""
     section = page.section(EXTERNAL_FACTS)
     lines = section.lines if section else ()
-    return Counter(fact.lookup for _, line in lines if (fact := parse_fact(line)))
+    return [(number, fact.lookup) for number, line in lines if (fact := parse_fact(line))]
 
 
-def written_fact_findings(before: PlacedFacts, tree: Path) -> list[Finding]:
+def written_fact_findings(before: PlacedFacts, after: Sequence[Page]) -> list[Finding]:
     """The fact lines a session wrote, between `before` (`placed_facts`, read before the
-    session) and the wiki at `tree` as it left it, as findings of the kind lint reports, for
-    a phase to add to its session's lint.
+    session) and the wiki's pages as it left them, `after` (`wiki.pages`), as findings of the
+    kind lint reports, for a phase to add to its session's lint.
 
     The host alone writes a fact line, from the research log (lint holds each one's words and
-    date to the log). A session may remove one, and carries one to another page only in a
-    merge: a page that takes another's name as an alias, the other page gone, may hold that
-    page's fact lines too. Any other fact line a page didn't hold before, copied from another
-    page or moved there, is one the session wrote. One lookup may stand on two pages, since
-    the host records a question asked on both on both, so where a line stood is the check,
-    not its id.
+    date to the log). A session may remove one, and carry one with its page: to the page's new
+    path when it moves the page to another folder, or to the page it merges the page into,
+    which takes the merged page's name as an alias. One lookup may stand on two pages, since
+    the host records a question asked on both on both, so where a line stood is the check, not
+    its id.
 
-    What stood before is held by slug, not by path, so a page moved to another folder keeps
-    its fact lines; and the pages by one slug draw on it together, so a copy of a page in
-    another folder, by its slug, takes none of them. The pages that take a merged page's name
-    draw on its lines together too, so each of its lines stands on one of them at most. A page
-    that stood before draws first: the copy is told, not the page it copied.
+    Each fact line after the session stands for one that stood before, one to one: at the same
+    path; or at a path that is no longer a page, by this page's slug (the page moved); or at a
+    path that is no longer a page, by a slug this page takes as an alias, no page holding that
+    slug any more (the page was merged into this one). A page that is still there keeps its
+    lines to itself, and the pages that claim one gone page share its lines. A line that
+    stands for none the session wrote: a copy, or a line moved to a page its own page wasn't
+    moved or merged into. Where lines could stand for one another more ways than one, the
+    pages earlier in the wiki are matched first, so the later ones are told.
     """
-    held: dict[str, Counter[str]] = {}
-    for path, lookups in before.items():
-        held.setdefault(PurePosixPath(path).stem, Counter()).update(lookups)
-    found = pages(tree)
-    findings: dict[str, list[Finding]] = {page.path: [] for page in found}
-    for page in sorted(found, key=lambda page: page.path not in before):
-        merged = [
-            held[slug]
-            for slug in dict.fromkeys(slugify(alias) for alias in page.aliases)
-            if slug != page.slug and slug in held and not _still_a_page(tree, slug)
+    paths = {page.path for page in after}
+    slugs = {page.slug for page in after}
+    gone = [path for path in before if path not in paths]
+
+    def sources(page: Page) -> list[str]:
+        """The paths whose fact lines `page` may hold."""
+        names = {slugify(alias) for alias in page.aliases} - slugs
+        return [page.path] * (page.path in before) + [
+            path
+            for path in gone
+            if (slug := PurePosixPath(path).stem) == page.slug or slug in names
         ]
-        pools = [held.setdefault(page.slug, Counter()), *merged]
-        section = page.section(EXTERNAL_FACTS)
-        for number, line in section.lines if section else ():
-            fact = parse_fact(line)
-            if fact is None:
-                continue
-            drawn = next((pool for pool in pools if pool[fact.lookup] > 0), None)
-            if drawn is not None:
-                drawn[fact.lookup] -= 1
-                continue
-            findings[page.path].append(
-                Finding(
-                    page.path,
-                    f"a fact line this session wrote, citing {fact.lookup}: the host alone "
-                    "writes a fact line, from the research log, on the page whose question it "
-                    "answers. A session may remove one, and carries one to another page only "
-                    "when it merges its page into that one. Remove this line, or put it back "
-                    "where it stood",
-                    number,
-                )
-            )
-    return [finding for page in found for finding in findings[page.path]]
 
+    held = {
+        (path, lookup): count
+        for path, lookups in before.items()
+        for lookup, count in lookups.items()
+    }
+    taken: dict[tuple[str, str], list[int]] = {}
+    """By a before line's path and lookup, the after lines (their indices in `lines`) that
+    stand for its copies."""
+    lines = [(page, number, lookup) for page in after for number, lookup in _facts(page)]
+    claims = [sources(page) for page, _, _ in lines]
 
-def _still_a_page(tree: Path, slug: str) -> bool:
-    """Whether a page by `slug` is in the wiki at `tree`, in any folder, and isn't empty."""
-    for folder in PAGE_FOLDERS:
-        path = tree / folder / f"{slug}.md"
-        if path.is_file() and path.read_bytes().strip():
-            return True
-    return False
+    def match(index: int, seen: set[str]) -> bool:
+        """Whether line `index` can stand for a before line, freeing one another line holds
+        if that line can stand for another instead (an augmenting path)."""
+        lookup = lines[index][2]
+        for path in claims[index]:
+            key = (path, lookup)
+            if path in seen or key not in held:
+                continue
+            seen.add(path)
+            holders = taken.setdefault(key, [])
+            if len(holders) < held[key]:
+                holders.append(index)
+                return True
+            for position, other in enumerate(holders):
+                if match(other, seen):
+                    holders[position] = index
+                    return True
+        return False
+
+    return [
+        Finding(
+            page.path,
+            f"a fact line this session wrote, citing {lookup}: the host alone writes a fact "
+            "line, from the research log, on the page whose question it answers. A session "
+            "may remove one, and carries one to another page only when it moves its page to "
+            "another folder or merges its page into that one. Remove this line, or put it back "
+            "where it stood",
+            number,
+        )
+        for index, (page, number, lookup) in enumerate(lines)
+        if not match(index, set())
+    ]
 
 
 def merged_pages(tree: Path) -> dict[str, tuple[str, ...]]:

@@ -18,7 +18,7 @@ from pa_core.librarian.lint import LintReport, Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Source
 from pa_core.librarian.session import placed_facts, written_fact_findings
-from pa_core.librarian.wiki import read_loops
+from pa_core.librarian.wiki import pages, read_loops
 from pa_core.owner import Owner
 
 DAY = date(2027, 3, 30)
@@ -242,7 +242,7 @@ def written(tmp_path: Path, before: dict[str, str], after: dict[str, str]) -> li
     """What the host tells a session that left the wiki as `after`, found as `before`, about
     the fact lines it wrote (`session.written_fact_findings`)."""
     placed = placed_facts(wiki(tmp_path / "before", before))
-    return [str(finding) for finding in written_fact_findings(placed, wiki(tmp_path, after))]
+    return [str(finding) for finding in written_fact_findings(placed, pages(wiki(tmp_path, after)))]
 
 
 def test_a_page_moved_to_another_folder_keeps_its_fact_lines(tmp_path: Path):
@@ -256,6 +256,38 @@ def test_a_fact_line_copied_to_a_new_page_by_the_same_slug_is_found(tmp_path: Pa
     [finding] = written(tmp_path, {PAGE: ROOFER_PAGE}, after)
 
     assert finding.startswith(f"{SAME_SLUG}:20: a fact line this session wrote, citing W12: ")
+
+
+BARE = ROOFER_PAGE.replace(FACT + "\n", "").replace("\n## External facts\n", "")
+"""`ROOFER_PAGE` without its fact line."""
+
+
+def test_a_fact_line_moved_to_a_new_page_by_the_same_slug_is_found(tmp_path: Path):
+    # The page it stood on stays, so it moved nowhere with its page.
+    after = {PAGE: BARE, SAME_SLUG: topic("Summit Roofing")}
+
+    [finding] = written(tmp_path, {PAGE: ROOFER_PAGE}, after)
+
+    assert finding.startswith(f"{SAME_SLUG}:20: a fact line this session wrote, citing W12: ")
+
+
+def test_a_fact_line_moved_between_two_pages_by_one_slug_is_found(tmp_path: Path):
+    before = {PAGE: ROOFER_PAGE, SAME_SLUG: topic("Summit Roofing", BARE)}
+    after = {PAGE: BARE, SAME_SLUG: topic("Summit Roofing")}
+
+    [finding] = written(tmp_path, before, after)
+
+    assert finding.startswith(f"{SAME_SLUG}:20: a fact line this session wrote, citing W12: ")
+
+
+def test_a_fact_line_gathered_from_a_page_by_its_slug_is_found(tmp_path: Path):
+    # Each page held the line once; afterwards one holds it twice, and the other none.
+    before = {PAGE: ROOFER_PAGE, SAME_SLUG: topic("Summit Roofing")}
+    after = {PAGE: f"{ROOFER_PAGE}{FACT}\n", SAME_SLUG: topic("Summit Roofing", BARE)}
+
+    [finding] = written(tmp_path, before, after)
+
+    assert finding.startswith(f"{PAGE}:20: a fact line this session wrote, citing W12: ")
 
 
 def merged_into(title: str) -> str:
