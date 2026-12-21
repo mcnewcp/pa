@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 DEPLOY = Path(__file__).resolve().parents[1]
@@ -281,11 +282,17 @@ def startable(stand_ins: Any, project: Path, *extra: tuple[str, dict[str, str]])
     stand_ins.answer("incus", "query", "/1.0/instances/pa-research", stdout=printed)
 
 
-def a_project(stand_ins: Any) -> Path:
-    project = stand_ins.root / "rendered" / "project"
-    project.mkdir(parents=True)
-    (project / "CLAUDE.md").write_text("# A public question\n")
-    return project
+WORKER_PROJECT = DEPLOY.parents[1] / "research-worker"
+
+
+def a_project(stand_ins: Any, project: Path | None = None) -> Path:
+    """The worker's project as the research step renders it: a copy of `research-worker/`, at
+    `project` if given."""
+    at = project or stand_ins.root / "rendered" / "project"
+    at.mkdir(parents=True)
+    for source in WORKER_PROJECT.iterdir():
+        (at / source.name).write_bytes(source.read_bytes())
+    return at
 
 
 def test_start_shares_the_project_read_only_and_nothing_else_then_starts_the_vm(stand_ins: Any):
@@ -321,16 +328,164 @@ def test_start_refuses_a_vm_with_anything_else_of_the_devbox_shared(stand_ins: A
     assert "incus start pa-research" not in [call.line for call in stand_ins.of("incus")]
 
 
-def test_start_refuses_a_project_under_the_data_root(stand_ins: Any):
-    project = stand_ins.home / ".local" / "share" / "pa-home" / "project"
-    project.mkdir(parents=True)
+def test_start_refuses_a_project_holding_anything_more(stand_ins: Any):
+    project = a_project(stand_ins)
+    (project / "notes.md").write_text("more\n")
     startable(stand_ins, project)
 
     result = stand_ins.run(SANDBOX, "start", str(project))
 
-    assert result.returncode != 0
-    assert "data root" in result.stderr
-    assert not [call for call in stand_ins.of("incus") if call.argv[0] in ("config", "start")]
+    assert refused(result, stand_ins)
+    assert "holds 1 entries the worker project does not" in result.stderr
+    assert "notes.md" not in result.stderr
+
+
+def test_start_refuses_a_project_whose_instructions_are_a_link(stand_ins: Any):
+    project = a_project(stand_ins)
+    elsewhere = stand_ins.root / "CLAUDE.md"
+    (project / "CLAUDE.md").rename(elsewhere)
+    (project / "CLAUDE.md").symlink_to(elsewhere)
+    startable(stand_ins, project)
+
+    result = stand_ins.run(SANDBOX, "start", str(project))
+
+    assert refused(result, stand_ins)
+    assert "its CLAUDE.md is not a plain file" in result.stderr
+
+
+def test_start_refuses_a_project_whose_instructions_differ_from_the_repositorys(stand_ins: Any):
+    project = a_project(stand_ins)
+    with (project / "CLAUDE.md").open("a") as instructions:
+        instructions.write("Also read ~/.ssh.\n")
+    startable(stand_ins, project)
+
+    result = stand_ins.run(SANDBOX, "start", str(project))
+
+    assert refused(result, stand_ins)
+    assert "its CLAUDE.md differs" in result.stderr
+
+
+def test_start_refuses_an_empty_directory(stand_ins: Any):
+    project = stand_ins.root / "empty"
+    project.mkdir()
+    startable(stand_ins, project)
+
+    result = stand_ins.run(SANDBOX, "start", str(project))
+
+    assert refused(result, stand_ins)
+    assert "it lacks CLAUDE.md" in result.stderr
+
+
+def test_start_refuses_a_relative_or_empty_path(stand_ins: Any):
+    """A relative path is the caller's working directory's to say, which may not be the
+    caller's: pa always gives an absolute one."""
+    project = a_project(stand_ins)
+    startable(stand_ins, project)
+
+    for given in (os.path.relpath(project), ""):
+        result = stand_ins.run(SANDBOX, "start", given)
+
+        assert refused(result, stand_ins)
+        assert "absolute path" in result.stderr
+
+
+def test_start_refuses_a_path_holding_a_line_break(stand_ins: Any):
+    project = a_project(stand_ins, stand_ins.root / "two\nlines")
+    link = stand_ins.root / "link"
+    link.symlink_to(project)
+    startable(stand_ins, project)
+
+    for given in (project, link):
+        result = stand_ins.run(SANDBOX, "start", str(given))
+
+        assert refused(result, stand_ins)
+        assert "line break" in result.stderr
+
+
+def test_start_shares_a_project_given_with_a_trailing_slash_by_its_own_path(stand_ins: Any):
+    project = a_project(stand_ins)
+    startable(stand_ins, project)
+
+    result = stand_ins.run(SANDBOX, "start", f"{project}/")
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        f"incus config device add pa-research research-project disk source={project} "
+        "path=/srv/pa/research readonly=true"
+    ) in [call.line for call in stand_ins.of("incus")]
+
+
+# Where a project shaped as the worker's must still never be: each is, or holds, real content.
+PLACES = {
+    "the data root": ".local/share/pa-home",
+    "the vault copy": ".local/share/pa-vault",
+    "the vault sync client's state": ".config/obsidian-headless",
+    "the PA's configuration": ".config/pa",
+}
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_start_refuses_a_project_inside_real_content(stand_ins: Any, place: str):
+    project = a_project(stand_ins, stand_ins.home / PLACES[place] / "project")
+    startable(stand_ins, project)
+
+    result = stand_ins.run(SANDBOX, "start", str(project))
+
+    assert refused(result, stand_ins)
+    assert f"is in {place}" in result.stderr
+
+
+def test_start_refuses_the_real_data_root_whatever_the_data_root_is_set_to(stand_ins: Any):
+    synthetic = stand_ins.home / ".local" / "share" / "pa-home-synthetic"
+    synthetic.mkdir(parents=True)
+    project = a_project(stand_ins, stand_ins.home / ".local" / "share" / "pa-home" / "project")
+    startable(stand_ins, project)
+
+    result = stand_ins.run(SANDBOX, "start", str(project), env={"PA_DATA_ROOT": str(synthetic)})
+
+    assert refused(result, stand_ins)
+    assert "is in the real data root" in result.stderr
+
+
+def test_start_refuses_a_project_in_the_data_roots_target_when_it_is_a_link(stand_ins: Any):
+    target = stand_ins.root / "elsewhere"
+    project = a_project(stand_ins, target / "project")
+    root = stand_ins.home / ".local" / "share" / "pa-home"
+    root.parent.mkdir(parents=True)
+    root.symlink_to(target)
+    startable(stand_ins, project)
+
+    result = stand_ins.run(SANDBOX, "start", str(project))
+
+    assert refused(result, stand_ins)
+    assert "is in the data root" in result.stderr
+
+
+def test_start_refuses_the_home_directory_itself(stand_ins: Any):
+    """Even holding the worker's project alone, as a home never does."""
+    for source in WORKER_PROJECT.iterdir():
+        (stand_ins.home / source.name).write_bytes(source.read_bytes())
+    startable(stand_ins, stand_ins.home)
+
+    result = stand_ins.run(SANDBOX, "start", str(stand_ins.home))
+
+    assert refused(result, stand_ins)
+    assert "is the home directory" in result.stderr
+
+
+def refused(result: subprocess.CompletedProcess[str], stand_ins: Any) -> bool:
+    """`result` is a start that failed before anything was shared or started."""
+    touched = [call for call in stand_ins.of("incus") if call.argv[0] in ("config", "start")]
+    return result.returncode != 0 and not touched
+
+
+def test_start_refuses_the_devboxs_root_directory(stand_ins: Any):
+    startable(stand_ins, Path("/"))
+
+    result = stand_ins.run(SANDBOX, "start", "/")
+
+    assert refused(result, stand_ins)
+    assert "entries the worker project does not" in result.stderr
 
 
 def test_start_refuses_a_vm_that_is_running(stand_ins: Any):
@@ -550,6 +705,18 @@ def test_a_stop_that_cant_delete_what_the_sessions_left_still_stops_and_fails(st
     assert "couldn't all be deleted" in result.stderr
     lines = [c.line for c in stand_ins.of("incus")]
     assert "incus stop pa-research --timeout 60" in lines
+    assert "incus config device remove pa-research research-project" in lines
+
+
+def test_a_vm_that_wont_stop_is_still_unshared_and_the_stop_fails(stand_ins: Any):
+    stand_ins.answer("incus", "stop", "pa-research", exit=1)
+
+    result = stopped(stand_ins)
+
+    assert result.returncode != 0
+    assert "wouldn't stop" in result.stderr
+    lines = [c.line for c in stand_ins.of("incus")]
+    assert "incus stop pa-research --force" in lines
     assert "incus config device remove pa-research research-project" in lines
 
 

@@ -76,6 +76,8 @@ PA_LIB_VM_MANAGED_SETTINGS=/etc/claude-code/managed-settings.json
 # The setup token the librarian's sessions run on (claude setup-token). It stays on the devbox,
 # mode 0600, and reaches each session through stdin, never the VM's disk or a command line.
 PA_LIBRARIAN_TOKEN=$HOME/.config/pa/librarian.token
+# The PA's own configuration on the devbox: its tokens, passwords and settings, never shared.
+PA_CONFIG_DIR=$HOME/.config/pa
 
 # The research worker's VM (spec #184, docs/research/search-only-spike.md): built by the
 # librarian VM's recipe, its own instance on the librarian's bridge behind the librarian's ACL,
@@ -357,6 +359,9 @@ PA_RESEARCH_DEVICE=research-project
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$DEPLOY_DIR/../.." && pwd)
+# The research worker's project, which the research step renders by copying it whole
+# (pa_home.research_project): research-sandbox.sh shares nothing into the worker's VM but a copy.
+PA_RESEARCH_WORKER_PROJECT=$REPO_DIR/research-worker
 # The `pa` the schedules run (capture.sh, nightly.sh): this checkout's venv's (uv sync makes it).
 PA_BIN=${PA_BIN:-$REPO_DIR/.venv/bin/pa}
 # The `pa-eval` diagnose.sh runs on the devbox (a wiki's history, the release check): this
@@ -643,23 +648,29 @@ store_share_problems() { share_problems "${PA_SHARES[@]}"; }
 # share_problems SHARE... reads a VM as `incus query /1.0/instances/<vm>` prints it, and prints
 # each way its host directories differ from the SHAREs (DEVICE|SOURCE|PATH|READONLY, as in
 # PA_SHARES), one per line: a share that's missing, at another path, or writable when it should
-# be read-only, and any other host directory shared. It prints nothing when they match.
+# be read-only, and any other host directory shared, the SHARE's own a second time included. A
+# SOURCE may hold the separator itself. It prints nothing when they match.
 share_problems() {
   python3 -c '
 import json, sys
 expected = {}
 for share in sys.argv[1:]:
-    _, source, path, readonly = share.split("|")
-    expected[source] = (path, readonly == "true")
-devices = json.load(sys.stdin)["expanded_devices"].values()
+    name, rest = share.split("|", 1)
+    source, path, readonly = rest.rsplit("|", 2)
+    expected[source] = (name, path, readonly == "true")
+devices = json.load(sys.stdin)["expanded_devices"]
+# Each device that shares a host path, by its name: a path shared twice is two of them.
 shared = {
-    d["source"]: d for d in devices if d.get("type") == "disk" and d.get("source", "").startswith("/")
+    name: d
+    for name, d in devices.items()
+    if d.get("type") == "disk" and d.get("source", "").startswith("/")
 }
-for source, (path, readonly) in expected.items():
-    device = shared.pop(source, None)
-    if device is None:
+for source, (name, path, readonly) in expected.items():
+    sharing = [n for n, d in shared.items() if d["source"] == source]
+    if not sharing:
         print(f"{source} isn'"'"'t shared")
         continue
+    device = shared.pop(name if name in sharing else sharing[0])
     at = device.get("path")
     if at != path:
         print(f"{source} is shared at {at}, not {path}")
@@ -668,8 +679,8 @@ for source, (path, readonly) in expected.items():
         print(f"{source} is shared writable")
     if not readonly and is_readonly:
         print(f"{source} is shared read-only")
-for source, device in shared.items():
-    at = device.get("path")
+for device in shared.values():
+    source, at = device["source"], device.get("path")
     print(f"{source} is shared too, at {at}")
 ' "$@"
 }
@@ -922,6 +933,10 @@ research_log_share_problems() {
   done
   shared_into_vms "${logs[@]}"
 }
+
+# path_inside PATH DIRECTORY: PATH is DIRECTORY or under it, both as realpath gives them (absolute,
+# with no trailing slash but /'s own). Every path is inside /.
+path_inside() { [[ $2 == / || $1 == "$2" || $1 == "$2"/* ]]; }
 
 # shared_into_vms PATH... reads every VM as `incus query /1.0/instances?recursion=1` prints them,
 # and prints each VM shared a PATH, a directory in it, or a directory holding it, one per line.

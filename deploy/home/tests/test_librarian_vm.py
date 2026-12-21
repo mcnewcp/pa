@@ -123,6 +123,27 @@ def test_a_writable_project_is_a_problem():
     assert share_problems(devices) == ["/tmp/run/project is shared writable"]
 
 
+def test_a_directory_shared_twice_is_a_problem_whichever_device_comes_first():
+    devices = {
+        "a-copy": disk("/tmp/run/project", "/srv/pa/copy", False),
+        **a_runs_devices(),
+    }
+
+    assert share_problems(devices) == ["/tmp/run/project is shared too, at /srv/pa/copy"]
+
+
+def test_a_share_whose_path_holds_the_separator_is_read_whole():
+    device = disk("/tmp/a|b/project", "/srv/pa/research", True)
+    instance = {"name": "pa-research", "expanded_devices": {"research-project": device}}
+
+    result = lib(
+        "share_problems 'research-project|/tmp/a|b/project|/srv/pa/research|true'",
+        stdin=json.dumps(instance),
+    )
+
+    assert (result.returncode, result.stdout) == (0, "")
+
+
 def test_the_wikis_git_directory_shared_is_a_problem():
     devices = a_runs_devices()
     devices["lib-git"] = disk("/data/wiki.git", "/srv/pa/wiki.git", True)
@@ -293,3 +314,37 @@ def test_check_librarian_records_names_that_dont_resolve_and_carries_on(stand_in
     assert "  FAIL  api.anthropic.com doesn't resolve in the VM" in result.stdout
     assert "  skip  example.com doesn't resolve on the devbox either" in result.stdout
     assert "the setup token" in result.stdout
+
+
+# The librarian's sandbox command (librarian-sandbox.sh start): what it shares must be apart.
+
+
+def librarian_start(stand_ins: Any, l0: str, project: str, wiki: Path) -> Any:
+    return stand_ins.run(LIB.parent / "librarian-sandbox.sh", "start", l0, project, str(wiki))
+
+
+def a_runs_directories(stand_ins: Any) -> tuple[Path, Path, Path]:
+    run = stand_ins.root / "run"
+    for directory in ("l0", "project", "wiki"):
+        (run / directory).mkdir(parents=True)
+    return run / "l0", run / "project", run / "wiki"
+
+
+def test_the_librarians_start_refuses_the_root_directory_as_the_project(stand_ins: Any):
+    l0, _, wiki = a_runs_directories(stand_ins)
+
+    result = librarian_start(stand_ins, str(l0), "/", wiki)
+
+    assert result.returncode != 0
+    assert f"the wiki ({wiki}) is inside the project (/)" in result.stderr
+    assert not [call for call in stand_ins.of("incus") if call.argv[0] in ("config", "start")]
+
+
+def test_the_librarians_start_refuses_the_root_directory_as_l0(stand_ins: Any):
+    _, project, wiki = a_runs_directories(stand_ins)
+
+    result = librarian_start(stand_ins, "/", str(project), wiki)
+
+    assert result.returncode != 0
+    assert f"the wiki's git directory ({wiki.parent / 'wiki.git'}) is inside /" in result.stderr
+    assert not [call for call in stand_ins.of("incus") if call.argv[0] in ("config", "start")]

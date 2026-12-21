@@ -11,8 +11,10 @@
 #
 # start shares the step's rendered worker project into the VM read-only, its one share and its
 # sessions' working directory, starts the VM, and points api.anthropic.com at an address in the
-# API's range. It refuses a project in the data root or holding it, a VM with any other directory
-# of the devbox shared (its profile shares none), and a VM that's running already.
+# API's range. It refuses a project given as a relative path or holding a line break, a directory
+# that isn't the worker's project as rendered or isn't apart from real content (project_problems),
+# a VM with any other directory of the devbox shared (its profile shares none), and a VM that's
+# running already.
 #
 # claude runs Claude Code in the VM as the worker's user, in the project, with the setup token
 # from PA_RESEARCH_TOKEN passed through stdin, ahead of the question: it is never on the VM's disk
@@ -25,8 +27,8 @@
 #
 # stop kills what's left of the sessions, deletes everything they left behind (whatever the
 # worker's user owns in its home and the temporary directories), stops the VM, and takes the
-# project's share off again. Safe to run at any time. It fails, once the VM is stopped and
-# unshared, if what the sessions left couldn't be deleted.
+# project's share off again. Safe to run at any time. It fails, once the VM is unshared, if the
+# VM wouldn't stop or what the sessions left couldn't be deleted.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 select_vm research
@@ -46,18 +48,91 @@ unshare() {
   fi
 }
 
-# inside DIR PARENT: DIR is PARENT or under it.
-inside() { [[ $1/ == "$2"/* ]]; }
+# project_problems PROJECT prints each reason the directory PROJECT, a path realpath gave, can't
+# be shared into the worker's VM, one per line:
+#
+# 1. It must be the worker's project as the research step renders it: exactly the files of the
+#    repository's research-worker/, each a plain file (no link) with the same bytes, and nothing
+#    else. Whatever its path, no other directory of the devbox looks like that: not /, a home,
+#    the store, the vault copy or a configuration directory.
+# 2. Then, as a second line, it must be apart from every place of real content: neither in nor
+#    holding the data root, the real data root whatever PA_DATA_ROOT says, the vault copy, the
+#    Sync client's state or the PA's configuration, and neither the home directory nor holding
+#    it. Each is taken from HOME and again from the user's home as the system has it, since
+#    HOME is the caller's to set.
+#
+# It names no entry of PROJECT's own, which could be a note's name.
+project_problems() {
+  python3 -I -c '
+import filecmp, os, pwd, stat, sys
+project, rendered, home, *places = sys.argv[1:]
+
+def plain(path):
+    return stat.S_ISREG(os.lstat(path).st_mode)
+
+def within(path, directory):
+    return os.path.commonpath([path, directory]) == directory
+
+if not stat.S_ISDIR(os.lstat(project).st_mode):
+    print("it is not a directory")
+    sys.exit()
+expected = sorted(os.listdir(rendered))
+for name in expected:
+    if not plain(os.path.join(rendered, name)):
+        print(f"{rendered}/{name} is not a plain file, and the check knows plain files alone")
+entries = set(os.listdir(project))
+if entries - set(expected):
+    print(f"it holds {len(entries - set(expected))} entries the worker project does not")
+for name in expected:
+    path = os.path.join(project, name)
+    if name not in entries:
+        print(f"it lacks {name}")
+    elif not plain(path):
+        print(f"its {name} is not a plain file")
+    elif not filecmp.cmp(path, os.path.join(rendered, name), shallow=False):
+        print(f"its {name} differs from {rendered}/{name}")
+
+homes = [home, pwd.getpwuid(os.getuid()).pw_dir]
+named = list(zip(places[::2], places[1::2]))
+named += [
+    (name, other + path[len(home):])
+    for name, path in named
+    if path.startswith(home + "/")
+    for other in homes[1:]
+]
+seen = set()
+for name, path in named:
+    resolved = os.path.realpath(path)
+    if resolved in seen:
+        continue
+    seen.add(resolved)
+    if within(project, resolved):
+        print(f"it is in {name} ({resolved})")
+    elif within(resolved, project):
+        print(f"it holds {name} ({resolved})")
+for resolved in dict.fromkeys(os.path.realpath(home) for home in homes):
+    if project == resolved:
+        print(f"it is the home directory ({resolved})")
+    elif within(resolved, project):
+        print(f"it holds the home directory ({resolved})")
+' "$1" "$PA_RESEARCH_WORKER_PROJECT" "$HOME" \
+    "the data root" "$PA_DATA_ROOT" \
+    "the real data root" "$PA_REAL_DATA_ROOT" \
+    "the vault copy" "$PA_VAULT" \
+    "the vault sync client's state" "$PA_VAULT_SYNC_CONFIG" \
+    "the PA's configuration" "$PA_CONFIG_DIR"
+}
 
 start() {
   (($# == 1)) || usage
-  local project root address problems
+  local project address problems
+  [[ $1 == /* ]] || die "the project ($1) must be given as an absolute path"
   [[ -d $1 ]] || die "$1 isn't a directory"
-  project=$(realpath "$1") root=$(realpath -m "$PA_DATA_ROOT")
-  if inside "$project" "$root" || inside "$root" "$project"; then
-    die "the project ($project) and the data root ($root) must be apart: the worker's VM holds" \
-      "nothing of the store"
-  fi
+  project=$(realpath -e -- "$1")
+  [[ $1$project != *$'\n'* ]] || die "the project's path can't hold a line break"
+  problems=$(project_problems "$project") || problems="it can't be read"
+  [[ -z $problems ]] ||
+    die "$project can't be shared into $PA_VM: ${problems//$'\n'/; }"
 
   incus info "$PA_VM" >/dev/null 2>&1 || die "$PA_VM doesn't exist: run create-vm.sh --vm research"
   vm_running && die "$PA_VM is running already: is another research step going? If not," \
@@ -106,16 +181,18 @@ find "$home" -mindepth 1 -delete &&
 stop() {
   (($# == 0)) || usage
   incus info "$PA_VM" >/dev/null 2>&1 || return 0
-  local failed=
+  local failed= running=
   if vm_running; then
     # Each step goes on whatever the last did: the VM is stopped and unshared in the end.
     (kill_sessions) || failed="its sessions wouldn't die"
     incus exec "$PA_VM" -- sh -c "$WIPE" sh "$PA_USER" "$VM_HOME" "${VM_TEMPORARY[@]}" \
       </dev/null || failed="what the sessions left couldn't all be deleted"
     log "stopping $PA_VM"
-    incus stop "$PA_VM" --timeout 60 >&2 || incus stop "$PA_VM" --force >&2
+    incus stop "$PA_VM" --timeout 60 >&2 || incus stop "$PA_VM" --force >&2 || running=yes
   fi
   unshare
+  [[ -z $running ]] || die "$PA_VM wouldn't stop, even forced${failed:+, and in it, $failed}:" \
+    "the project is unshared, and it may still run a session"
   [[ -z $failed ]] || die "in $PA_VM, $failed: it is stopped, and may hold a session's state"
 }
 
