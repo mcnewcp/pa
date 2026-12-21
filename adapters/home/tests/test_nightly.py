@@ -9,6 +9,7 @@ file.
 """
 
 import json
+import re
 import shlex
 import stat
 import subprocess
@@ -1243,3 +1244,14 @@ def test_pa_status_reads_a_status_written_before_the_research_step(
     shown = capsys.readouterr().out
     assert "research: last run never; last failure none" in shown
     assert "lookups: not counted yet" in shown
+
+
+def test_the_glossary_says_the_nightly_job_runs_the_research_step_before_the_backup():
+    glossary = (Path(__file__).parents[3] / "GLOSSARY.md").read_text()
+    entries = dict(re.findall(r"^\*\*(.+?)\*\*:\n(.+)$", glossary, re.M))
+
+    nightly = entries["Nightly job"]
+    assert "dreaming on the nights it is due, the research step, and the backup" in nightly
+    assert "whatever the librarian run did" in nightly
+    assert "a cap of 0 lookups are off" in nightly
+    assert "after dreaming, and after the research step" in nightly
