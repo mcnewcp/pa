@@ -62,3 +62,29 @@ last published, in the owner's local time, with how current the check-offs are.
 - When check-offs were left unplaced, say how many, and that the owner can tick those items
   again or tell you what is done.
 - These are counts only. What each item is is in the wiki's loop lines.
+
+`research.last_run` is the last research step: the part of the nightly job, after the
+librarian, that sends the wiki's waiting lookups to the web and records what comes back as
+fact lines. It gives when it ran (`at`), whether it succeeded (`succeeded`) and, if not, why
+(its `reason`), and its cap, the most questions it may send in a night
+(`questions_per_night`). Its counts are of questions, each counted once however many pages
+ask it: how many it `sent`, how many were `answered`, how many came back with no answer
+(`no_answer`), how many `failed` and are sent again the next night, how many it left
+`waiting` past the cap, how many it `refused` as out of form, and how many the research log
+settled with no new search (`from_log`). Beside them are how many fact lines it recorded
+(`facts`), how many worker sessions it ran (`sessions`) and what they cost (`cost_usd`, in US
+dollars). `research.last_failure`, if there is one, says when a step last failed and why.
+`wiki.questions_waiting` is how many questions wait on the wiki's pages.
+
+When the owner asks whether lookups are working, or how the last one went, report it from
+these: when it ran, in the owner's local time, whether it succeeded, how many questions it
+sent, how many were answered, came back with no answer, failed or are still waiting, how many
+fact lines it recorded, what it cost, and how many questions wait on the pages.
+
+- **Lookups are off** when `research.last_run.questions_per_night` is 0: the step sends
+  nothing and records nothing, and every question waits on its page until the owner turns
+  lookups on. Say so whenever you take a lookup or say one is waiting.
+- If `research.last_run` is null, say that no research step has been recorded yet.
+- If it failed, say so and give its `reason`. The step runs again the next night.
+- These are counts only. What each question asked, what came back and its sources are on the
+  owner's lookups page.
