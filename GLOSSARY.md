@@ -146,8 +146,16 @@ _Avoid_: Extractor, indexer, pipeline
 A public question the **Librarian** asks the web about a detail one of the owner's pages lacks, with what came back. It is written on that page, as a stranger could ask it and citing the episodes that raise it, and the host checks its form before it leaves the devbox. What comes back is never evidence.
 _Avoid_: Search, query, research request, needs-lookup marker
 
+**External fact**:
+What a **Lookup** found, on the page that asked it, with the day it was retrieved: a line the host writes from the **Research log**, citing only that lookup, and that no session writes or rewords. It is what a web search said on one day, public and possibly wrong, and never evidence about the owner's world: it may support an estimated due date on a loop of its page, and nothing else.
+_Avoid_: Web fact, search result, lookup answer, research finding
+
+**Research log**:
+The host's record of every **Lookup** it sent to the web: the question as sent, when, the outcome, the answer and its sources, what was searched, and the cost. Each answer has an id of its own, never reused, and a record is never changed once it has its outcome. It is real content, and kept under the data root beside L0.
+_Avoid_: Lookup history, search log, research cache
+
 **Wiki**:
-L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from.
+L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from or, for an **External fact**, its **Lookup**.
 _Avoid_: Knowledge base, memory, vault, notes
 
 **Wiki view**:
