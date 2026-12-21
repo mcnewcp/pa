@@ -5,10 +5,10 @@ fetched again.
 
 The snapshot's root is the data root, so restoring it to a directory reproduces `l0/`,
 `wiki.git/`, `evals/`, `diagnoses/` and `research-log/` (its records and the last id it gave)
-there. Nothing else is backed up: the catalog is derived
-from L0, the wiki's working tree is checked out from its git directory, collector state is
-rebuilt by capturing again (which collapses on ingest), and neither is an envelope tree an
-interrupted renormalize left behind. Nothing is ever pruned.
+there. Nothing else is backed up: the catalog is derived from L0, the wiki's working tree is
+checked out from its git directory, collector state is rebuilt by capturing again (which
+collapses on ingest), and neither is an envelope tree an interrupted renormalize left behind.
+Nothing is ever pruned.
 """
 
 from __future__ import annotations
