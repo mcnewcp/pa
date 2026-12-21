@@ -1,8 +1,11 @@
 """Backing up with restic what can't be rebuilt cheaply: L0, the wiki's git directory, the
-private eval directory, and the private diagnoses directory, in one snapshot.
+private eval directory, the private diagnoses directory, and the research log, in one snapshot.
+The research log is kept as carefully as L0: an answer as retrieved on one day can't be
+fetched again.
 
 The snapshot's root is the data root, so restoring it to a directory reproduces `l0/`,
-`wiki.git/`, `evals/` and `diagnoses/` there. Nothing else is backed up: the catalog is derived
+`wiki.git/`, `evals/`, `diagnoses/` and `research-log/` (its records and the last id it gave)
+there. Nothing else is backed up: the catalog is derived
 from L0, the wiki's working tree is checked out from its git directory, collector state is
 rebuilt by capturing again (which collapses on ingest), and neither is an envelope tree an
 interrupted renormalize left behind. Nothing is ever pruned.
@@ -71,12 +74,16 @@ def _snapshot(data_root: DataRoot, environ: Mapping[str, str]) -> str:
     if not data_root.l0.is_dir():
         raise BackupError("There is no L0 to back up; run `pa ingest` first.")
     FilesystemL0(data_root.l0)  # repairs an interrupted envelope swap, so only leftovers remain
-    # The wiki, the evals and the diagnoses come later than L0 on a fresh data root.
-    paths = [
-        str(path.relative_to(data_root.path))
-        for path in (data_root.l0, data_root.wiki_git, data_root.evals, data_root.diagnoses)
-        if path.exists()
-    ]
+    # The wiki, the evals, the diagnoses and the research log come later than L0 on a fresh
+    # data root.
+    kept = (
+        data_root.l0,
+        data_root.wiki_git,
+        data_root.evals,
+        data_root.diagnoses,
+        data_root.research_log,
+    )
+    paths = [str(path.relative_to(data_root.path)) for path in kept if path.exists()]
     # Relative paths from inside the data root make it the root of the snapshot.
     result = subprocess.run(
         [restic, "backup", "--json", f"--exclude={RENORMALIZE_LEFTOVERS}", *paths],

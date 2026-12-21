@@ -61,7 +61,7 @@ The scripts that both VMs share take `--vm assistant|librarian`, and work on the
 | `view.sh publish\|probe-fence` | `publish` runs `pa view publish` on the devbox with the instance's configuration, as the capture cycle's last step does, and refuses while the view is held; `probe-fence` writes one file inside the view's folder and tries one outside it, for the wizard's fenced process ([The view's folder and the fence](#the-views-folder-and-the-fence)) |
 | `gmail.sh auth\|dry-run …` | Runs `pa gmail` on the devbox: the consent (and re-auth), and the dry run's counts ([Gmail](#gmail)) |
 | `install-backup-drive.sh <UUID>` | Mounts the USB SSD with that filesystem UUID at `/mnt/pa-backup`, at every boot, and makes its `restic/` directory the owner's (needs sudo) |
-| `backup.sh` | Runs `pa backup` on the devbox: one restic snapshot of L0, the wiki's git directory, the private eval directory and the private diagnoses directory, on the USB SSD ([The backup](#the-backup)) |
+| `backup.sh` | Runs `pa backup` on the devbox: one restic snapshot of L0, the wiki's git directory, the private eval directory, the private diagnoses directory and the research log, on the USB SSD ([The backup](#the-backup)) |
 | `capture.sh [--backfill W \| --reconcile]` | Runs a capture cycle on the devbox with the instance's configuration, as `pa-capture.service` does every 15 minutes ([The live schedule](#the-live-schedule)) |
 | `nightly.sh` | Runs the nightly job on the devbox: a capture cycle with reconciliation, the librarian run, a dreaming run when one is due, the backup, as `pa-nightly.service` does overnight |
 | `install-schedules.sh [--enable]` | Installs the schedules' units and timers (`schedules/`, needs sudo), fenced to the view's folder of the vault copy when `vault.env` names one; `--enable` starts both timers once the wiki is seeded |
@@ -249,7 +249,7 @@ To run either job by hand, as its timer does: `deploy/home/capture.sh` (with `--
 
 ## The backup
 
-The nightly job backs up once the schedules are on ([The live schedule](#the-live-schedule)), and `backup.sh` runs `pa backup` by hand. Each takes one restic snapshot of what can't be rebuilt cheaply: the data root's `l0/`, the wiki's git directory `wiki.git/`, the private eval directory `evals/` (real-data eval sets, runs and verdicts), and the private diagnoses directory `diagnoses/` (each diagnosis's referral, private analysis, raw output and check notes: [Diagnoses](#diagnoses)). `wiki.git/`, `evals/` and `diagnoses/` are left out until they exist. Nothing else goes in: the catalog is rebuilt from L0, the wiki's files are checked out from `wiki.git/`, and the inbox and collector state are captured again (a payload captured twice collapses on ingest). Cuts (`cuts/`) and dreamed copies (`replays/`) aren't in it, so a restored diagnosis keeps its private analysis and not the case it read. `owner.env` isn't in it either; it's yours to write again. Nothing is ever pruned in v0.13. L0 only grows, and restic stores each file's content once, so a snapshot costs only what changed since the last.
+The nightly job backs up once the schedules are on ([The live schedule](#the-live-schedule)), and `backup.sh` runs `pa backup` by hand. Each takes one restic snapshot of what can't be rebuilt cheaply: the data root's `l0/`, the wiki's git directory `wiki.git/`, the private eval directory `evals/` (real-data eval sets, runs and verdicts), and the private diagnoses directory `diagnoses/` (each diagnosis's referral, private analysis, raw output and check notes: [Diagnoses](#diagnoses)), and the research log `research-log/` (every lookup sent to the web, with what came back and the last id it gave: an answer as retrieved on one day can't be fetched again). `wiki.git/`, `evals/`, `diagnoses/` and `research-log/` are left out until they exist. Nothing else goes in: the catalog is rebuilt from L0, the wiki's files are checked out from `wiki.git/`, and the inbox and collector state are captured again (a payload captured twice collapses on ingest). Cuts (`cuts/`) and dreamed copies (`replays/`) aren't in it, so a restored diagnosis keeps its private analysis and not the case it read. `owner.env` isn't in it either; it's yours to write again. Nothing is ever pruned in v0.13. L0 only grows, and restic stores each file's content once, so a snapshot costs only what changed since the last.
 
 - **The drive.** The USB SSD is mounted at `/mnt/pa-backup` by its filesystem's UUID, so no other drive is ever mounted there, whatever device name it gets. `install-backup-drive.sh` writes the mount unit, `mnt-pa\x2dbackup.mount`. The unit is wanted at boot, never required: without the drive the devbox still boots, and the mount point stays empty.
 - **The repository** is `/mnt/pa-backup/restic`. It's encrypted with the password in `~/.config/pa/restic.password`, mode 0600. Keep a copy of the password in your password manager: without it no backup can be restored, and the devbox's copy goes with the devbox. The wizard's backup stages (`setup-wizard.sh --backup`) mount the drive, make the password once, offer to show it so you can save it, and initialize the repository.
@@ -264,7 +264,7 @@ Restic needs the repository and its password. On a new devbox, first install res
 ```sh
 export RESTIC_REPOSITORY=/mnt/pa-backup/restic RESTIC_PASSWORD_FILE=~/.config/pa/restic.password
 restic snapshots                                   # one per backup; the newest is "latest"
-restic restore latest --target /tmp/pa-restore     # l0/, wiki.git/, evals/ and diagnoses/, as backed up
+restic restore latest --target /tmp/pa-restore     # l0/, wiki.git/, evals/, diagnoses/ and research-log/, as backed up
 ```
 
 To bring back a whole data root, start from an empty one. Move the old one aside if it's still there, and stop anything that runs against it.
@@ -278,7 +278,7 @@ git --git-dir "$data_root/wiki.git" --work-tree "$data_root/wiki" checkout -f ma
 PA_DATA_DIR=$data_root uv run pa catalog rebuild    # the catalog, from L0
 ```
 
-L0 then holds every episode it held at the snapshot, byte for byte. The wiki is at its last commit before the snapshot, and its cursor is where that commit left it, so the next librarian run takes everything captured after.
+L0 then holds every episode it held at the snapshot, byte for byte. The wiki is at its last commit before the snapshot, and its cursor is where that commit left it, so the next librarian run takes everything captured after. The research log holds every lookup the snapshot held, with the last id it gave, so no id is given twice.
 
 To bring back a single file deleted by mistake, restore just that file: `restic restore latest --target "$data_root" --include /l0/<path>`.
 
