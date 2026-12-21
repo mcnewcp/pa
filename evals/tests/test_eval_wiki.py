@@ -182,6 +182,45 @@ def test_a_run_log_that_mixes_anything_else_is_refused(tmp_path, change, reason)
         load_eval_wiki(directory)
 
 
+FACT_LINE = (
+    "- The Lakeview Inn holds wedding blocks until 14 days before the date · retrieved "
+    "2026-09-15 [web:W1]"
+)
+"""A fact line, as the host writes one from the research log: what no replay can hold."""
+
+
+def with_external_fact(directory: Path) -> None:
+    page = directory / "wiki" / "topics" / "daves-wedding.md"
+    page.write_text(f"{page.read_text().rstrip()}\n\n## External facts\n{FACT_LINE}\n")
+
+
+def test_a_replayed_eval_wiki_with_a_web_citation_is_refused_by_the_rule(tmp_path):
+    directory = copy_of_the_fixture(tmp_path)
+    with_external_fact(directory)
+
+    with pytest.raises(EvalWikiError) as refused:
+        load_eval_wiki(directory)
+
+    assert str(refused.value) == (
+        f"{directory} is refused: lookups never run in a replay, so a replayed wiki holds no "
+        "[web:…] line: found at topics/daves-wedding.md:12"
+    )
+
+
+def test_a_dreamed_eval_wiki_with_a_web_citation_anywhere_is_refused_too(tmp_path):
+    directory = copy_of_the_fixture(tmp_path)
+    rewrite_run_log(directory, lambda entries: [*entries, dreaming_run()])
+    (directory / "wiki" / "proposals.md").write_text("# Proposals\n\n- An unformed line [web:W3]\n")
+    day = directory / "wiki" / "days" / "2026-09-14.md"
+    day.write_text(day.read_text() + "- Something [WEB:W2]\n")
+
+    with pytest.raises(EvalWikiError, match=r"no \[web:…\] line: found at "):
+        load_eval_wiki(directory)
+
+    with pytest.raises(EvalWikiError, match=r"days/2026-09-14\.md:2, proposals\.md:3$"):
+        load_eval_wiki(directory)
+
+
 def test_the_glossary_says_what_a_dreamed_eval_wiki_is():
     glossary = (WORKSPACE / "GLOSSARY.md").read_text()
     entry = re.search(r"^\*\*Eval wiki\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)

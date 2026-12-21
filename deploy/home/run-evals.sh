@@ -19,7 +19,9 @@
 # files-plus-wiki run over a cut asks with a dreamed copy of the cut's wiki in place of the cut's
 # own (`librarian.sh dream DIR --cut CUT` leaves one in DIR, under $PA_REPLAYS), pushed as an eval
 # wiki is. The cut, the set, the run directory, and that copy are refused inside this checkout,
-# so nothing real is ever committed.
+# so nothing real is ever committed. The cut's research log stays on the devbox, so the wiki the
+# run asks with, the cut's own or the copy, is held to the log here first (`pa-eval
+# check-cut-wiki`), and nothing is pushed unless it is.
 #
 # A run over a released reproduction (--reproduction DIR: a diagnosis's reproductions/<finding>,
 # or a copy of one) pushes the reproduction into the VM, replacing the last run's, and asks its
@@ -86,6 +88,12 @@ elif [[ -n $cut ]]; then
   [[ -z $wiki ]] || require_private "dreamed copy of the cut's wiki" "$wiki"
   vm_cut=$PA_VM_EVAL_CUTS/$(cut_name "$cut")
   [[ -f $eval_set ]] || die "eval set not found: $eval_set"
+  # The cut goes into the VM without its research log (push_cut), so its wiki, or the dreamed
+  # copy given for it, is held to the log here, before anything is pushed.
+  held=(check-cut-wiki --cut "$cut")
+  [[ -z $wiki ]] || held+=(--wiki "$wiki")
+  "$PA_EVAL_BIN" "${held[@]}" ||
+    die "the wiki isn't held to the cut's research log, so nothing was pushed"
   args+=(--cut "$vm_cut" --eval-set "$PA_VM_EVAL_SET" --runs-dir "$PA_VM_EVAL_RUNS")
 else
   runs_dir=${PA_EVAL_RUNS_DIR:-$REPO_DIR/evals/runs}
