@@ -13,8 +13,14 @@ from pathlib import Path
 import pytest
 
 from pa_core.librarian.lint import LintReport, Thresholds, lint
-from pa_core.librarian.lookups import QUESTION_LIMIT, question_problems
+from pa_core.librarian.lookups import (
+    QUESTION_LIMIT,
+    AskedQuestion,
+    question_problems,
+    questions_to_send,
+)
 from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.wiki import Question
 from pa_core.owner import Owner
 
 PASSING = {
@@ -294,3 +300,31 @@ def test_lint_reports_each_flaw_in_a_question_or_its_section_as_one_error(
     [error] = errors(linted(tmp_path, files))
 
     assert error.startswith(expected), error
+
+
+def test_a_question_asked_on_two_pages_is_sent_once_as_asked_by_its_earliest_line():
+    """What to send (#220): each question once, by its exact text, oldest first, the cap's
+    worth; the rest in form wait, and those out of form never leave."""
+
+    def asked(path: str, line: int, question: str, day: int) -> AskedQuestion:
+        return AskedQuestion(path, line, Question(question, date(2027, 3, day), ("e1",)))
+
+    lodge = "Does North Shore Lodge in Duluth have guest parking?"
+    race = "What time does the Harvest 10K in Asheville start on 2027-04-17?"
+    pool = "Is the Elm Street pool open in winter?"
+    outside = "What does harvest10k.example.org say about parking?"
+    sending = questions_to_send(
+        [
+            asked("topics/kim-wedding.md", 20, lodge, 9),
+            asked("topics/harvest-10k.md", 18, race, 5),
+            asked("orgs/north-shore-lodge.md", 15, lodge, 3),
+            asked("topics/harvest-10k.md", 19, outside, 1),
+            asked("topics/elm-street-pool.md", 12, pool, 7),
+        ],
+        2,
+    )
+
+    assert sending.send == (lodge, race)
+    assert sending.waiting == (pool,)
+    assert sending.refused == (outside,)
+    assert questions_to_send([asked("topics/a.md", 1, pool, 1)], 0).waiting == (pool,)

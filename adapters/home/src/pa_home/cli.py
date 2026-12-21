@@ -23,7 +23,7 @@ from pa_core.librarian.session import (
 )
 from pa_core.renormalize import renormalize
 from pa_core.status import CheckOffCounts, DreamingRun, Failure, read_status
-from pa_home import librarian
+from pa_home import librarian, research
 from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
 from pa_home.backup import back_up
@@ -39,6 +39,7 @@ from pa_home.config import (
     GMAIL_CLIENT_VAR,
     GMAIL_TOKEN_VAR,
     LIBRARIAN_DREAMING_INTERVAL_VAR,
+    RESEARCH_QUESTIONS_VAR,
     VAULT_VIEW_VAR,
     CaptureConfig,
     ConfigError,
@@ -50,6 +51,7 @@ from pa_home.config import (
     load_icloud_credentials,
     load_librarian_config,
     load_owner,
+    load_research_config,
     load_time_zone,
     require_outside_repository,
 )
@@ -375,6 +377,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Count the episodes captured up to this time (ISO 8601; the owner's time zone if "
         "it has no offset) as in the wiki, else all of L0: the reseed's capture time.",
     )
+    research_parser = commands.add_parser(
+        "research", help="Ask the web the wiki's waiting questions, and record what it found."
+    )
+    research_commands = research_parser.add_subparsers(dest="research_command", required=True)
+    research_commands.add_parser(
+        "run",
+        help="Send the questions waiting on the wiki's pages to the research worker, oldest "
+        f"first, up to the night's cap ({RESEARCH_QUESTIONS_VAR}, 0 for none), each in a "
+        "fresh session told the question and today's date alone; keep every lookup in the "
+        "research log; and record each answer on its page as a fact line, in one commit. "
+        "Prints counts only. Refused while another job holds the data root's lock.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -457,6 +471,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _count_candidates(data_root)
             else:
                 _dream(data_root)
+        elif args.command == "research":
+            _research(data_root)
         elif args.command == "librarian":
             _run_librarian(data_root)
     except PaError as error:
@@ -898,6 +914,38 @@ def _dream(data_root: DataRoot) -> None:
     except LibrarianRunError as error:
         raise _failed_run(error, data_root.run_errors / librarian.DREAMING_ERROR) from None
     print(f"librarian dream: {librarian.dreaming_report(outcome)}")
+
+
+def _research(data_root: DataRoot) -> None:
+    """Run the research step over the data root's wiki, and print what it did: counts and
+    ids, never a question, an answer, or a source. Refused, not skipped, while another job
+    holds the lock: a lookup by hand is asked for now."""
+    owner, time_zone = load_owner(), load_time_zone()
+    librarian_config, config = load_librarian_config(), load_research_config()
+    try:
+        with data_root_lock(data_root):
+            outcome = research.run(
+                data_root,
+                owner=owner,
+                time_zone=time_zone,
+                librarian=librarian_config,
+                config=config,
+            )
+    except LibrarianRunError as error:
+        raise _failed_run(error, data_root.run_errors / research.RESEARCH_ERROR) from None
+    refused = f"; {outcome.refused} out of form, never sent" if outcome.refused else ""
+    if config.questions_per_night == 0:
+        print(
+            f"research: lookups are off ({RESEARCH_QUESTIONS_VAR} is 0); "
+            f"{outcome.waiting} questions waiting{refused}"
+        )
+        return
+    counts = ", ".join(f"{count} {name}" for name, count in outcome.counts.items())
+    committed = "nothing to commit" if outcome.commit is None else f"committed {outcome.commit[:8]}"
+    print(
+        f"research: sent {len(outcome.lookups)} ({counts}); {outcome.waiting} waiting{refused}; "
+        f"{outcome.facts} fact lines recorded; {committed}"
+    )
 
 
 def _count_candidates(data_root: DataRoot) -> None:

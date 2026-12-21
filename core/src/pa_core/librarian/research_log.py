@@ -21,7 +21,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
-from typing import Self
+from typing import Protocol, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
 
@@ -139,6 +139,23 @@ class ExternalFacts:
     def get(self, lookup: str) -> Fact | None:
         """The fact line the log gives `lookup`, or None when it holds no answer by that id."""
         return self.facts.get(lookup)
+
+
+class ResearchLog(Protocol):
+    """The research log as an adapter keeps it: every record, and each written whole."""
+
+    def records(self) -> tuple[Lookup, ...]:
+        """Every record in the log, in the order their ids were given."""
+        ...
+
+    def next_id(self) -> str:
+        """The id the next new record takes: one no record has had."""
+        ...
+
+    def write(self, lookup: Lookup) -> None:
+        """Writes `lookup`: a new record, with the log's next id, or a sent one's outcome.
+        Raises ResearchLogError for anything else."""
+        ...
 
 
 NO_FACTS = ExternalFacts()
