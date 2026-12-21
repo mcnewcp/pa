@@ -117,9 +117,18 @@ class Cut:
 
     def facts(self) -> ExternalFacts:
         """What the cut's research log says each fact line in its wiki is: what lint holds the
-        cut's wiki to. Empty when it holds no log."""
+        cut's wiki to. Empty when it holds no log.
+
+        Raises CutError when the manifest names a log the directory lacks, as in a VM's copy
+        of the cut, which is pushed without it: lint there would hold its fact lines to none.
+        """
         if self.research_log is None:
             return NO_FACTS
+        if not self.research_log.is_dir():
+            raise CutError(
+                f"the cut {self.name}'s research log was left behind (no VM is given it), so "
+                "its wiki's fact lines can't be held to it here"
+            )
         return ExternalFacts.of(FilesystemResearchLog(self.research_log).records())
 
     def episode_ids(self) -> set[str]:

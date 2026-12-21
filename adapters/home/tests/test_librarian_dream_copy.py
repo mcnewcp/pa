@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 import textwrap
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -22,12 +22,14 @@ import pytest
 from pa_core.catalog import open_catalog
 from pa_core.ingest import ingest
 from pa_core.librarian.dream_copy import DreamCopyError
+from pa_core.librarian.research_log import Lookup, Outcome, Source
 from pa_core.normalizers.assistant_chat import encode_exchange, exchange_episode_id
 from pa_home import librarian
 from pa_home.cli import main
 from pa_home.config import DataRoot, load_librarian_config, load_owner
 from pa_home.cut import Cut, take_cut
 from pa_home.filesystem_l0 import FilesystemL0
+from pa_home.research_log import FilesystemResearchLog
 
 CHICAGO = ZoneInfo("America/Chicago")
 """The owner's time zone."""
@@ -901,6 +903,104 @@ def test_dreaming_a_copy_of_a_cuts_wiki_runs_over_the_cuts_l0_at_the_cuts_as_of_
 
 INSIDE = Path(__file__).resolve().parents[3] / "evals" / "wikis" / "private-test-never-written"
 """A path inside the repository, which no test ever writes."""
+
+
+CHECK_IN = Lookup(
+    id="W1",
+    question="What time is check-in at the hotel in Duluth for Dave's wedding?",
+    sent_at=datetime(2026, 10, 13, 8, tzinfo=CHICAGO),
+    outcome=Outcome.ANSWERED,
+    answer="Check-in at the hotel is at 4 pm.",
+    retrieved=date(2026, 10, 13),
+    sources=(Source(title="The hotel", url="https://hotel.example.com/"),),
+)
+"""An answer the host looked up for the wedding weekend's page, before the cut."""
+assert CHECK_IN.fact is not None
+EXTERNAL_FACTS = f"\n## External facts\n{CHECK_IN.fact.line}\n"
+"""An External facts section holding the answer's fact line."""
+WEEKEND = "topics/dave-s-wedding.md"
+WEEKEND_PAGE = textwrap.dedent(
+    f"""\
+    ---
+    type: topic
+    aliases: []
+    status: active
+    summary: The weekend of Dave's wedding.
+    updated: 2026-10-13
+    ---
+    # Dave's wedding
+
+    ## Current state
+    The hotel block closes on Oct 20 [ep:{HOTEL}].
+
+    ## Decisions
+
+    ## Open loops
+
+    ## Notes
+    """
+) + EXTERNAL_FACTS
+"""A second page for the wedding, by the slug of the wedding's page's alias: a duplicate,
+holding the fact line."""
+MERGED = PAGES[TOPIC] + EXTERNAL_FACTS
+"""The wedding's page with the duplicate merged into it, its fact line carried over."""
+
+
+def cut_of_a_live_wiki_with_an_external_fact(data_root: Path) -> Cut:
+    """A cut of the live wiki, with the wedding's duplicate page and its fact line from the
+    research log, as the host's recording writes one into the run's commit."""
+    root = DataRoot(data_root)
+    FilesystemResearchLog(root.research_log).write(CHECK_IN)
+    for name, payload in MAIL.items():
+        (root.inbox / name).parent.mkdir(parents=True, exist_ok=True)
+        (root.inbox / name).write_bytes(payload)
+    store = FilesystemL0(root.l0)
+    root.catalog.parent.mkdir(parents=True, exist_ok=True)
+    with open_catalog(root.catalog, store) as catalog:
+        ingest(root.inbox, store, catalog, load_owner(), time_zone=CHICAGO, now=lambda: CAPTURED_AT)
+    pages = PAGES | {WEEKEND: WEEKEND_PAGE.replace(EXTERNAL_FACTS, "")}
+    script(
+        data_root,
+        observation=[{"observe": True, "links": LINKS}],
+        consolidation=[{"write": path, "text": text} for path, text in pages.items()],
+    )
+    assert main(["librarian", "run"]) == 0
+    (root.wiki / WEEKEND).write_text(WEEKEND_PAGE)
+    git(data_root, f"--work-tree={root.wiki}", "commit", "-q", "--amend", "--no-edit", "-a")
+    return take_cut(root, now=CUT_AS_OF)
+
+
+def test_a_copy_of_a_cuts_wiki_with_an_external_fact_is_dreamed_against_the_cuts_log(
+    data_root: Path,
+):
+    cut = cut_of_a_live_wiki_with_an_external_fact(data_root)
+    target = copy_of_the_cuts_wiki(cut, data_root)
+    assert (target / "wiki" / WEEKEND).read_text() == WEEKEND_PAGE
+    merge = [
+        {"delete": WEEKEND},
+        {"write": TOPIC, "text": MERGED},
+        {
+            "outcomes": [
+                {"candidate": "c01", "outcome": "dismissed"},
+                {"candidate": "c02", "outcome": "dismissed"},
+                {"candidate": "c03", "outcome": "applied", "pages": [WEEKEND, TOPIC]},
+            ]
+        },
+    ]
+    script(data_root, dreaming=merge)
+
+    assert dream(target, "--cut", cut.path) == 0
+
+    [session] = sessions(data_root, "dreaming")
+    assert [candidate["kind"] for candidate in session["candidates"]] == [
+        "orphan",
+        "loop-aging",
+        "duplicate",
+    ]
+    assert (target / "wiki" / TOPIC).read_text() == MERGED
+    assert not (target / "wiki" / WEEKEND).exists()
+    [entry] = run_log(target)
+    assert entry["status"] == "committed"
 
 
 def test_a_copy_of_a_cuts_wiki_is_refused_inside_the_repository(data_root: Path, capsys):

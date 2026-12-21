@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -315,3 +316,19 @@ def test_a_cut_that_fails_part_way_leaves_nothing_behind(data_root: DataRoot):
         take_cut(data_root, now=TUESDAY)
 
     assert list((data_root.path / "cuts").iterdir()) == []
+
+
+def test_a_cut_whose_research_log_was_left_behind_says_so_rather_than_lint_against_none(
+    data_root: DataRoot, tmp_path: Path
+):
+    # As a cut is pushed into a VM: without the log, which no VM is given.
+    capture(data_root, MONDAY, a=email("a", "The block closes Oct 9."))
+    FilesystemResearchLog(data_root.research_log).write(lookup(1, MONDAY))
+    taken = take_cut(data_root, now=TUESDAY)
+    pushed = tmp_path / "vm" / taken.name
+    shutil.copytree(taken.path, pushed, ignore=shutil.ignore_patterns("research-log"))
+
+    cut = load_cut(pushed)
+
+    with pytest.raises(CutError, match="research log was left behind"):
+        cut.facts()
