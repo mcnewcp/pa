@@ -47,6 +47,7 @@ from pa_core.librarian.replay import (
     run_cost,
     run_history,
 )
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.run import (
     CURSOR_FIELD,
     VERSION_FIELD,
@@ -60,7 +61,6 @@ from pa_core.librarian.session import (
     fields_paragraph,
     utc,
 )
-from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.wiki import file_proposals
 from pa_core.owner import Owner
 
@@ -179,9 +179,9 @@ def run_copy_dreaming(
 
     `store` is the L0 the copy's wiki was built over, and `facts` the research log's answers
     it was written from, which lint holds its fact lines to: a cut's log for a copy of a cut's
-    wiki, and none for a replay's, which never looks anything up. The `settings` are a dreaming run's,
-    and so is its memory: the copy's own earlier dreaming runs, all as of the same
-    time, so what one dismissed is held back from the next, and what the cap left over is
+    wiki, and none for a replay's, which never looks anything up. The `settings` are a
+    dreaming run's, and so is its memory: the copy's own earlier dreaming runs, all as of the
+    same time, so what one dismissed is held back from the next, and what the cap left over is
     offered. With no candidates it logs nothing. Raises LibrarianRunError when the run fails,
     after logging it; the copy is then as last committed.
     """

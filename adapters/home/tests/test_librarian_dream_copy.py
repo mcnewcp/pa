@@ -919,8 +919,9 @@ assert CHECK_IN.fact is not None
 EXTERNAL_FACTS = f"\n## External facts\n{CHECK_IN.fact.line}\n"
 """An External facts section holding the answer's fact line."""
 WEEKEND = "topics/dave-s-wedding.md"
-WEEKEND_PAGE = textwrap.dedent(
-    f"""\
+WEEKEND_PAGE = (
+    textwrap.dedent(
+        f"""\
     ---
     type: topic
     aliases: []
@@ -939,7 +940,9 @@ WEEKEND_PAGE = textwrap.dedent(
 
     ## Notes
     """
-) + EXTERNAL_FACTS
+    )
+    + EXTERNAL_FACTS
+)
 """A second page for the wedding, by the slug of the wedding's page's alias: a duplicate,
 holding the fact line."""
 MERGED = PAGES[TOPIC] + EXTERNAL_FACTS

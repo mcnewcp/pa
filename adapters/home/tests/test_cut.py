@@ -216,6 +216,7 @@ def test_a_cut_carries_the_research_log_and_its_wiki_lints_clean_against_it(
     cut = take_cut(data_root, now=TUESDAY)
 
     assert cut.manifest.research_log
+    assert cut.research_log is not None
     assert cut.research_log == cut.path / "research-log"
     records = {name: raw for name, raw in files_under(log.root).items() if name != "last-id"}
     assert files_under(cut.research_log) == records

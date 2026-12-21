@@ -14,8 +14,10 @@ L0's files are written once and never changed, so hard links share them safely; 
 another filesystem is copied instead. The research log's records are copied, as each stood
 when the cut was taken, so that a cut's wiki with external facts lints and dreams against the
 answers it was written from (`Cut.facts`). Its `last-id` is left out: nothing writes to a
-cut's log. The cut's log is real content, the owner's alone, and no VM is given it. A cut appears whole or not at all: it is built in a
-hidden directory beside the others and renamed into place.
+cut's log. The cut's log is real content, the owner's alone, and no VM is given it.
+
+A cut appears whole or not at all: it is built in a hidden directory beside the others and
+renamed into place.
 """
 
 from __future__ import annotations
@@ -138,8 +140,8 @@ class Cut:
 
 def take_cut(data_root: DataRoot, *, now: datetime) -> Cut:
     """Cut the data root's store at `now`: every episode captured by then, the wiki at its last
-    commit, the status file, and every research log record sent by then. Hold the data root's lock around it, so no job writes the
-    store while it's cut."""
+    commit, the status file, and every research log record sent by then. Hold the data root's
+    lock around it, so no job writes the store while it's cut."""
     name = now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     cuts = data_root.path / CUTS
     target = cuts / name
