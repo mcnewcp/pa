@@ -28,6 +28,8 @@ require_owner_env
 # What the services may write must exist before they start: a missing path stays read-only.
 mkdir -p "$PA_DATA_ROOT"/{inbox,l0,catalog,state,status} "$PA_RESTIC_CACHE"
 touch "$PA_DATA_ROOT/pa.lock"
+# The nightly job's research log and kept errors are real content, the owner's alone.
+mkdir -p -m 0700 "$PA_RESEARCH_LOG" "$PA_RUN_ERRORS"
 # The view's folder too, once vault.env names one (the fence, #193): the jobs can't make a folder
 # in the vault copy themselves. A folder that won't do stops here, before anything is installed.
 view=$(vault_view)

@@ -43,7 +43,7 @@ One pass of every collector, then ingest, then publishing each watermark whose p
 _Avoid_: Sync, poll, run
 
 **Nightly job**:
-The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, and the backup, in that order, recording each in the status. It publishes the wiki view again after the librarian and after dreaming.
+The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, the research step, and the backup, in that order, recording each in the status. The research step sends the questions waiting on the wiki's pages as committed to the research worker, up to the night's cap, whatever the librarian run did; at a cap of 0 lookups are off and it sends nothing. A step that fails doesn't stop the next, so a search outage never costs a backup. It publishes the wiki view again after the librarian, after dreaming, and after the research step.
 _Avoid_: Cron, batch, nightly run
 
 **Raw payload**:

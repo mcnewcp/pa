@@ -569,6 +569,12 @@ def _waiting(asked: Sequence[AskedQuestion]) -> dict[str, tuple[date, str, int]]
     return earliest
 
 
+def waiting_count(asked: Sequence[AskedQuestion]) -> int:
+    """How many questions wait in `asked` (`asked_questions`): each question once, by its exact
+    text, however many lines ask it, in form or not. A line marked `no answer` isn't waiting."""
+    return len(_waiting(asked))
+
+
 def settled(
     asked: Sequence[AskedQuestion],
     records: Sequence[Lookup],

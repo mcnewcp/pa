@@ -2,7 +2,8 @@
 
 The status file holds each source's watermark and expected cadence, the last attempt and
 failure of every job, how many payloads each source has had quarantined, how many items
-the action items page lists, and how many of the owner's check-offs wait for the librarian.
+the action items page lists, how many of the owner's check-offs wait for the librarian, and
+the last research step in counts, with how many questions wait on the wiki's pages.
 It never holds content: a failure is recorded as a reason written without subjects, names,
 addresses, or bodies. Each job updates its own part and writes the whole file atomically,
 under the data root's lock, so a reader always sees one whole status.
@@ -27,12 +28,15 @@ from pa_core.envelope import Source
 STATUS_VERSION = 1
 STALE_AFTER_CADENCES = 2
 """A source is stale once its watermark is more than this many cadences behind now."""
-NIGHTLY_BOUND = timedelta(hours=4)
+NIGHTLY_BOUND = timedelta(hours=5)
 """How long the nightly job may run before it stops holding staleness off: an hour for each of
 a night's three sessions (the librarian run's two and a dreaming run's one, each at the
-librarian's default timeout), and an hour for the capture cycle and the backup. A night that
-resumes sessions near their timeouts can still outlast it, and is then called stale while it
-runs, which is true of its sources and worth the owner's hearing."""
+librarian's default timeout), an hour for the research step, and an hour for the capture cycle
+and the backup. The research step takes at most its cap times the worker's session timeout,
+twice over when every answer is asked for once more: 25 minutes, or 50, at the defaults (5
+questions, 5 minutes). A night that resumes sessions near their timeouts, or sends more
+questions in longer sessions, can still outlast it, and is then called stale while it runs,
+which is true of its sources and worth the owner's hearing."""
 LOGIN_WARNING = timedelta(days=7)
 """How long before the assistant's login ends that the owner is told to log in again."""
 
@@ -122,6 +126,65 @@ class WikiStatus(_Model):
     open_proposals: int | None = None
     """How many proposals are open in the wiki as last committed: what the librarian is
     waiting on the owner for. None until a run first counts them."""
+    questions_waiting: int | None = None
+    """How many questions wait on the wiki's pages as last committed: each question once,
+    however many pages ask it, neither answered yet nor marked `no answer`. None until a run
+    or a research step first counts them."""
+
+
+class ResearchRun(_Model):
+    """The outcome of the last research step, by the nightly job or by hand: counts, a cost
+    and a reason, never a question, an answer, or a source.
+
+    A question is counted once however many pages ask it, and by where the night left it: an
+    answer asked for once more is one question sent in two sessions."""
+
+    at: AwareDatetime
+    succeeded: bool
+    reason: str | None = None
+    """Why it failed, without content."""
+    questions_per_night: int | None = None
+    """The cap it ran with: the most questions it may send. 0 means lookups are off, and the
+    step sent nothing and recorded nothing. None when its configuration couldn't be read."""
+    sent: int | None = None
+    """How many questions it sent to the research worker. None for a failed step."""
+    sessions: int | None = None
+    """How many worker sessions it ran: more than `sent` when an answer out of form was asked
+    for once more. Counted from the research log for a failed step too; None when it can't
+    be."""
+    answered: int | None = None
+    """How many of the questions sent got an answer, recorded as fact lines. None for a failed
+    step."""
+    no_answer: int | None = None
+    """How many were settled as having no answer: the worker searched and found none, or the
+    lookup failed on its third night. Their lines are marked so. None for a failed step."""
+    failed: int | None = None
+    """How many failed tonight and are sent again the next night. None for a failed step."""
+    waiting: int | None = None
+    """How many questions in form it left waiting past the cap, for a later night. None for a
+    failed step."""
+    refused: int | None = None
+    """How many questions it found out of form, which never leave as they stand. None for a
+    failed step."""
+    from_log: int | None = None
+    """How many questions the research log settled with no session: an outcome within the
+    reuse window, or a lookup on its third failed night. None for a failed step."""
+    facts: int | None = None
+    """How many fact lines it recorded on the wiki's pages, from tonight's answers and the
+    log's. None for a failed step."""
+    cost_usd: float | None = None
+    """What its worker sessions cost together, as they reported it: list price, not a charge
+    to the subscription. A session that reported none, such as one that ran out of time, adds
+    nothing. None when no session reported a cost."""
+
+
+class ResearchStatus(_Model):
+    """The research step: its last run, and its last failure."""
+
+    last_run: ResearchRun | None = None
+    """None until the step first runs."""
+    last_failure: Failure | None = None
+    """The most recent failed step, kept after later successes."""
 
 
 class ActionItemCounts(_Model):
@@ -194,6 +257,7 @@ class Status(_Model):
     """Each collected source's status, saved under its name (`gmail`, `obsidian`, ...)."""
     ingest: JobStatus = JobStatus()
     wiki: WikiStatus = WikiStatus()
+    research: ResearchStatus = ResearchStatus()
     view: ViewStatus = ViewStatus()
     check_offs: CheckOffCounts = CheckOffCounts()
     backup: JobStatus = JobStatus()
