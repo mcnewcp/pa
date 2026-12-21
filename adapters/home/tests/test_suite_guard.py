@@ -67,6 +67,27 @@ def test_a_stand_in_ahead_on_the_path_still_runs(tmp_path: Path, real_binaries_g
     assert real_binaries_guard.started() == []
 
 
+def test_a_path_that_reaches_no_real_one_is_left_as_it_is(tmp_path: Path, real_binaries_guard):
+    """A test may check the PATH a script hands on: the guard changes it only where a real one
+    would be found."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("incus", "claude"):
+        (bin_dir / name).write_text("#!/bin/sh\n")
+        (bin_dir / name).chmod(0o755)
+    path = f"{bin_dir}:/usr/bin:/bin"
+
+    run = subprocess.run(
+        ["/bin/sh", "-c", 'printf %s "$PATH"'],
+        env={"PATH": path},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert run.stdout == path
+
+
 @pytest.mark.skipif(shutil.which("claude") is None, reason="no claude is installed to guard")
 def test_the_real_claude_named_by_its_path_is_refused_before_it_starts(real_binaries_guard):
     real = real_binaries_guard.real["claude"]

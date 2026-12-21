@@ -102,19 +102,23 @@ class RealBinariesGuard:
 
     def guarded_path(self, path: str) -> str:
         """`path` with the stand-ins' directory just ahead of the first of its directories
-        that holds a real guarded binary; as it is when none of them does."""
+        where a guarded name would be found as the real one; as it is when no guarded name
+        would be, because a stand-in of the test's own comes first, or none is on it."""
         parts = path.split(os.pathsep)
-        for index, directory in enumerate(parts):
-            if directory == str(self.bin):
-                return path
-            if any(_holds_real(directory, name) for name in self.real):
-                return os.pathsep.join([*parts[:index], str(self.bin), *parts[index:]])
-        return path
-
-
-def _holds_real(directory: str, name: str) -> bool:
-    candidate = Path(directory or ".") / name
-    return os.access(candidate, os.X_OK) and os.path.realpath(candidate) == _REAL.get(name)
+        reached = []
+        for name in self.real:
+            for index, directory in enumerate(parts):
+                if directory == str(self.bin):
+                    break
+                candidate = Path(directory or ".") / name
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    if os.path.realpath(candidate) == self.real[name]:
+                        reached.append(index)
+                    break
+        if not reached:
+            return path
+        first = min(reached)
+        return os.pathsep.join([*parts[:first], str(self.bin), *parts[first:]])
 
 
 _GUARD: RealBinariesGuard | None = None
