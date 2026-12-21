@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: update.sh <commit|branch|tag>
 #        update.sh --vm librarian
+#        update.sh --vm research
 #
 # Snapshots a PA VM, then updates it. Roll back with rollback.sh (with the same --vm).
 #
@@ -26,6 +27,9 @@
 # The librarian's VM: installs Claude Code at PA_LIBRARIAN_CLAUDE_VERSION, downloaded and
 # verified on the devbox (install-librarian-claude.sh), and the managed settings. It needs no
 # ref: nothing of the repo runs in it, and each run brings its own rendered project.
+#
+# The research worker's VM: the same, at PA_RESEARCH_CLAUDE_VERSION, with the worker's managed
+# settings (install-research-claude.sh). Each research step brings its own rendered project.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 take_vm_option "$@"
@@ -36,6 +40,12 @@ if [[ $PA_VM_ROLE == librarian ]]; then
   vm_running && die "$PA_VM is running: is a librarian run going? Update it once it's done"
   snapshot_vm pre-update
   exec "$DEPLOY_DIR/install-librarian-claude.sh"
+fi
+if [[ $PA_VM_ROLE == research ]]; then
+  (($# == 0)) || die "usage: update.sh --vm research (it takes no ref)"
+  vm_running && die "$PA_VM is running: is a research step going? Update it once it's done"
+  snapshot_vm pre-update
+  exec "$DEPLOY_DIR/install-research-claude.sh"
 fi
 
 ref=${1:?usage: update.sh <commit|branch|tag>}

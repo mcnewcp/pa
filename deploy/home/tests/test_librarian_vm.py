@@ -38,6 +38,7 @@ def lib(script: str, *, stdin: str = "", home: Path | None = None) -> subprocess
         ("--vm assistant v1", "pa-home pa pabr0 assistant profile.yaml |v1"),
         ("--vm librarian", "pa-librarian pa-librarian palib0 librarian profile.yaml |"),
         ("--vm=librarian a b", "pa-librarian pa-librarian palib0 librarian profile.yaml |a b"),
+        ("--vm research", "pa-research pa-research palib0 research profile.yaml |"),
     ],
 )
 def test_a_script_works_on_the_assistants_vm_unless_given_another(args: str, expected: str):
@@ -56,11 +57,20 @@ def test_the_librarian_has_a_profile_of_its_own():
     assert result.stdout.strip() == str(LIB.parent / "librarian" / "profile.yaml")
 
 
+def test_the_research_worker_has_a_profile_of_its_own_behind_the_librarians_acl():
+    result = lib('take_vm_option --vm research; echo "$PA_VM_PROFILE_FILE $PA_ACL"')
+
+    assert result.stdout.split() == [
+        str(LIB.parent / "research" / "profile.yaml"),
+        "pa-librarian-egress",
+    ]
+
+
 def test_an_unknown_vm_is_refused():
-    result = lib("take_vm_option --vm research")
+    result = lib("take_vm_option --vm worker")
 
     assert result.returncode != 0
-    assert "--vm takes assistant or librarian" in result.stderr
+    assert "--vm takes assistant, librarian or research" in result.stderr
 
 
 def disk(source: str, path: str, readonly: bool | None = None) -> dict[str, str]:
