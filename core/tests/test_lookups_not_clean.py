@@ -22,6 +22,8 @@ from pa_core.librarian.lookups import (
     asks_again,
     recording,
     settled,
+    waiting_count,
+    waiting_questions,
 )
 from pa_core.librarian.lookups import (
     questions_to_send as to_send,
@@ -76,6 +78,16 @@ def test_a_question_marked_no_answer_isnt_sent_as_it_stands():
 
     assert sending.send == (POOL,)
     assert sending.waiting == ()
+
+
+def test_a_question_marked_no_answer_waits_neither_in_the_status_nor_for_the_cap():
+    """The status's count of questions waiting (#222) and the cap's (#225) leave out the same
+    lines, so the room a prompt states agrees with what `pa status` reports."""
+    marked = asked(no_answer=ASKED + timedelta(days=1))
+    lines = [marked, asked(POOL, POOL_PAGE)]
+
+    assert waiting_questions(lines) == [asked(POOL, POOL_PAGE)]
+    assert waiting_count(lines) == len(waiting_questions(lines)) == 1
 
 
 def test_an_answer_the_log_retrieved_within_the_window_is_used_without_sending():
