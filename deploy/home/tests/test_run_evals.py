@@ -268,6 +268,27 @@ def test_a_run_over_a_cut_pushes_the_cut_and_the_set_and_asks_with_the_vms_copie
     assert pull["argv"][-1] == f"{data_root(tmp_path) / 'evals' / 'runs'}/"
 
 
+def test_a_cuts_research_log_stays_on_the_devbox_when_the_cut_is_pushed(
+    tmp_path: Path, calls: Path, cut: Path, eval_set: Path
+):
+    # The research log is shared with no VM: its sources and searches stay the owner's.
+    (cut / "research-log").mkdir()
+    (cut / "research-log" / "W1.json").write_text("{}\n")
+    # A page's own name is pushed, whatever it is.
+    (cut / "wiki" / "topics").mkdir(parents=True)
+    (cut / "wiki" / "topics" / "research-log.md").write_text("# Research log\n")
+
+    result = run_evals(tmp_path, calls, *over(cut, eval_set), runs_dir=DEFAULT)
+
+    assert result.returncode == 0, result.stderr
+    _check, push_cut, *_ = recorded(calls)
+    assert pushed(push_cut) == [
+        "./cut.json",
+        "./l0/episodes/gmail/2026-10/gmail_0123456789abcdef.json",
+        "./wiki/topics/research-log.md",
+    ]
+
+
 def test_a_cut_already_in_the_vm_is_reused_and_not_pushed_again(
     tmp_path: Path, calls: Path, cut: Path, eval_set: Path
 ):

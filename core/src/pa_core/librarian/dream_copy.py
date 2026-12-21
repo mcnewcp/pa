@@ -47,6 +47,7 @@ from pa_core.librarian.replay import (
     run_cost,
     run_history,
 )
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.run import (
     CURSOR_FIELD,
     VERSION_FIELD,
@@ -171,13 +172,16 @@ def run_copy_dreaming(
     run_log: Path,
     source: CopySource,
     settings: DreamingSettings = DREAMING_SETTINGS,
+    facts: ExternalFacts = NO_FACTS,
 ) -> DreamingOutcome:
     """Runs dreaming once over the copy in `repository`, a copy of `source`, at its as-of
     time in `time_zone`, and appends the run to `run_log`.
 
-    `store` is the L0 the copy's wiki was built over. The `settings` are a dreaming run's,
-    and so is its memory: the copy's own earlier dreaming runs, all as of the same
-    time, so what one dismissed is held back from the next, and what the cap left over is
+    `store` is the L0 the copy's wiki was built over, and `facts` the research log's answers
+    it was written from, which lint holds its fact lines to: a cut's log for a copy of a cut's
+    wiki, and none for a replay's, which never looks anything up. The `settings` are a
+    dreaming run's, and so is its memory: the copy's own earlier dreaming runs, all as of the
+    same time, so what one dismissed is held back from the next, and what the cap left over is
     offered. With no candidates it logs nothing. Raises LibrarianRunError when the run fails,
     after logging it; the copy is then as last committed.
     """
@@ -191,6 +195,7 @@ def run_copy_dreaming(
             librarian=librarian,
             now=source.as_of.astimezone(time_zone),
             settings=settings,
+            facts=facts,
         )
     except LibrarianRunError as error:
         append_to_run_log(run_log, _entry(source, librarian, error=error))

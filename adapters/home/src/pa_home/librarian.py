@@ -53,7 +53,7 @@ from pa_core.librarian.dreaming import (
     run_dreaming,
 )
 from pa_core.librarian.replay import BATCH_DAYS, ReplayOutcome, ReplayTarget, replay_librarian
-from pa_core.librarian.research_log import ExternalFacts
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.run import (
     Librarian,
     RunOutcome,
@@ -305,8 +305,9 @@ def dream_copy(
     - a replay target's wiki, with its run log beside it, replayed over `corpus`: directories
       of raw payloads, ingested into a throwaway data root as a replay ingests them. Its as-of
       time is the end of the replay's last run.
-    - `cut`'s wiki. It is dreamed over the cut's L0, at the cut's as-of time, and gets a run
-      log with its first run.
+    - `cut`'s wiki. It is dreamed over the cut's L0, at the cut's as-of time, with its fact
+      lines held to the cut's research log, and gets a run log with its first run. The copy
+      takes the cut's L0 and log by reference: neither is copied beside it.
     - a wiki no librarian built, over `corpus`. It is dreamed over the corpus, ingested the
       same way, as of `as_of`, the time given for it, and gets a run log with its first run
       too. Nothing here tells such a copy from any other wiki: the caller answers for what
@@ -346,6 +347,7 @@ def dream_copy(
         )
     else:
         source = replayed_source(layout.run_log)
+    facts = cut.facts() if cut else NO_FACTS
     with nullcontext(cut.l0) if cut else _l0(None, corpus, owner, time_zone, source.as_of) as l0:
         repository = GitWikiRepository.open(layout.tree, layout.git_dir)
         files = project_files(project)
@@ -360,6 +362,7 @@ def dream_copy(
                 run_log=layout.run_log,
                 source=source,
                 settings=config.dreaming,
+                facts=facts,
             )
 
 

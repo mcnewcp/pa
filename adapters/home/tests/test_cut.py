@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,14 +12,19 @@ import pytest
 from pa_core.catalog import open_catalog
 from pa_core.envelope import Source
 from pa_core.ingest import ingest
+from pa_core.librarian.lint import Thresholds, lint
+from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts, Lookup, Outcome
+from pa_core.librarian.research_log import Source as Retrieved
 from pa_core.owner import Owner
 from pa_core.status import SourceStatus, Status, write_status
 from pa_home.cli import main
 from pa_home.config import DataRoot
-from pa_home.cut import CutError, load_cut, take_cut
+from pa_home.cut import Cut, CutError, load_cut, take_cut
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.git_wiki import GitWikiRepository
 from pa_home.lock import data_root_lock
+from pa_home.research_log import FilesystemResearchLog
 
 OWNER = Owner(name="Argus McNevans", email_addresses=("argus@example.com",))
 MONDAY = datetime(2026, 10, 5, 12, tzinfo=UTC)
@@ -152,7 +158,94 @@ def test_a_cut_of_a_data_root_without_a_wiki_or_status_holds_neither(data_root: 
 
     assert cut.wiki is None
     assert cut.status is None
+    assert cut.research_log is None
     assert sorted(p.name for p in cut.path.iterdir()) == ["cut.json", "l0"]
+
+
+def lookup(number: int, sent_at: datetime, outcome: Outcome = Outcome.ANSWERED) -> Lookup:
+    """The `number`th lookup, sent at `sent_at`: answered on its day unless `outcome` says
+    otherwise."""
+    answered = outcome is Outcome.ANSWERED
+    return Lookup(
+        id=f"W{number}",
+        question=f"What time does North Shore Lodge open on day {number}?",
+        sent_at=sent_at,
+        outcome=outcome,
+        answer=f"North Shore Lodge opens at {number} am." if answered else None,
+        retrieved=sent_at.date() if answered else None,
+        sources=(Retrieved(title="North Shore Lodge", url="https://lodge.example.com/"),)
+        if answered
+        else (),
+    )
+
+
+def topic(episode: str, *facts: Lookup) -> str:
+    """The lodge's page, citing `episode`, with a fact line for each of `facts`."""
+    lines = "".join(f"{fact.line}\n" for lookup in facts if (fact := lookup.fact) is not None)
+    return (
+        "---\ntype: topic\naliases: []\nstatus: active\nsummary: The lodge.\n"
+        "updated: 2026-10-05\n---\n# North Shore Lodge\n\n## Current state\n"
+        f"The hotel block is at North Shore Lodge [ep:{episode}].\n\n## Decisions\n\n"
+        f"## Open loops\n\n## Notes\n\n## External facts\n{lines}"
+    )
+
+
+def lint_errors(cut: Cut, *, facts: ExternalFacts) -> tuple[str, ...]:
+    """What lint finds wrong in the cut's wiki, against the cut's L0 and `facts`."""
+    assert cut.wiki is not None
+    report = lint(
+        cut.wiki,
+        l0=L0Metadata.of(FilesystemL0(cut.l0).envelopes()),
+        owner=OWNER,
+        thresholds=Thresholds(today=TUESDAY.date(), page_threshold=3, loop_age_days=30),
+        facts=facts,
+    )
+    return tuple(finding.message for finding in report.errors)
+
+
+def test_a_cut_carries_the_research_log_and_its_wiki_lints_clean_against_it(
+    data_root: DataRoot,
+):
+    [episode] = capture(data_root, MONDAY, a=email("a", "The block closes Oct 9."))
+    log = FilesystemResearchLog(data_root.research_log)
+    opening = lookup(1, MONDAY)
+    log.write(opening)
+    log.write(lookup(2, MONDAY, Outcome.NO_ANSWER))
+    commit_wiki(data_root, {"topics/lodge.md": topic(episode, opening)}, RUN_MESSAGE)
+
+    cut = take_cut(data_root, now=TUESDAY)
+
+    assert cut.manifest.research_log
+    assert cut.research_log is not None
+    assert cut.research_log == cut.path / "research-log"
+    records = {name: raw for name, raw in files_under(log.root).items() if name != "last-id"}
+    assert files_under(cut.research_log) == records
+    assert FilesystemResearchLog(cut.research_log).records() == log.records()
+    # Real content, like the data root's own: the owner's alone.
+    assert cut.research_log.stat().st_mode & 0o777 == 0o700
+    assert lint_errors(cut, facts=cut.facts()) == ()
+    # Without the log its fact line cites an answer lint can't find.
+    assert lint_errors(cut, facts=NO_FACTS) != ()
+
+
+def test_a_record_written_to_the_log_after_the_cuts_time_isnt_in_the_cut(data_root: DataRoot):
+    capture(data_root, MONDAY, a=email("a", "The block closes Oct 9."))
+    log = FilesystemResearchLog(data_root.research_log)
+    log.write(lookup(1, MONDAY))
+    log.write(waiting := lookup(2, MONDAY, Outcome.SENT))
+    log.write(lookup(3, WEDNESDAY))
+
+    cut = take_cut(data_root, now=TUESDAY)
+    # After the cut, the waiting lookup gets its answer and a new one is sent.
+    log.write(waiting.model_copy(update={"outcome": Outcome.FAILED, "failure": "timed out"}))
+    log.write(lookup(4, TUESDAY))
+
+    assert cut.research_log is not None
+    kept = FilesystemResearchLog(cut.research_log).records()
+    assert [record.id for record in kept] == ["W1", "W2"]
+    assert kept[1] == waiting
+    assert load_cut(cut.path).facts() == cut.facts()
+    assert set(cut.facts().facts) == {"W1"}
 
 
 def test_a_cut_loads_back_from_its_directory(data_root: DataRoot):
@@ -224,3 +317,19 @@ def test_a_cut_that_fails_part_way_leaves_nothing_behind(data_root: DataRoot):
         take_cut(data_root, now=TUESDAY)
 
     assert list((data_root.path / "cuts").iterdir()) == []
+
+
+def test_a_cut_whose_research_log_was_left_behind_says_so_rather_than_lint_against_none(
+    data_root: DataRoot, tmp_path: Path
+):
+    # As a cut is pushed into a VM: without the log, which no VM is given.
+    capture(data_root, MONDAY, a=email("a", "The block closes Oct 9."))
+    FilesystemResearchLog(data_root.research_log).write(lookup(1, MONDAY))
+    taken = take_cut(data_root, now=TUESDAY)
+    pushed = tmp_path / "vm" / taken.name
+    shutil.copytree(taken.path, pushed, ignore=shutil.ignore_patterns("research-log"))
+
+    cut = load_cut(pushed)
+
+    with pytest.raises(CutError, match="research log was left behind"):
+        cut.facts()

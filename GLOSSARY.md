@@ -151,7 +151,7 @@ What a **Lookup** found, on the page that asked it, with the day it was retrieve
 _Avoid_: Web fact, search result, lookup answer, research finding
 
 **Research log**:
-The host's record of every **Lookup** it sent to the web: the question as sent, when, the outcome, the answer and its sources, what was searched, and the cost. Each answer has an id of its own, never reused, and a record is never changed once it has its outcome. It is real content, and kept under the data root beside L0.
+The host's record of every **Lookup** it sent to the web: the question as sent, when, the outcome, the answer and its sources, what was searched, and the cost. Each answer has an id of its own, never reused, and a record is never changed once it has its outcome. It is real content, kept under the data root beside L0 and backed up with it, and shared with no VM.
 _Avoid_: Lookup history, search log, research cache
 
 **Research worker**:
@@ -279,7 +279,7 @@ The wiki a files-plus-wiki run gives the assistant: a replay of a frozen corpus,
 _Avoid_: Test wiki, fixture wiki
 
 **Cut**:
-A frozen copy of the store, taken now, that a real-data eval set is asked against: every episode captured by then, the live wiki at its last commit, and the status file. It lives under the data root, never in the repository, so the set's answers never change as L0 grows.
+A frozen copy of the store, taken now, that a real-data eval set is asked against: every episode captured by then, the live wiki at its last commit, the status file, and the **Research log**'s records sent by then, which its wiki's fact lines are held to. It lives under the data root, never in the repository, so the set's answers never change as L0 grows.
 _Avoid_: Snapshot (that's a backup's), frozen corpus (that's synthetic)
 
 **Verdict**:
