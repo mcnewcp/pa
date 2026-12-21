@@ -1,5 +1,5 @@
 """`pa-eval check-cut-wiki`: hold a cut's wiki, or a dreamed copy of it, to the cut's research
-log, on the devbox where the log is (`pa_evals.eval_wiki.held_to_the_cuts_log`).
+log, on the devbox where the log is (`pa_evals.eval_wiki.cut_wiki`, `dreamed_cut_wiki`).
 
 A run over a cut is made in the assistant's VM, which is given the cut without its research
 log (no VM is given the log), so it can't hold the wiki's external facts to it there.

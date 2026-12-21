@@ -33,7 +33,7 @@ Or it is given a dreamed copy of the cut's wiki (`dreamed_cut_wiki`,
 `pa librarian dream TARGET --cut DIR`), whose run log holds the copy's dreaming runs alone. The
 copy is the owner's data, as the cut is, and is kept under the data root. Either may hold
 external facts, written from the live research log, and is held to the log the cut carries
-(`held_to_the_cuts_log`).
+(`_held_to_the_cuts_log`).
 
 A run over a released reproduction (`pa_evals.reproduction`) is given the reproduction's
 starting wiki (`reproduction_wiki`). The diagnostician wrote it, so it has no run log, and the
@@ -115,7 +115,7 @@ def cut_wiki(cut: Cut) -> EvalWiki:
     """The wiki a cut holds, as a files-plus-wiki run over the cut is given it."""
     if cut.wiki is None or cut.manifest.wiki is None:
         raise EvalWikiError(f"the cut {cut.name} holds no wiki: the data root had none")
-    held_to_the_cuts_log(cut, cut.wiki)
+    _held_to_the_cuts_log(cut, cut.wiki)
     return EvalWiki(cut.wiki, cut.manifest.wiki.librarian_version or UNNAMED_VERSION)
 
 
@@ -141,7 +141,7 @@ def dreamed_cut_wiki(cut: Cut, directory: Path) -> EvalWiki:
         not_a_copy="it isn't a dreamed copy of the cut's wiki "
         f"(pa librarian dream DIR --cut {cut.path})",
     )
-    held_to_the_cuts_log(cut, tree)
+    _held_to_the_cuts_log(cut, tree)
     return EvalWiki(tree, built_by or UNNAMED_VERSION, dreaming_version)
 
 
@@ -151,7 +151,7 @@ refused: lookups run over the live wiki alone, and the host writes each fact lin
 log."""
 
 
-def held_to_the_cuts_log(cut: Cut, tree: Path) -> None:
+def _held_to_the_cuts_log(cut: Cut, tree: Path) -> None:
     """Refuses the wiki at `tree`, the cut's own or a dreamed copy of it, unless each of its
     `[web:…]` stands at the end of a fact line the cut's research log gives exactly, by lint's
     rules for external facts alone (`HELD_TO_THE_CUTS_LOG`). Its other rules held when the
