@@ -1240,6 +1240,37 @@ PY
 
 # PA_LIBRARIAN_TOOLS: the only tools a librarian session may have, whatever its flags.
 PA_LIBRARIAN_TOOLS=(Edit Glob Grep Read Write)
+# PA_RESEARCH_TOOLS: the only tools a research worker's session may have, whatever its flags:
+# what its managed settings allow (check-research.sh checks they agree). With --json-schema, as
+# the research step runs it, a session has StructuredOutput beside them, the answer's channel.
+PA_RESEARCH_TOOLS=(WebSearch)
+
+# managed_allowed_tools SETTINGS prints the tools the managed settings file SETTINGS allows
+# (permissions.allow), sorted, on one line.
+managed_allowed_tools() {
+  python3 -I -c '
+import json, sys
+print(" ".join(sorted(json.load(open(sys.argv[1]))["permissions"]["allow"])))
+' "$1"
+}
+
+# session_reply reads what `claude -p --output-format stream-json --verbose` printed for a
+# session, and prints its last result's text, or nothing.
+session_reply() {
+  python3 -I -c '
+import json, sys
+reply = None
+for line in sys.stdin:
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if isinstance(event, dict) and event.get("type") == "result":
+        reply = event.get("result")
+if isinstance(reply, str):
+    print(reply)
+'
+}
 
 # session_fence_problems [TOOL...] reads what `claude -p --output-format stream-json --verbose`
 # printed for a session in a VM, and prints each way the session got past its fences, one per
