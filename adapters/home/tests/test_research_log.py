@@ -7,6 +7,7 @@ fictional.
 
 from __future__ import annotations
 
+import stat
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -137,6 +138,14 @@ def test_a_record_is_kept_as_a_file_of_its_own(log: FilesystemResearchLog):
     log.write(answered(log))
 
     assert sorted(path.name for path in log.root.iterdir()) == ["W1.json", "W2.json"]
+
+
+def test_the_log_is_the_owners_alone(log: FilesystemResearchLog):
+    # It is real content, as the data root's other private directories are.
+    log.write(answered(log))
+
+    assert stat.S_IMODE(log.root.stat().st_mode) == 0o700
+    assert stat.S_IMODE((log.root / "W1.json").stat().st_mode) == 0o600
 
 
 def test_a_damaged_record_fails_the_read(log: FilesystemResearchLog):

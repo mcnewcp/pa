@@ -61,6 +61,8 @@ class FilesystemResearchLog:
                 f"a new record takes the next id, {expected}, not {lookup.id}: an id is given "
                 "in order, and never twice"
             )
+        # Real content: the owner's alone, as the data root's diagnoses are.
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_atomically(path, (lookup.model_dump_json(indent=2) + "\n").encode(), mode=0o600)
 
     def _files(self) -> list[Path]:
