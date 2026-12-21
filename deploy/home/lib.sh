@@ -364,8 +364,8 @@ REPO_DIR=$(cd "$DEPLOY_DIR/../.." && pwd)
 PA_RESEARCH_WORKER_PROJECT=$REPO_DIR/research-worker
 # The `pa` the schedules run (capture.sh, nightly.sh): this checkout's venv's (uv sync makes it).
 PA_BIN=${PA_BIN:-$REPO_DIR/.venv/bin/pa}
-# The `pa-eval` diagnose.sh runs on the devbox (a wiki's history, the release check): this
-# checkout's venv's too.
+# The `pa-eval` diagnose.sh and run-evals.sh run on the devbox (a wiki's history, the release
+# check, a cut's wiki held to its research log): this checkout's venv's too.
 PA_EVAL_BIN=${PA_EVAL_BIN:-$REPO_DIR/.venv/bin/pa-eval}
 # diagnose.sh's exit codes beside 0 (released) and 1 (it couldn't run, or its session changed the
 # chat inbox): the release check refused the diagnosis (`pa-eval release`'s own code for it,

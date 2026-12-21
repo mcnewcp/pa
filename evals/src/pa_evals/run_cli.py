@@ -339,11 +339,13 @@ def _run(args: argparse.Namespace) -> int:
     elif args.cut is not None:
         cut, eval_set = _over_cut(args)
         corpus, over = cut, {"cut": cut.name}
+        # The scoring run is made in the VM, whose copy of the cut was pushed without its
+        # research log once `check-cut-wiki` had held the wiki to it on the devbox.
         wiki = _own_or_dreamed(
             configuration,
             args.wiki,
-            own=lambda: cut_wiki(cut),
-            dreamed=lambda copy: dreamed_cut_wiki(cut, copy.resolve()),
+            own=lambda: cut_wiki(cut, held_on_the_devbox=True),
+            dreamed=lambda copy: dreamed_cut_wiki(cut, copy.resolve(), held_on_the_devbox=True),
         )
     else:
         over = {"corpus": args.corpus or frozen.DEFAULT_CORPUS}
