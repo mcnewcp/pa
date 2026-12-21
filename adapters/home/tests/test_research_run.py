@@ -38,6 +38,7 @@ from pa_core.librarian.session import LibrarianRunError
 from pa_core.librarian.wiki import parse_fact, parse_question
 from pa_core.librarian.worker import WorkerFailure, WorkerReply, WorkerSearch
 from pa_core.owner import Owner
+from pa_core.status import ResearchRun, read_status
 from pa_home import research as research_step
 from pa_home import research_project
 from pa_home.cli import main
@@ -730,6 +731,40 @@ def test_a_lookup_that_fails_on_three_nights_is_recorded_as_no_answer_on_the_thi
     )
     research_on(night(3))
     assert len(sessions(data_root, "research")) == 3
+
+
+def last_step(data_root: Path) -> ResearchRun:
+    run = read_status(DataRoot(data_root).status).research.last_run
+    assert run is not None
+    return run
+
+
+def test_the_status_counts_a_question_asked_for_once_more_once_by_where_the_night_left_it(
+    data_root: Path,
+):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: [TOO_LONG, answered()]})
+
+    research_on(night(0))
+
+    run = last_step(data_root)
+    assert (run.sent, run.sessions) == (1, 2)
+    assert (run.answered, run.no_answer, run.failed, run.facts) == (1, 0, 0, 1)
+
+
+def test_the_status_counts_a_lookup_failed_on_its_third_night_as_no_answer(data_root: Path):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: FAILING})
+
+    research_on(night(0))
+    first = last_step(data_root)
+    research_on(night(1))
+    research_on(night(2))
+
+    assert (first.sent, first.no_answer, first.failed) == (1, 0, 1)
+    third = last_step(data_root)
+    assert (third.sent, third.no_answer, third.failed) == (1, 1, 0)
+    assert read_status(DataRoot(data_root).status).wiki.questions_waiting == 0
 
 
 def test_a_lookup_that_fails_and_then_succeeds_is_recorded_on_the_second_night(

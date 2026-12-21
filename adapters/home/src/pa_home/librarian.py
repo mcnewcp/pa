@@ -52,6 +52,7 @@ from pa_core.librarian.dreaming import (
     last_dreaming_at,
     run_dreaming,
 )
+from pa_core.librarian.lookups import asked_questions, waiting_count
 from pa_core.librarian.replay import BATCH_DAYS, ReplayOutcome, ReplayTarget, replay_librarian
 from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.run import (
@@ -384,7 +385,8 @@ def _record(
 ) -> None:
     """Writes into the status's part for the wiki the `run` that just ended (a librarian run
     as its `last_run`, a dreaming run as its `last_dreaming`), with what the wiki as last
-    committed says: the time it is current through and how many proposals are open. Everything
+    committed says: the time it is current through, how many proposals are open, and how many
+    questions wait. Everything
     else there stands, so a librarian run keeps the last dreaming run's record, and a dreaming
     run the librarian run's."""
     cursor = last_cursor(repository)
@@ -393,6 +395,7 @@ def _record(
         update={
             "current_through": None if cursor is None else cursor.captured_at,
             "open_proposals": len(open_proposals(repository.tree)),
+            "questions_waiting": waiting_count(asked_questions(repository.tree)),
             "last_run" if isinstance(run, LibrarianRun) else "last_dreaming": run,
         }
     )
