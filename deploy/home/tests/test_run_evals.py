@@ -338,6 +338,36 @@ def test_a_cuts_wiki_not_held_to_its_log_stops_the_run_before_the_vm_is_touched(
     assert recorded(calls) == []
 
 
+PA_EVAL = Path(sys.executable).parent / "pa-eval"
+"""This checkout's own `pa-eval`, in place of the stand-in."""
+
+
+def test_a_cut_whose_research_log_is_missing_on_the_devbox_stops_the_run_before_the_vm_is_touched(
+    tmp_path: Path, calls: Path, cut: Path, eval_set: Path
+):
+    # The manifest names a log, the cut doesn't hold it, and its wiki cites a lookup.
+    manifest = {
+        "as_of": "2026-10-26T12:00:00Z",
+        "episodes": 1,
+        "wiki": {"commit": "0" * 40, "librarian_version": None, "cursor": None},
+        "status": False,
+        "research_log": True,
+    }
+    (cut / "cut.json").write_text(json.dumps(manifest) + "\n")
+    (cut / "wiki" / "topics").mkdir(parents=True)
+    (cut / "wiki" / "topics" / "venue.md").write_text(
+        "# Venue\n\n## External facts\n- The inn holds a block for 14 days · retrieved "
+        "2026-10-25 [web:W1]\n"
+    )
+
+    result = run_evals(tmp_path, calls, *over(cut, eval_set), env={"PA_EVAL_BIN": str(PA_EVAL)})
+
+    assert result.returncode != 0
+    assert "names a research log it doesn't hold here, so 1 line of it" in result.stderr
+    assert "nothing was pushed" in result.stderr
+    assert recorded(calls) == []
+
+
 def test_a_run_over_a_corpus_holds_nothing_to_a_research_log(
     tmp_path: Path, calls: Path, replay: Path
 ):

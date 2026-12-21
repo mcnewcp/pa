@@ -25,7 +25,7 @@ from pa_evals.agent import AgentAnswer, AgentRequest, ScriptedAgent
 from pa_evals.cli import main
 from pa_evals.configurations import FILES_PLUS_WIKI
 from pa_evals.eval_set import EvalSet, EvalSetError, load_eval_set
-from pa_evals.eval_wiki import EvalWikiError, cut_wiki, dreamed_cut_wiki
+from pa_evals.eval_wiki import HELD_TO_THE_CUTS_LOG, EvalWikiError, cut_wiki, dreamed_cut_wiki
 from pa_evals.harness import run_eval
 from pa_evals.judge import ScriptedJudge, Verdict
 from pa_evals.results import QuestionResult, RunResults
@@ -377,10 +377,23 @@ def test_a_vms_copy_of_a_cut_whose_log_was_left_behind_takes_its_wiki_as_the_dev
         agent,
         ScriptedJudge({}),
         configuration=FILES_PLUS_WIKI,
-        wiki=cut_wiki(cut),
+        wiki=cut_wiki(cut, held_on_the_devbox=True),
     )
 
     assert [question.evidence_recall for question in results.questions] == [1.0]
+
+
+def test_a_cut_whose_log_is_missing_is_refused_unless_the_caller_says_it_was_held_there(
+    tmp_path, eval_set
+):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    copy = dreamed_copy(cut, tmp_path / "pa-data" / "replays" / "dreamed")
+    assert cut.research_log is not None
+    shutil.rmtree(cut.research_log)
+
+    for held in (lambda: cut_wiki(cut), lambda: dreamed_cut_wiki(cut, copy)):
+        with pytest.raises(EvalWikiError, match="names a research log it doesn't hold here"):
+            held()
 
 
 def scored_over_a_cut_with_facts(cut: Cut, eval_set: EvalSet, answer: str) -> QuestionResult:
@@ -703,6 +716,27 @@ def test_pa_eval_run_files_plus_wiki_over_a_cut_asks_with_the_cuts_wiki(cut, scr
     assert results.wiki.librarian_version == LIBRARIAN_VERSION
 
 
+@pytest.mark.parametrize("dreamed", [False, True], ids=["the cut's wiki", "a dreamed copy"])
+def test_pa_eval_run_over_a_vms_copy_of_a_cut_asks_with_the_wiki_the_devbox_held(
+    tmp_path, eval_set, scripts, private, dreamed
+):
+    taken = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    # As push_cut pushes it: everything but the research log.
+    pushed = private / "vm" / taken.name
+    shutil.copytree(taken.path, pushed, ignore=shutil.ignore_patterns("research-log"))
+    cut = load_cut(pushed)
+    runs = private / "runs"
+    wiki = ["--configuration", "files-plus-wiki"]
+    if dreamed:
+        wiki += ["--wiki", str(dreamed_copy(cut, private / "dreamed"))]
+
+    assert pa_eval_run_over(cut, private / "set.json", runs, scripts, *wiki) == 0
+
+    [run_dir] = runs.iterdir()
+    results = RunResults.model_validate_json((run_dir / "results.json").read_text())
+    assert results.wiki is not None
+
+
 def test_pa_eval_run_over_a_cut_asks_with_a_dreamed_copy_of_its_wiki_when_given_one(
     cut, scripts, private
 ):
@@ -865,6 +899,28 @@ def test_pa_eval_check_cut_wiki_holds_a_dreamed_copy_given_for_it(tmp_path, eval
         f"pa-eval: the cut {cut.name}'s wiki is refused: a cut's wiki is held to the research "
         "log the cut carries, and 1 line of it citing a lookup isn't a fact line that log gives "
         "as it stands\n"
+    )
+
+
+@pytest.mark.parametrize("copy", [False, True], ids=["the cut's wiki", "a dreamed copy"])
+def test_pa_eval_check_cut_wiki_refuses_a_cut_whose_research_log_is_missing(
+    tmp_path, eval_set, capsys, copy
+):
+    # A fact line the log doesn't give: with no log to hold it to, it must not pass.
+    wrong = fact_line(eval_set, answer=BLOCK_HELD.replace("14", "21"))
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, wrong)
+    dreamed = ["--wiki", str(dreamed_copy(cut, tmp_path / "pa-data" / "replays" / "d"))]
+    assert cut.research_log is not None
+    shutil.rmtree(cut.research_log)
+
+    assert main(["check-cut-wiki", "--cut", str(cut.path), *(dreamed if copy else [])]) == 1
+
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err == (
+        f"pa-eval: the cut {cut.name}'s wiki is refused: {HELD_TO_THE_CUTS_LOG}, and the cut "
+        "names a research log it doesn't hold here, so 1 line of it citing a lookup can't be "
+        "held to it\n"
     )
 
 

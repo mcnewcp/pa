@@ -3,8 +3,10 @@ log, on the devbox where the log is (`pa_evals.eval_wiki.cut_wiki`, `dreamed_cut
 
 A run over a cut is made in the assistant's VM, which is given the cut without its research
 log (no VM is given the log), so it can't hold the wiki's external facts to it there.
-run-evals.sh runs this first, and pushes nothing when it fails. The cut and the copy are real
-data: both are refused inside the repository, and what the command prints is a count.
+run-evals.sh runs this first, and pushes nothing when it fails. It fails too over a cut whose
+manifest names a research log the cut doesn't hold: here the log is required, since this is
+the only place the wiki is held to it. The cut and the copy are real data: both are refused
+inside the repository, and what the command prints is a count.
 """
 
 from __future__ import annotations
