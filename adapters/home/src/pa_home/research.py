@@ -75,6 +75,7 @@ def run(
             log=FilesystemResearchLog(data_root.research_log),
             now=today,
             cap=config.questions_per_night,
+            reuse_days=config.reuse_days,
             thresholds=librarian.dreaming.thresholds(today.date()),
         )
     except LibrarianRunError as error:

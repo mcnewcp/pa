@@ -260,6 +260,7 @@ def test_the_research_steps_cap_and_the_workers_session_are_configuration():
             "PA_RESEARCH_MAX_TURNS": "6",
             "PA_RESEARCH_TIMEOUT_SECONDS": "120",
             "PA_RESEARCH_COMMAND": "/opt/pa/research-sandbox.sh claude",
+            "PA_RESEARCH_REUSE_DAYS": "3",
         }
     )
 
@@ -270,8 +271,10 @@ def test_the_research_steps_cap_and_the_workers_session_are_configuration():
         max_turns=6,
         timeout_seconds=120,
         command=("/opt/pa/research-sandbox.sh", "claude"),
+        reuse_days=3,
     )
-    # Unconfigured: 5 a night, on Haiku at its default effort, in 8 turns and 5 minutes.
+    # Unconfigured: 5 a night, on Haiku at its default effort, in 8 turns and 5 minutes, and
+    # an answer in the log used for 7 days.
     assert load_research_config({}) == ResearchConfig(
         questions_per_night=5,
         model="claude-haiku-5-5",
@@ -279,6 +282,7 @@ def test_the_research_steps_cap_and_the_workers_session_are_configuration():
         max_turns=8,
         timeout_seconds=300,
         command=None,
+        reuse_days=7,
     )
     # 0 turns lookups off.
     assert load_research_config({"PA_RESEARCH_QUESTIONS_PER_NIGHT": "0"}).questions_per_night == 0
@@ -293,6 +297,8 @@ def test_the_research_steps_cap_and_the_workers_session_are_configuration():
         ("PA_RESEARCH_MAX_TURNS", "2.5"),
         ("PA_RESEARCH_TIMEOUT_SECONDS", "0"),
         ("PA_RESEARCH_TIMEOUT_SECONDS", "five minutes"),
+        ("PA_RESEARCH_REUSE_DAYS", "0"),
+        ("PA_RESEARCH_REUSE_DAYS", "a week"),
     ],
 )
 def test_a_research_cap_turn_limit_or_timeout_that_isnt_one_is_refused(var: str, value: str):

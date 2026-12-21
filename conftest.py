@@ -47,7 +47,11 @@ Its script is `script.json`'s `research`, a reply for each question by the quest
   for a search it wasn't granted, or `error` for one that failed;
 - `answer`: what it gives through `StructuredOutput`, or null for nothing;
 - `billed`, `cost`: the searches billed (default: those that ran) and its cost;
-- `sleep` (seconds before it answers) and `fail` (a message to fail with, exit 1).
+- `sleep` (seconds before it answers) and `fail` (a message to fail with, exit 1);
+- `crash`: kill the process that started the session, as a power cut would, before answering.
+
+A question's reply may be a list: one reply a session asking it, in order, and the last for
+every session after.
 
 A question with no reply gets one search returning one link, and `found` false. It prints
 what `claude -p --output-format stream-json --verbose` prints, in the shapes Claude Code 2.1.304
@@ -222,6 +226,10 @@ _RESEARCH = """\
             "answer": {"found": False, "answer": "", "sources": []},
         }
         reply = script.get("research", {}).get(question, default)
+        if isinstance(reply, list):
+            # One reply a session, in order, the last for every session after.
+            asked = [json.loads(line).get("question") for line in LOG.read_text().splitlines()]
+            reply = reply[min(asked.count(question), len(reply)) - 1]
         model = argv[argv.index("--model") + 1] if "--model" in argv else "claude-haiku-5-5"
         def emit(event):
             print(json.dumps(event), flush=True)
@@ -231,6 +239,10 @@ _RESEARCH = """\
               "claude_code_version": "2.1.304"})
         if "sleep" in reply:
             time.sleep(reply["sleep"])
+        if reply.get("crash"):
+            # The step that started the session dies with it running, as a power cut would.
+            os.kill(os.getppid(), signal.SIGKILL)
+            sys.exit(0)
         if "fail" in reply:
             emit({"type": "result", "subtype": "error_during_execution", "is_error": True,
                   "result": reply["fail"]})
@@ -304,7 +316,7 @@ def write_stand_in_claude(directory: Path) -> Path:
         f"#!{sys.executable}\n"
         + textwrap.dedent(
             f"""\
-            import json, os, re, sys, time
+            import json, os, re, signal, sys, time
             from pathlib import Path
             LOG = Path({str(directory / "sessions.jsonl")!r})
             SCRIPT = Path({str(directory / "script.json")!r})

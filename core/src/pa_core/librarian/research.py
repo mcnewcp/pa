@@ -4,26 +4,35 @@ their pages as external facts, in one commit of the host's own (spec #184, ADR-0
 The step sits beside the dreaming run (`pa_core.librarian.dreaming`) and reuses its parts: the
 wiki as last committed, lint, one commit that carries the librarian's cursor and version
 forward, and the wiki back at its last commit if anything fails. No librarian session runs in
-it. In order:
+it. What to send and what recording does are the Lookups module's rules
+(`pa_core.librarian.lookups`). In order:
 
 1. Read the question lines on the wiki's pages as last committed.
-2. Hold each question to the question's form again, and pick the ones to send tonight, asked
-   earliest first, up to the night's cap (`lookups.questions_to_send`). A cap of 0 sends
-   nothing and records nothing.
+2. Settle what the research log already settles: an answer or a no answer within the reuse
+   window, so that a question is never sent twice within it, and a lookup that failed on its
+   third night. Hold each other question to the question's form again, and pick the ones to
+   send tonight, asked earliest first, up to the night's cap (`lookups.questions_to_send`). A
+   cap of 0 sends nothing and records nothing.
 3. Send each in a fresh worker session (`worker.ResearchWorker`), told the question and the
    day and nothing else. Its record goes into the research log as sent before the session
    starts, and with its outcome after it (`lookups.judged`): whether an answer was found is
-   the host's to say, never the worker's.
-4. Record: each answered question's line becomes its fact line, written from the log alone
-   (`lookups.recorded_pages`). A page's `updated` date stays as it was.
+   the host's to say, never the worker's. An answer out of form is asked for once more, in
+   a session and a record of its own (`lookups.asks_again`); a second fails the lookup for
+   the night.
+4. Record what the log now settles (`lookups.settled`, `lookups.recording`): each answered
+   question's lines become its fact line, written from the log alone, dropping the older fact
+   lines of the same question; each question with no answer is marked so. A page's `updated`
+   date stays as it was.
 5. Lint, held to the log as it now stands, and commit when anything changed. A lint error this
-   step caused discards the recording; the log keeps the answers.
+   step caused discards the recording; the log keeps the answers, and the next night records
+   them from it without sending again.
 
 The recording commit is marked by its `Research-At` field, so a librarian run's cursor and
 version are never read from it (`run.last_run_fields`), and holds counts and ids alone.
 
-A question that found no answer, an answer that was refused, and a worker that failed are each
-logged as the night's outcome, and their question lines stay as they are.
+A step stopped mid-session leaves its record as sent, which settles nothing: the next night
+sends the question again, under a new id. One stopped after an outcome was logged and before
+the commit leaves the outcome in the log, and the next night records it without a session.
 """
 
 from __future__ import annotations
@@ -36,7 +45,17 @@ from functools import partial
 
 from pa_core.l0 import L0Store
 from pa_core.librarian.lint import Thresholds, lint
-from pa_core.librarian.lookups import asked_questions, judged, questions_to_send, recorded_pages
+from pa_core.librarian.lookups import (
+    REUSE_DAYS,
+    Recording,
+    Settled,
+    asked_questions,
+    asks_again,
+    judged,
+    questions_to_send,
+    recording,
+    settled,
+)
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, ResearchLog
 from pa_core.librarian.run import (
@@ -59,7 +78,8 @@ from pa_core.owner import Owner
 SENT_FIELD = "Research-Sent"
 """The recording commit's field holding how many lookups the step sent."""
 RECORDED_FIELD = "Research-Recorded"
-"""The recording commit's field holding the ids of the lookups whose fact lines it wrote."""
+"""The recording commit's field holding the ids of the lookups whose fact lines it wrote,
+tonight's and those the research log settled; left out when it wrote none."""
 
 
 @dataclass(frozen=True)
@@ -75,6 +95,14 @@ class ResearchOutcome:
     """The questions out of form, which never left."""
     facts: int = 0
     """The fact lines the step wrote."""
+    marked: int = 0
+    """The question lines the step marked `no answer`."""
+    dropped: int = 0
+    """The older fact lines of questions answered again, and second lines of one question on
+    one page, that the step dropped."""
+    from_log: int = 0
+    """The questions the research log settled with no session: an outcome within the reuse
+    window, or a lookup on its third failed night, as of the step's start."""
     commit: str | None = None
     """The recording commit, or None when nothing on a page changed."""
 
@@ -95,15 +123,17 @@ def run_research(
     now: datetime,
     cap: int,
     thresholds: Thresholds,
+    reuse_days: int = REUSE_DAYS,
 ) -> ResearchOutcome:
     """Runs the research step once over the wiki as last committed: sends at most `cap` of its
-    waiting questions to `worker`, keeps each lookup in `log`, and commits the answered ones'
-    fact lines.
+    waiting questions to `worker`, keeps each lookup in `log`, and commits what the log settles
+    on their pages.
 
     `now` is the time the step is told it is, in the owner's time zone: its day is the day the
-    worker is told, and the day an answer is retrieved on. `thresholds` are lint's, as the
-    librarian's runs go by. Raises LibrarianRunError when the recording fails lint, after
-    restoring the wiki; the log keeps what came back.
+    worker is told, and the day an answer is retrieved on. `reuse_days` is how long an outcome
+    in the log stands for its question. `thresholds` are lint's, as the librarian's runs go by.
+    Raises LibrarianRunError when the recording fails lint, after restoring the wiki; the log
+    keeps what came back.
     """
     if cap < 1:
         # Off: nothing leaves and nothing is recorded, and the wiki is only read.
@@ -113,37 +143,48 @@ def run_research(
         # Whatever an interrupted run left behind goes before this one reads the wiki.
         repository.discard()
         tree = repository.tree
-        sending = questions_to_send(asked_questions(tree), cap)
+        asked = asked_questions(tree)
+        sending = questions_to_send(
+            asked, cap, records=log.records(), now=now, reuse_days=reuse_days
+        )
         lookups: list[Lookup] = []
         for question in sending.send:
-            sent = Lookup(
-                id=log.next_id(),
-                question=question,
-                sent_at=now.astimezone(UTC),
-                outcome=Outcome.SENT,
-            )
-            # The record stands before the question leaves: whatever happens next, it says so.
-            log.write(sent)
-            reply = worker.ask(question, now.date())
-            lookup = judged(sent, reply, retrieved=now.date())
-            log.write(lookup)
-            lookups.append(lookup)
-        answered = [lookup for lookup in lookups if lookup.outcome is Outcome.ANSWERED]
+            for _ in range(2):
+                sent = Lookup(
+                    id=log.next_id(),
+                    question=question,
+                    sent_at=now.astimezone(UTC),
+                    outcome=Outcome.SENT,
+                )
+                # The record stands before the question leaves: whatever happens next, it
+                # says so.
+                log.write(sent)
+                reply = worker.ask(question, now.date())
+                lookup = judged(sent, reply, retrieved=now.date())
+                log.write(lookup)
+                lookups.append(lookup)
+                if not asks_again(reply):
+                    break
+        records = log.records()
+        recordable = {*sending.send, *(outcome.question for outcome in sending.settled)}
+        outcomes: list[Settled] = [
+            outcome
+            for question, outcome in settled(asked, records, now, reuse_days=reuse_days).items()
+            if question in recordable
+        ]
         linter = partial(
             lint,
             l0=L0Metadata.of(store.envelopes()),
             owner=owner,
             thresholds=thresholds,
-            facts=ExternalFacts.of(log.records()),
+            facts=ExternalFacts.of(records),
         )
         committed = Committed(linter(tree).errors)
-        edited = recorded_pages(tree, answered)
-        before = {path: (tree / path).read_text(encoding="utf-8") for path in edited}
-        for path, text in edited.items():
+        recorded = recording(tree, outcomes, records)
+        for path, text in recorded.pages.items():
             (tree / path).write_text(text, encoding="utf-8")
-        facts = _written(before, edited)
         commit = None
-        if edited:
+        if recorded.pages:
             report = linter(tree)
             caused = [error for error in report.errors if not committed.had(error)]
             if caused:
@@ -151,7 +192,8 @@ def run_research(
                     f"the recording has {len(caused)} lint errors:\n" + findings_text(caused)
                 )
             carried = last_run_fields(repository)
-            commit = repository.commit(recording_message(lookups, answered, facts, carried, now))
+            answered = [o for o in outcomes if isinstance(o, Lookup)]
+            commit = repository.commit(recording_message(lookups, answered, recorded, carried, now))
     except LibrarianRunError as error:
         repository.discard()
         raise LibrarianRunError(
@@ -165,35 +207,29 @@ def run_research(
         lookups=tuple(lookups),
         waiting=len(sending.waiting),
         refused=len(sending.refused),
-        facts=facts,
+        facts=recorded.facts,
+        marked=recorded.no_answers,
+        dropped=recorded.dropped,
+        from_log=len(sending.settled),
         commit=commit,
-    )
-
-
-def _written(before: Mapping[str, str], after: Mapping[str, str]) -> int:
-    """How many lines the recording changed: each a question line become its fact line."""
-    return sum(
-        sum(
-            old != new
-            for old, new in zip(before[path].splitlines(), text.splitlines(), strict=True)
-        )
-        for path, text in after.items()
     )
 
 
 def recording_message(
     lookups: Sequence[Lookup],
     answered: Sequence[Lookup],
-    facts: int,
+    recorded: Recording,
     carried: Mapping[str, str],
     now: datetime,
 ) -> str:
     """The recording commit's message: a summary line, then one `Field: value` line per fact,
     in the last paragraph, where `commit_fields` reads them.
 
-    `carried` is the fields of the last librarian run that stands (`last_run_fields`): its
-    cursor and librarian version are carried forward as they are, when it has them. The rest
-    are counts and ids, so the wiki's history holds no question and no answer but the pages'.
+    `lookups` are the night's sessions, and `answered` the answered lookups whose fact lines
+    `recorded` wrote, tonight's and the log's. `carried` is the fields of the last librarian
+    run that stands (`last_run_fields`): its cursor and librarian version are carried forward
+    as they are, when it has them. The rest are counts and ids, so the wiki's history holds no
+    question and no answer but the pages'.
     """
     counted = Counter(lookup.outcome for lookup in lookups)
     fields: list[tuple[str, object]] = [
@@ -203,8 +239,14 @@ def recording_message(
         ("Research-Answered", counted[Outcome.ANSWERED]),
         ("Research-No-Answer", counted[Outcome.NO_ANSWER]),
         ("Research-Failed", counted[Outcome.FAILED]),
-        ("Research-Facts", facts),
-        (RECORDED_FIELD, ", ".join(lookup.id for lookup in answered)),
+        ("Research-Facts", recorded.facts),
+        ("Research-Marked", recorded.no_answers),
+        ("Research-Dropped", recorded.dropped),
     ]
-    summary = f"research step: {facts} fact lines recorded from {len(answered)} lookups"
+    if answered:
+        fields.append((RECORDED_FIELD, ", ".join(lookup.id for lookup in answered)))
+    summary = (
+        f"research step: {recorded.facts} fact lines recorded from {len(answered)} lookups, "
+        f"{recorded.no_answers} questions marked no answer"
+    )
     return f"{summary}\n\n{fields_paragraph(fields)}\n"

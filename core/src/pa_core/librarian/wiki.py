@@ -393,9 +393,15 @@ def parse_loop(line: str) -> Loop | None:
 
 
 _QUESTION = re.compile(
-    rf"- \[needs lookup: (?P<question>.*?)\] · asked (?P<asked>{_DATE}) (?P<citations>{_CITES})"
+    rf"- \[needs lookup: (?P<question>.*?)\] · asked (?P<asked>{_DATE})"
+    rf"(?: · no answer (?P<no_answer>{_DATE}))? (?P<citations>{_CITES})"
 )
 QUESTION_FORMAT = "- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]"
+NO_ANSWER_FORMAT = (
+    "- [needs lookup: <question>] · asked YYYY-MM-DD · no answer YYYY-MM-DD [ep:<id>]"
+)
+"""A question line the host marked: its lookup found nothing, and it isn't sent again as it
+stands."""
 
 
 @dataclass(frozen=True)
@@ -410,26 +416,34 @@ class Question:
     """The day a session asked it."""
     citations: tuple[str, ...]
     """The episodes that raise it, one or more."""
+    no_answer: date | None = None
+    """The day the host marked it as having got no answer, when it did: it isn't sent again as
+    it stands (`NO_ANSWER_FORMAT`)."""
 
     @property
     def line(self) -> str:
         """Its line in the wiki, exactly as `parse_question` read it."""
         cited = " ".join(f"[ep:{episode}]" for episode in self.citations)
-        return f"- [needs lookup: {self.question}] · asked {self.asked.isoformat()} {cited}"
+        marked = f" · no answer {self.no_answer.isoformat()}" if self.no_answer else ""
+        return f"- [needs lookup: {self.question}] · asked {self.asked.isoformat()}{marked} {cited}"
 
 
 def parse_question(line: str) -> Question | None:
     """The question line `line` is, or None if it isn't one in the schema's format.
 
     The format is `- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]`, with one or more
-    citations. The question is read whatever it holds, a bracket included, so that lint can
-    say what keeps it from leaving.
+    citations, and ` · no answer YYYY-MM-DD` before them on a line the host marked. The
+    question is read whatever it holds, a bracket included, so that lint can say what keeps it
+    from leaving.
     """
     match = _QUESTION.fullmatch(line)
     asked = _date(match["asked"]) if match else None
     if match is None or asked is None:
         return None
-    return Question(match["question"], asked, tuple(citations(match["citations"])))
+    no_answer = None
+    if match["no_answer"] is not None and (no_answer := _date(match["no_answer"])) is None:
+        return None
+    return Question(match["question"], asked, tuple(citations(match["citations"])), no_answer)
 
 
 LOOKUP_ID = re.compile(r"W[1-9][0-9]*")
