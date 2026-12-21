@@ -23,7 +23,7 @@ from pa_core.librarian.session import (
 )
 from pa_core.renormalize import renormalize
 from pa_core.status import CheckOffCounts, DreamingRun, Failure, Status, read_status
-from pa_home import librarian, research
+from pa_home import librarian, research, research_log
 from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
 from pa_home.backup import back_up
@@ -407,6 +407,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "then record the step in the status and publish the wiki view, when one is named. "
         "Prints counts only. Refused while another job holds the data root's lock.",
     )
+    research_commands.add_parser(
+        "log",
+        help="Print the research log: every lookup in the order it was sent, with its "
+        "question, searches, outcome, answer, sources, and cost. It prints real content, so "
+        "it is the owner's command, never a development session's.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -494,6 +500,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _count_candidates(data_root)
             else:
                 _dream(data_root)
+        elif args.command == "research" and args.research_command == "log":
+            records = research_log.FilesystemResearchLog(data_root.research_log).records()
+            print(research_log.printed(records, time_zone=load_time_zone()), end="")
         elif args.command == "research":
             _research(data_root)
         elif args.command == "librarian":

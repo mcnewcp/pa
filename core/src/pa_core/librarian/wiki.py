@@ -49,6 +49,10 @@ DAYS = "days"
 ACTION_ITEMS = "action-items.md"
 """The action items page: a file of the wiki view, which the host generates at the root of the
 view's folder (`pa_core.action_items`), and never a file of the wiki. No page takes its name."""
+LOOKUPS = "lookups.md"
+"""The lookups page: a file of the wiki view, which the host generates at the root of the
+view's folder from the research log and the wiki's question lines (`pa_core.lookups_page`),
+and never a file of the wiki. No page takes its name."""
 
 CURRENT_STATE, DECISIONS, OPEN_LOOPS, NOTES = "Current state", "Decisions", "Open loops", "Notes"
 """The sections a page's type gives it (`## <name>`). Current state and Notes are free-form."""
@@ -165,12 +169,13 @@ PLACEHOLDER = re.compile(r"<[^<>\n]+>")
 """A template's `<placeholder>`, which a page or day log written from it replaces."""
 WEB_ADDRESS = re.compile(
     r"[a-z][a-z0-9+.-]*://\S*"  # anything with a scheme
-    r"|\bwww\.\S+"
-    r"|\bmailto:\S+"
+    r"|www\.\S+"
+    r"|mailto:\S+"
     r"|\]\(\S*"  # a Markdown link's target
-    r"|[^\s@]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"  # an email address
-    # A bare hostname, with its path if it has one: a dotted name ending in letters.
-    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b(?:/\S*)?",
+    r"|[^\s@]+@[\w-]+(?:\.[\w-]+)+"  # an email address
+    # A bare hostname, with its path if it has one: a dotted name ending in letters. It starts
+    # where its run of word characters does, which finds no more than starting anywhere would.
+    r"|(?<![\w-])[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}(?:/\S*)?",
     re.IGNORECASE,
 )
 """A web address or an email address, or anything a reader's app would turn into one: a chat
@@ -178,6 +183,11 @@ client on a phone links a bare hostname and an email address. A slug holds no do
 a page is one. An abbreviation (`e.g.`, `a.m.`, `U.S.`) and a figure (`2.5`) aren't either: a
 hostname's last part is two letters or more. Prose that leaves out the space after a full stop
 is taken for one, which costs its session a resume.
+
+Nothing around an address hides it: no part looks for a word's edge, since an app's linkifier
+may count only ASCII as a word's characters (GFM links `www.` after `é` or `_`), or any letter.
+A hostname's labels are any word characters, so one in another script or against an
+underscore, a digit, or a letter past ASCII is one too, as `snake_case.py` and `naïve.js` are.
 
 A proposal's text holds none (lint), and neither does a lookup's question (`lookups.py`): one
 check for both, so neither can let through what the other refuses."""

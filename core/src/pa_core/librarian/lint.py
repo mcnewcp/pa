@@ -17,8 +17,9 @@ An error fails the run. The rules so far:
   leave the devbox (`lookups.py`); a citation on every other line; and no template
   `<placeholder>` left in its summary, aliases, or title. No page is
   named for a file at the wiki's top level (`index`, `proposals`, `proposals-answered`,
-  `retired`, `own-tasks`), which a link by that name goes to, or for the wiki view's action
-  items page (`action-items`), which the host generates in the view and the wiki never holds.
+  `retired`, `own-tasks`), which a link by that name goes to, or for a page the host
+  generates in the wiki view and the wiki never holds: the action items page
+  (`action-items`) and the lookups page (`lookups`).
 - **Lookups.** A lookup's marker, `[needs lookup: …]`, stands only at the start of a question
   line in a page's External facts section. Anywhere else it is an error, in a day log too, so
   observation can't ask: the inline marker is retired.
@@ -100,6 +101,7 @@ from pa_core.librarian.wiki import (
     FACT_FORMAT,
     FOLDERS,
     INDEX,
+    LOOKUPS,
     LOOP_FORMAT,
     NEEDS_LOOKUP,
     OPEN_LOOPS,
@@ -410,6 +412,12 @@ def _pages(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
             file.path,
             f"a page can't be named `{slug}`: {slug}.md is the wiki view's action items page, "
             f"and [[{slug}]] links it",
+        )
+    elif f"{slug}.md" == LOOKUPS:
+        yield Finding(
+            file.path,
+            f"a page can't be named `{slug}`: {slug}.md is the wiki view's lookups page, and "
+            f"[[{slug}]] links it",
         )
     try:
         page = read_page(file.path, "\n".join(file.lines))

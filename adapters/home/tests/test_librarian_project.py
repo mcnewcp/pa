@@ -548,6 +548,12 @@ def test_the_wiki_schema_keeps_the_answered_proposals_on_a_page_of_their_own():
     )
 
 
+def test_the_wiki_schema_keeps_pages_off_the_names_of_the_views_own_pages():
+    # Lint refuses a page named for either, so the librarian is told before it writes one.
+    said = " ".join(WIKI_SCHEMA.read_text().split())
+    assert "No page is named `action-items` or `lookups` either" in said
+
+
 def test_the_wiki_schema_gives_the_retired_file_and_its_line_format():
     schema = WIKI_SCHEMA.read_text()
     layout = re.search(r"^## Layout\n\n```\n(.*?)^```$", schema, re.MULTILINE | re.DOTALL)

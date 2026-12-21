@@ -36,6 +36,7 @@ PASSING = {
     "two sentences": "The lodge opens at 7 a.m. Its restaurant closes at 9 p.m.",
     "round brackets": "The lodge (on the North Shore) has free guest parking.",
     "a price": "A night at the lodge costs $189, or $149 midweek.",
+    "letters past ASCII": "Café Zoë in Montréal opens at 8 a.m. Its terrasse closes at 9 p.m.",
     "a time and a percentage": "Check-out is at 11:00, and members save 10% on rooms.",
     "300 characters": "The lodge " + "a" * (ANSWER_LIMIT - 11) + ".",
     "three sources": None,
@@ -64,6 +65,20 @@ REFUSED = {
     "a URL": (found("See https://lodge.example.com/visit for hours."), "a web or email address"),
     "a hostname": (found("The lodge's site, lodge.example.com, gives 4 p.m."), "a web or email"),
     "an email address": (found("Write to stay@lodge.example.com for rooms."), "a web or email"),
+    # An app's linkifier may count only ASCII as a word's characters, or any letter.
+    "an address against letters past ASCII": (
+        found("The race starts at 8 a.m. per éwww.evil.comé today."),
+        "it holds a web or email address",
+    ),
+    # An underscore is refused as markup already.
+    "an address after a digit": (
+        found("The race starts at 8 a.m. per 1www.evil.comé today."),
+        "it holds a web or email address",
+    ),
+    "a hostname past ASCII": (
+        found("The race starts at 8 a.m. per évil.example today."),
+        "it holds a web or email address",
+    ),
     "a square bracket": (found("Check-in is at 4 p.m. [web:W1]"), "a bracket"),
     "a wiki link": (found("Check-in at [[north-shore-lodge]] is at 4 p.m."), "a bracket"),
     "a curly bracket": (found("Check-in is at {4 p.m.}"), "a bracket"),

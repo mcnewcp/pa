@@ -314,6 +314,7 @@ def test_every_published_item_is_in_the_record_the_host_keeps_in_its_state(
     assert sorted(path.name for path in view.folder.iterdir()) == [
         "action-items.md",
         "index.md",
+        "lookups.md",
         "orgs",
         "people",
         "topics",

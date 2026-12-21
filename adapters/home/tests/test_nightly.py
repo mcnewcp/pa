@@ -768,8 +768,9 @@ def files_in(folder: Path) -> dict[str, str]:
 
 def wiki_files_in(view: Path) -> dict[str, str]:
     """The files of the view's folder that a publish takes from the wiki: all but the action
-    items page, which the host generates there (#197)."""
-    return {name: text for name, text in files_in(view).items() if name != "action-items.md"}
+    items page and the lookups page, which the host generates there (#197, #227)."""
+    generated = ("action-items.md", "lookups.md")
+    return {name: text for name, text in files_in(view).items() if name not in generated}
 
 
 def as_published(files: dict[str, str]) -> dict[str, str]:
