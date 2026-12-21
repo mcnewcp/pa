@@ -284,6 +284,16 @@ the page needs, and keep its line where it stands and its `asked` date. Remove o
 now answers, and write the answer where it belongs on the page, cited like any line. When the
 section's last line goes, remove its heading too.
 
+Asking is bounded, so that the owner can review what waits. Consolidation's prompt says how
+many new questions you may ask in this run: the run's cap, or fewer when the wiki is near its
+cap of waiting questions. Ask at most that many, those the pages need most. When it says none,
+ask none, and change nothing else for it. A question reworded where it stands, that keeps its
+line's place and its `asked` date, is the same question, and so is a line a merge carries
+unchanged to the kept page: neither spends the room. A question given another `asked` date, or
+moved to another page, is new. Removing a question makes no room in the same run. Past the
+room, lint names the cap you went past and lists the new questions: drop or reword questions
+in the same run until you are within it.
+
 ## Corrections
 
 A correction is the owner saying the wiki has something wrong: an owner turn in a chat ("JR

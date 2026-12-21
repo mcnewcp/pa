@@ -89,6 +89,7 @@ from pa_core.librarian.identity import IdentityTable, identity_table
 from pa_core.librarian.index import write_index
 from pa_core.librarian.links import rewrite_alias_links
 from pa_core.librarian.lint import Finding, LintReport, Thresholds, lint
+from pa_core.librarian.lookups import QUESTION_CAPS, QuestionCaps, asked_questions, cap_problems
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.retirement import still_retired, update_retired
 from pa_core.librarian.session import (
@@ -236,6 +237,7 @@ def run_librarian(
     now: datetime,
     page_threshold: int = PAGE_THRESHOLD,
     loop_age_days: int = LOOP_AGE_DAYS,
+    question_caps: QuestionCaps = QUESTION_CAPS,
     batch: Batch | None = None,
 ) -> RunOutcome:
     """Runs the librarian over the episodes captured since the last run, and commits.
@@ -244,7 +246,8 @@ def run_librarian(
 
     `now` is what the sessions are told the current time is, and `page_threshold` the distinct
     days a slug must be linked on before it gets a page; `loop_age_days` how long a loop may
-    stay open before lint warns about it. Each session gets the identity table,
+    stay open before lint warns about it, and `question_caps` how many questions consolidation
+    may ask (`pa_core.librarian.lookups`). Each session gets the identity table,
     rebuilt from all of L0 for `owner`. With no new episodes it does nothing. Raises
     LibrarianRunError when the run fails, after restoring the wiki.
     """
@@ -294,6 +297,7 @@ def run_librarian(
                         # page, and its own lint alone lets the answered line stand there.
                         partial(linter, resolving=True),
                         committed,
+                        question_caps,
                     )
                 )
         # A retired slug that has a page again is retired no longer.
@@ -518,15 +522,18 @@ def _consolidate(
     now: datetime,
     linter: Linter,
     committed: Committed,
+    question_caps: QuestionCaps,
 ) -> tuple[Phase, SessionResult]:
-    """Runs the consolidation session. `earlier_exchanges` are the owner's exchanges that
-    aren't in this run's batch: a proposal the session resolves cites none of them as its
-    answer (`_stale_answers`). `linter` is the session's own lint, which lets an answered
-    line stand in `proposals.md` (`lint`'s `resolving`): the host files it after the session,
-    and the run's last lint lets none stand there."""
+    """Runs the consolidation session, which may ask questions within `question_caps`.
+    `earlier_exchanges` are the owner's exchanges that aren't in this run's batch: a proposal
+    the session resolves cites none of them as its answer (`_stale_answers`). `linter` is the
+    session's own lint, which lets an answered line stand in `proposals.md` (`lint`'s
+    `resolving`): the host files it after the session, and the run's last lint lets none stand
+    there."""
     report = linter(tree)
     as_found = read_proposals(tree)
     open_now = [proposal for proposal in as_found if proposal.is_open]
+    asked = asked_questions(tree)
     prompt = (
         consolidation_prompt(
             observations,
@@ -536,6 +543,8 @@ def _consolidate(
             {page.slug: page.path for page in pages(tree)},
             runner.paths,
             retired=read_retired(tree),
+            waiting=len(asked),
+            question_caps=question_caps,
         )
         + "\n"
         + identity_prompt(identities)
@@ -599,14 +608,20 @@ def _consolidate(
 
     def lint_resolving(tree: Path) -> LintReport:
         """The run's lint of the wiki, and the host's checks of each proposal this session
-        resolved, of the answered page, which it may not change, and of the loops the batch's
-        check-offs name (`closure_findings`), as findings of the same kind: the session is
-        resumed to fix any of them."""
+        resolved, of the answered page, which it may not change, of the loops the batch's
+        check-offs name (`closure_findings`), and of the questions it asked against the caps
+        (`lookups.cap_problems`), as findings of the same kind: the session is resumed to fix
+        any of them. Lint alone sees only the wiki as it is; the caps need it as the session
+        found it too."""
         found = linter(tree)
         stale = _stale_answers(as_found, tree, earlier_exchanges)
         filed = answered_page_findings(before, tree_state(tree), instead=RESOLVED_IN_PLACE)
         unclosed = closure_findings(check_offs, tree)
-        return replace(found, errors=(*found.errors, *stale, *filed, *unclosed))
+        capped = [
+            Finding(past.path, problem, past.line)
+            for past, problem in cap_problems(asked, asked_questions(tree), question_caps)
+        ]
+        return replace(found, errors=(*found.errors, *stale, *filed, *unclosed, *capped))
 
     result = run_session(
         Phase.CONSOLIDATION,
@@ -753,10 +768,13 @@ def consolidation_prompt(
     paths: SessionPaths,
     *,
     retired: Mapping[str, date],
+    waiting: int,
+    question_caps: QuestionCaps,
 ) -> str:
     """What the consolidation session is asked: the run's new observations, then the
     reference counts (with each slug's page, if it has one, and whether the owner has engaged
-    with it, by `engaged_days`), each as a JSON block.
+    with it, by `engaged_days`), each as a JSON block, and how many questions it may ask
+    within `question_caps` while `waiting` wait in the wiki (`question_room`).
 
     `retired` is each retired slug with the day it was retired (`pa_core.librarian.retirement`).
     Its count is marked `retired`, and it doesn't reach the threshold while its retirement
@@ -796,7 +814,31 @@ def consolidation_prompt(
         "organization or a topic gets one either way. A slug marked `retired` had a page that "
         "dreaming retired: it doesn't reach the threshold again until the owner engages with "
         "it, whatever its days.\n\n"
-        f"```json\n{as_json(references)}\n```\n"
+        f"```json\n{as_json(references)}\n```\n\n"
+        f"{question_room(waiting, question_caps)}\n"
+    )
+
+
+def question_room(waiting: int, caps: QuestionCaps) -> str:
+    """How many new questions a session may ask, said in a sentence of its prompt, when
+    `waiting` wait in the wiki already: the run's cap, or less near the cap of waiting
+    questions, and none when the wiki is full (`lookups.cap_problems` holds it to that).
+    Prose, never a JSON block: a prompt's blocks are its inputs, in order."""
+    room = caps.room(waiting)
+    are = "is" if waiting == 1 else "are"
+    rewording = (
+        "Rewording a question where it stands, keeping its asked date, asks nothing new, and "
+        "removing one makes no room in this run."
+    )
+    if room:
+        return (
+            f"You may ask at most {room} new questions in this run ({waiting} {are} waiting, and "
+            f"at most {caps.waiting} may wait at once): ask those the pages need most, as "
+            f"CLAUDE.md's Lookups says. {rewording}"
+        )
+    return (
+        f"You may ask no new question in this run: {waiting} {are} waiting already, and at most "
+        f"{caps.waiting} may wait at once. {rewording}"
     )
 
 
