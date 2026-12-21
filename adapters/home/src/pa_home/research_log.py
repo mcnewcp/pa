@@ -2,7 +2,9 @@
 data root (spec #184).
 
 Each record is written atomically, whole or not at all. A new record takes the log's next id
-and no other, so ids run in order and none is given twice. A record is written again only to
+and no other, so ids run in order and none is given twice. The last id given is kept beside the
+records, in `last-id`, written before its record: a record that goes missing never frees its id
+for another lookup, since a fact line may still cite it. A record is written again only to
 give a sent lookup its outcome, keeping the question and the time it was sent; once it has its
 outcome it is never changed.
 
@@ -20,6 +22,9 @@ from pa_core.atomic import write_atomically
 from pa_core.librarian.research_log import Lookup, Outcome, ResearchLogError, lookup_id
 from pa_core.librarian.wiki import LOOKUP_ID
 
+LAST_ID = "last-id"
+"""The file beside the records that holds the last id the log gave, `W<number>`."""
+
 
 class FilesystemResearchLog:
     """The research log as files under `root`, which needn't exist until the first write."""
@@ -32,9 +37,10 @@ class FilesystemResearchLog:
         return tuple(sorted(map(_read, self._files()), key=lambda lookup: lookup.number))
 
     def next_id(self) -> str:
-        """The id the next new record takes."""
+        """The id the next new record takes: one past the last given, whether or not its
+        record is still here."""
         numbers = [int(path.stem[1:]) for path in self._files()]
-        return lookup_id(max(numbers, default=0) + 1)
+        return lookup_id(max([*numbers, self._last_given()], default=0) + 1)
 
     def write(self, lookup: Lookup) -> None:
         """Writes `lookup`: a new record, with the log's next id, or a sent one's outcome.
@@ -44,7 +50,8 @@ class FilesystemResearchLog:
         """
         lookup = Lookup.model_validate(lookup.model_dump())
         path = self.root / f"{lookup.id}.json"
-        if path.exists():
+        new = not path.exists()
+        if not new:
             stored = _read(path)
             if stored.outcome is not Outcome.SENT:
                 raise ResearchLogError(
@@ -63,7 +70,20 @@ class FilesystemResearchLog:
             )
         # Real content: the owner's alone, as the data root's diagnoses are.
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if new:
+            # Before the record, so no record stands whose id the log might give again.
+            write_atomically(self.root / LAST_ID, f"{lookup.id}\n".encode(), mode=0o600)
         write_atomically(path, (lookup.model_dump_json(indent=2) + "\n").encode(), mode=0o600)
+
+    def _last_given(self) -> int:
+        """The number of the last id the log gave; 0 before the first."""
+        path = self.root / LAST_ID
+        if not path.is_file():
+            return 0
+        given = path.read_text(encoding="ascii", errors="replace").strip()
+        if not LOOKUP_ID.fullmatch(given):
+            raise ResearchLogError(f"the research log's {LAST_ID} holds no id")
+        return int(given[1:])
 
     def _files(self) -> list[Path]:
         if not self.root.is_dir():

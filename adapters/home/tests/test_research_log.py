@@ -118,6 +118,19 @@ def test_a_new_record_takes_the_next_id_and_no_other(log: FilesystemResearchLog)
     assert [record.id for record in log.records()] == ["W1"]
 
 
+def test_an_id_is_never_given_again_once_its_record_is_gone(log: FilesystemResearchLog):
+    # A fact line may still cite W2: given again, it would name another retrieval.
+    log.write(answered(log))
+    log.write(answered(log))
+    (log.root / "W2.json").unlink()
+
+    assert log.next_id() == "W3"
+    with pytest.raises(ResearchLogError, match="W3"):
+        log.write(answered(log).model_copy(update={"id": "W2"}))
+    log.write(answered(log))
+    assert [record.id for record in log.records()] == ["W1", "W3"]
+
+
 @pytest.mark.parametrize(
     "fields",
     [
@@ -137,7 +150,7 @@ def test_a_record_is_kept_as_a_file_of_its_own(log: FilesystemResearchLog):
     log.write(answered(log))
     log.write(answered(log))
 
-    assert sorted(path.name for path in log.root.iterdir()) == ["W1.json", "W2.json"]
+    assert sorted(path.name for path in log.root.iterdir()) == ["W1.json", "W2.json", "last-id"]
 
 
 def test_the_log_is_the_owners_alone(log: FilesystemResearchLog):
@@ -146,6 +159,7 @@ def test_the_log_is_the_owners_alone(log: FilesystemResearchLog):
 
     assert stat.S_IMODE(log.root.stat().st_mode) == 0o700
     assert stat.S_IMODE((log.root / "W1.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE((log.root / "last-id").stat().st_mode) == 0o600
 
 
 def test_a_damaged_record_fails_the_read(log: FilesystemResearchLog):
@@ -154,3 +168,11 @@ def test_a_damaged_record_fails_the_read(log: FilesystemResearchLog):
 
     with pytest.raises(ResearchLogError, match=r"W1\.json"):
         log.records()
+
+
+def test_a_damaged_last_id_fails_the_next_id(log: FilesystemResearchLog):
+    log.write(answered(log))
+    (log.root / "last-id").write_text("seven\n")
+
+    with pytest.raises(ResearchLogError, match="last-id"):
+        log.next_id()
