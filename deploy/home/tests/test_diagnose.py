@@ -1217,7 +1217,7 @@ def test_it_refuses_to_start_while_the_status_says_the_nightly_job_runs(
     assert diagnoses(tmp_path) == []
 
 
-@pytest.mark.parametrize("since", [None, timedelta(hours=5)], ids=["ended", "cut-short"])
+@pytest.mark.parametrize("since", [None, timedelta(hours=6)], ids=["ended", "cut-short"])
 def test_a_nightly_job_that_ended_or_was_cut_short_doesnt_stop_a_diagnosis(
     tmp_path: Path, calls: Path, cut: Path, referral: Path, since: timedelta | None
 ):

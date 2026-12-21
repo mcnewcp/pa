@@ -222,7 +222,7 @@ the day, and the question isn't sent again as it stands:
 ```
 
 A session never writes or removes ` · no answer`: it may reword the question, which asks it
-anew, or remove its line.
+anew, or remove its line. Lint warns of a marked line, and dreaming judges it.
 
 `[needs lookup: ` stands at the start of a question line and nowhere else in the wiki: never
 inside another line, and never in a day log.
@@ -243,6 +243,9 @@ question's line, from the research log, where it keeps every lookup:
 - Lint holds every fact line to the research log: its lookup is there, with that answer and
   that date. A fact line is never written or reworded by a session: one may be removed, or
   carried line for line in a merge, and nothing else.
+- A fact is asked again by a question line on the line under it, asking its lookup's question
+  in the same words, asked that day. Its next answer replaces the fact line; when the lookup
+  finds nothing, the question line is marked and the fact stays.
 
 ```
 - Summit Roofing is a residential roofing contractor based in Franklin, Tennessee · retrieved 2027-03-28 [web:W12]
@@ -402,6 +405,7 @@ expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root, in th
 | a slug's timeline (file names are the days) | `\[\[<slug>(\|[^]]*)?\]\]` | `days/` |
 | every line resting on an episode | `\[ep:<episode_id>\]` | everywhere |
 | every lookup the wiki is waiting on | `^- \[needs lookup: ` | `people/ orgs/ topics/` |
+| every question that got no answer | `^- \[needs lookup: .* · no answer ` | `people/ orgs/ topics/` |
 | every external fact, and the lookup it came from | `· retrieved [0-9-]{10} \[web:W[0-9]+\]$` | `people/ orgs/ topics/` |
 
 Start from `index.md` to see every page and its summary: under each type, the active pages

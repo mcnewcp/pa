@@ -470,6 +470,15 @@ that no candidate names stays as it is, even when you notice something wrong wit
 is thrown away if you change a page that no applied outcome names. Two things take you to a
 page its candidate doesn't name: a retirement's fold, and a `note-tasks` candidate's loops.
 
+You may ask, ask again, or reword a lookup's question as consolidation's Lookups says, and
+only on a page of a candidate you settle, named in that candidate's applied outcome: the run
+is thrown away if a question line is new on any other page. A line a merge or a retirement's
+fold carries unchanged is no new question. Asking is bounded here too: the prompt says how
+many new questions you may ask in this run, and a question reworded in other words, or asked
+again under its fact, is a new one. Past the room, lint names the cap: drop questions in the
+same run until you are within it. A question marked `no answer` isn't waiting, and takes no
+room.
+
 Dreaming is complete when every candidate has one outcome, every page you changed is named by
 an applied outcome, every proposal you added is named by a proposed outcome, and no day log
 changed.
@@ -593,8 +602,40 @@ changed.
   consolidation's step 3.
   Create its page as consolidation's step 3 does, checking first that it isn't already a
   page under another name, and name the page you created or changed.
-- **`needs-lookup`**: a lookup the wiki is waiting on. The host offers none for now; if one
-  is offered, dismiss it: you never write a public detail from your own knowledge.
+- **`fact-recheck`**: an external fact that may need checking again, at `line` in its page's
+  `## External facts`. Its `question` is the question its lookup was sent as. The `message`
+  says why: it is a week old and a loop on its page is due within two weeks, or a day log
+  within two weeks links its page; or it is half a year old. Read the page, and the loops and
+  day-log lines the message points to.
+  - When a date coming up depends on what the fact says (when the race starts, where the
+    recital is, the deadline a loop's estimate rests on), ask again: on the line under the
+    fact line, add a question line asking the candidate's `question` in exactly those words,
+    asked today, citing the episodes that make the date matter:
+    `- [needs lookup: <question>] · asked <today> [ep:<id>]`. Leave the fact line exactly as
+    it is: the host replaces it only with a new answer, and keeps it when the new lookup
+    finds nothing. Report the candidate applied, naming the page. The host resumes you over
+    an applied re-check whose question isn't under its fact in the same words, asked today.
+  - When nothing coming up depends on it (what an organization is, where a business is
+    based), dismiss it: the web isn't asked the same thing every week.
+  - For a fact half a year old: remove its line when the page no longer needs it, or ask
+    again as above when the page still needs it and it may have changed; report either
+    applied. Otherwise keep it, and dismiss the candidate.
+  - Never write, reword, or redate the fact line itself, and never carry what it says into
+    Current state, Notes, or the summary (see Evidence).
+- **`needs-lookup`**: a question that got no answer: the host marked its line `· no answer`
+  with the day its lookup found nothing, and it isn't sent again as it stands. Its `question`
+  is the line's question, at `line` on its page.
+  - When an episode now answers it, remove its line and write the answer where it belongs on
+    the page, citing that episode, as any line is written.
+  - When the page still needs the detail and the question can be asked better (more plainly,
+    naming the thing itself, its place, and its date, as consolidation's Lookups says), reword
+    it: replace the line with a new question line, asked today, citing the episodes that
+    raise it. It is a new question, and takes the room.
+  - Otherwise remove its line: the page no longer needs it, or no public question would find
+    it. When the section's last line goes, remove its heading too.
+  - Report each of these applied, naming the page. Never ask it again in the same words, and
+    never write or remove `· no answer`: the host resumes you over an applied candidate whose
+    question still stands as it was. Dismiss it only to leave the line as it is for now.
 - **`unengaged`**: a person's or an organization's page that no episode of the owner's links:
   the owner never wrote to them, noted them, or met them. That is a flag, not a verdict. Read
   the page, the day-log lines that link its slug, and the episodes they cite, and judge

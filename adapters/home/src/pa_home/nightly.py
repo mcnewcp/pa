@@ -5,18 +5,24 @@
 2. the librarian run, over everything captured since its cursor;
 3. a dreaming run, the librarian's review of the whole wiki, on the nights it is due
    (`pa_home.librarian.dreaming_due`): weekly unless configured otherwise;
-4. the backup, which then holds the night's wiki.
+4. the research step (`pa_home.research`), which sends the questions waiting on the wiki's
+   pages as committed to the research worker, up to the night's cap, and records the answers:
+   whatever the librarian run did, and on every night the cap is above 0 (at 0 it sends
+   nothing and records nothing, but the status says lookups are off);
+5. the backup, which then holds the night's wiki and research log.
 
 When a wiki view is named, the wiki is published into it (`pa_home.view`) at the end of the
-capture cycle, as every cycle does, again after the librarian step, and again after the dreaming
-step on a night that has one, so the view is never more than a run behind.
+capture cycle, as every cycle does, again after the librarian step, again after the dreaming
+step on a night that has one, and again after the research step, so the view is never more
+than a run behind.
 
 It records first when the assistant's own Claude login ends, as nightly.sh found it in the
 assistant's VM, so the owner hears in time to log in again. The status says the job is
 running, from its start until it ends, so neither `pa status` nor
 the assistant calls a source stale while the job holds the capture cycles back. Each step
 records its outcome in the status, and a step that fails doesn't stop the next: the
-backup runs whatever the librarian did, and a publish that fails stops nothing. There are two
+backup runs whatever the librarian did, a research step that fails (a search outage, the
+worker's VM down) costs no backup, and a publish that fails stops nothing. There are two
 exceptions. One closes the gap the lock is for: when the cycle's ingest failed, its payloads
 wait in the inbox with their capture times, and a run now would move its cursor past them, so
 the run is held back (and recorded as failed) until a cycle has landed them. The other is
@@ -34,15 +40,22 @@ from zoneinfo import ZoneInfo
 
 from pa_core.envelope import Source
 from pa_core.librarian.dreaming import DreamingOutcome
+from pa_core.librarian.research import ResearchOutcome
 from pa_core.librarian.run import RunOutcome
 from pa_core.owner import Owner
 from pa_core.status import AssistantLogin, NightlyStatus, read_status, write_status
-from pa_home import librarian
+from pa_home import librarian, research
 from pa_home.agent import wall_clock
 from pa_home.backup import back_up, backup_failure_reason
 from pa_home.capture import CycleOutcome, failure_reason, run_capture_cycle
 from pa_home.collectors import Collector
-from pa_home.config import ConfigError, DataRoot, ViewConfig, load_librarian_config
+from pa_home.config import (
+    ConfigError,
+    DataRoot,
+    ViewConfig,
+    load_librarian_config,
+    load_research_config,
+)
 from pa_home.lock import LockHeld, data_root_lock
 from pa_home.view import PublishOutcome, publish_view
 
@@ -77,6 +90,12 @@ class NightlyOutcome:
     view_after_dreaming: PublishOutcome | None = None
     """What publishing it after the dreaming step did; None on a night without a dreaming run,
     and when no view is named."""
+    research: ResearchOutcome | None = None
+    """What the night's research step did. None when it failed. A lookup that failed is a
+    count of the step's, tried again the next night, and fails no step."""
+    research_failure: str | None = None
+    view_after_research: PublishOutcome | None = None
+    """What publishing it after the research step did; None when no view is named."""
     snapshot: str | None = None
     """The backup's snapshot id."""
     backup_failure: str | None = None
@@ -88,9 +107,14 @@ class NightlyOutcome:
             or self.capture_failure is not None
             or self.librarian_failure is not None
             or self.dreaming_failure is not None
+            or self.research_failure is not None
             or any(
                 publish is not None and publish.failure is not None
-                for publish in (self.view_after_librarian, self.view_after_dreaming)
+                for publish in (
+                    self.view_after_librarian,
+                    self.view_after_dreaming,
+                    self.view_after_research,
+                )
             )
             or self.backup_failure is not None
         )
@@ -107,10 +131,11 @@ def nightly_job(
     environ: Mapping[str, str] = os.environ,
     now: Callable[[], datetime] = wall_clock,
 ) -> NightlyOutcome:
-    """Run the night's capture cycle, librarian run, dreaming run (when it is due), and backup
-    under the data root's lock, or skip them all if another job holds it, publishing the wiki
-    into `view`, when there is one, as each step changes it. The librarian, with how often it
-    dreams, and the backup are configured from `environ`."""
+    """Run the night's capture cycle, librarian run, dreaming run (when it is due), research
+    step, and backup under the data root's lock, or skip them all if another job holds it,
+    publishing the wiki into `view`, when there is one, as each step changes it. The librarian,
+    with how often it dreams, the research step, and the backup are configured from
+    `environ`."""
     try:
         with data_root_lock(data_root):
             _mark_running(data_root, now(), now)
@@ -193,6 +218,30 @@ def _night(
             outcome.dreaming_failure = librarian.run_failure_reason(error)
         if outcome.dreaming is not None or outcome.dreaming_failure is not None:
             outcome.view_after_dreaming = _publish(data_root, view, time_zone, now)
+
+    # The step reads the wiki as committed, so it runs whatever the librarian run did. Its own
+    # configuration and the librarian's, for lint's thresholds, are read here: a run held back
+    # never read the librarian's.
+    try:
+        try:
+            librarian_config = load_librarian_config(environ)
+            research_config = load_research_config(environ)
+        except ConfigError as error:
+            outcome.research_failure = str(error)
+            research.record_step_not_made(data_root, str(error), now=now)
+        else:
+            outcome.research = research.run(
+                data_root,
+                owner=owner,
+                time_zone=time_zone,
+                librarian=librarian_config,
+                config=research_config,
+                now=now,
+            )
+    except Exception as error:
+        # research.run recorded it; a reason given already stands.
+        outcome.research_failure = outcome.research_failure or research.failure_reason(error)
+    outcome.view_after_research = _publish(data_root, view, time_zone, now)
 
     try:
         outcome.snapshot = back_up(data_root, environ=environ, now=now)

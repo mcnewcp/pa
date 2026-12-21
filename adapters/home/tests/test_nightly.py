@@ -2,12 +2,14 @@
 and vault, with the librarian's stand-in `claude` (conftest.py) and a stand-in `restic`.
 
 The nightly job holds the data root's lock throughout: a capture cycle with reconciliation, then
-the librarian run, then the backup. Tests assert on what it leaves behind: L0, what the
-librarian's sessions were offered, the wiki, what the backup was asked to snapshot, and the
-status file.
+the librarian run, a dreaming run when one is due, the research step, then the backup. Tests
+assert on what it leaves behind: L0, what the librarian's and the research worker's sessions
+were offered, the wiki, the research log, what the backup was asked to snapshot, and the status
+file.
 """
 
 import json
+import re
 import shlex
 import stat
 import subprocess
@@ -34,14 +36,16 @@ CHICAGO = ZoneInfo("America/Chicago")
 OWNER = Owner(name="Argus McNevans", email_addresses=("argus@example.com",))
 CADENCES = {Source.OBSIDIAN: timedelta(minutes=15)}
 
-# Records what it was asked to back up, and the wiki's last commit as it found it, then reports
-# a snapshot as `restic backup --json` does.
+# Records what it was asked to back up, the wiki's last commit and the research log's files as it
+# found them, then reports a snapshot as `restic backup --json` does.
 STAND_IN_RESTIC = """\
 import json, os, subprocess, sys
 head = subprocess.run(["git", "--git-dir=wiki.git", "rev-parse", "HEAD"],
                       capture_output=True, text=True).stdout.strip()
+log_files = sorted(os.listdir("research-log")) if os.path.isdir("research-log") else None
 with open(os.environ["RESTIC_LOG"], "a") as log:
-    log.write(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd(), "wiki_head": head}) + "\\n")
+    log.write(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd(), "wiki_head": head,
+                          "research_log": log_files}) + "\\n")
 print(json.dumps({"message_type": "summary", "snapshot_id": "5d3f0a9b" + "0" * 56}))
 """
 
@@ -54,8 +58,18 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in_claude: 
     monkeypatch.setenv("PA_OWNER_EMAILS", "argus@example.com")
     monkeypatch.setenv("PA_TIME_ZONE", "America/Chicago")
     monkeypatch.setenv("PA_LIBRARIAN_COMMAND", str(stand_in_claude))
+    # The research worker's sessions are the stand-in's too (nightly.sh gives the sandbox).
+    monkeypatch.setenv("PA_RESEARCH_COMMAND", str(stand_in_claude))
     for var in (
         "PA_LIBRARIAN_SANDBOX",
+        "PA_RESEARCH_SANDBOX",
+        "PA_RESEARCH_QUESTIONS_PER_NIGHT",
+        "PA_RESEARCH_MODEL",
+        "PA_RESEARCH_EFFORT",
+        "PA_RESEARCH_MAX_TURNS",
+        "PA_RESEARCH_TIMEOUT_SECONDS",
+        "PA_RESEARCH_REUSE_DAYS",
+        "PA_VAULT_VIEW",
         "PA_LIBRARIAN_DREAMING_INTERVAL_DAYS",
         "PA_GMAIL_TOKEN",
         "PA_ICLOUD_CALENDARS",
@@ -896,3 +910,349 @@ def test_the_nights_cycle_collects_a_check_off_and_its_librarian_run_is_offered_
     # The run took it, and the publish after the run kept the note on the page.
     assert recorded.check_offs.waiting == 0
     assert f"{item}\n    - pushed to the spring\n" in page.read_text()
+
+
+# The research step (#222): after the librarian run and dreaming, and before the backup, over
+# the wiki as committed, whenever the cap is above 0. Its worker's sessions are the stand-in's,
+# scripted by question (conftest.py); every question, answer and source here is fictional.
+
+ASKED = (datetime.now(CHICAGO).date() - timedelta(days=10)).isoformat()
+HOURS = "What are the opening hours of Lakeside Tile Supply in Duluth?"
+DELIVERY = "Does Lakeside Tile Supply in Duluth deliver to homes?"
+RETURNS = "What is the return policy of Lakeside Tile Supply in Duluth?"
+OPENS = "Lakeside Tile Supply opens at 8 a.m. on weekdays."
+FACT = "- Lakeside Tile Supply opens at 8 a.m. on weekdays · retrieved"
+"""How the hours' fact line starts on the kitchen's page."""
+SHOP = {"title": "Lakeside Tile Supply | Hours", "url": "https://tile.example.com/hours"}
+
+
+def asking_page(episode: str, *questions: str) -> str:
+    """The kitchen's page, asking the web `questions` in its External facts section."""
+    lines = "".join(f"- [needs lookup: {q}] · asked {ASKED} [ep:{episode}]\n" for q in questions)
+    return kitchen_page(episode) + "\n## External facts\n" + lines
+
+
+@pytest.fixture
+def asking(data_root: Path, orphan: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The `orphan` fixture's wiki, whose kitchen page has since been committed asking three
+    questions, with dreaming off. Returns the id of the episode the page cites."""
+    monkeypatch.setenv(INTERVAL, "0")
+    repository = GitWikiRepository.open(data_root / "wiki", data_root / "wiki.git")
+    page = asking_page(orphan, HOURS, DELIVERY, RETURNS)
+    (data_root / "wiki" / "topics" / "kitchen.md").write_text(page)
+    repository.commit(repository.commits()[0].message)
+    return orphan
+
+
+def answering(tmp_path: Path) -> dict:
+    """The worker's sessions: the hours are found, the delivery has no answer, and the
+    returns' session fails."""
+    found = {"found": True, "answer": OPENS, "sources": [SHOP]}
+    return {
+        HOURS: {
+            "searches": [{"query": "Lakeside Tile Supply hours", "links": [SHOP]}],
+            "answer": found,
+        },
+        RETURNS: {"fail": "Something went wrong"},
+    }
+
+
+def script_research(tmp_path: Path, research: dict, **phases: list[dict]) -> None:
+    (tmp_path / "script.json").write_text(json.dumps({"research": research, **phases}))
+
+
+def research_log(data_root: Path) -> list[dict]:
+    log = data_root / "research-log"
+    files = sorted(log.glob("W*.json")) if log.is_dir() else []
+    return [json.loads(path.read_text()) for path in files]
+
+
+def kitchen(data_root: Path) -> str:
+    return subprocess.run(
+        ["git", f"--git-dir={data_root / 'wiki.git'}", "show", "HEAD:topics/kitchen.md"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+CONTENT = (HOURS, DELIVERY, RETURNS, OPENS, "Lakeside", "tile.example.com", "Something went")
+"""What no status, and nothing `pa status` or the night prints, may hold."""
+
+
+def test_the_research_step_runs_after_dreaming_and_the_backup_holds_its_log_and_commit(
+    data_root: Path, vault: Path, tmp_path: Path, asking: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.delenv(INTERVAL)
+    script_research(tmp_path, answering(tmp_path), dreaming=DISMISSING)
+
+    outcome = night(data_root, vault, FIRST_NIGHT)
+
+    assert outcome.research is not None and outcome.research_failure is None
+    phases = [session["phase"] for session in all_sessions(tmp_path)]
+    assert phases[-4:] == ["dreaming", "research", "research", "research"]
+    assert head_message(data_root).startswith("research step:")
+    # The backup came after: it holds the night's recording, and its log of three lookups.
+    [backup] = backups(tmp_path)[-1:]
+    assert backup["wiki_head"] == wiki_head(data_root)
+    assert "research-log" in backup["args"]
+    assert backup["research_log"] == ["W1.json", "W2.json", "W3.json", "last-id"]
+    recorded = status(data_root)
+    assert recorded.research.last_run is not None
+    assert recorded.wiki.last_dreaming is not None and recorded.backup.last_success is not None
+    assert recorded.wiki.last_dreaming.at <= recorded.research.last_run.at
+    assert recorded.research.last_run.at <= recorded.backup.last_success
+
+
+def test_after_a_night_that_sent_three_questions_the_status_counts_how_each_went(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    capsys: pytest.CaptureFixture[str],
+):
+    script_research(tmp_path, answering(tmp_path))
+    capsys.readouterr()
+
+    # A lookup that failed is the night's count, tried again the next night: no step failed.
+    assert main(["nightly"]) == 0
+
+    recorded = status(data_root)
+    run = recorded.research.last_run
+    assert run is not None and run.succeeded and run.reason is None
+    assert (run.questions_per_night, run.sent, run.sessions) == (5, 3, 3)
+    assert (run.answered, run.no_answer, run.failed) == (1, 1, 1)
+    assert (run.waiting, run.refused, run.from_log, run.facts) == (0, 0, 0, 1)
+    # The answered and the no-answer sessions each reported a search at list price; the failed
+    # one reported nothing.
+    assert run.cost_usd == pytest.approx(0.0252)
+    # The returns are still asked; the hours are a fact, and the delivery is marked.
+    assert recorded.wiki.questions_waiting == 1
+    assert recorded.research.last_failure is None
+    output = capsys.readouterr()
+    assert "nightly: research: sent 3 questions (1 answered, 1 no answer, 1 failed)" in output.out
+
+    assert main(["status"]) == 0
+
+    shown = capsys.readouterr().out
+    [line] = [line for line in shown.splitlines() if line.startswith("research:")]
+    assert "succeeded, sent 3 questions (1 answered, 1 no answer, 1 failed) in 3 sessions" in line
+    assert "0 waiting past the cap" in line and "1 fact lines recorded" in line
+    assert "cost $0.0252" in line
+    assert "lookups: up to 5 questions a night; 1 questions waiting" in shown
+    printed = output.out + output.err + shown + (data_root / "status/status.json").read_text()
+    for value in CONTENT:
+        assert value not in printed, value
+
+
+def test_with_the_cap_at_zero_the_night_sends_nothing_and_the_status_says_lookups_are_off(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    monkeypatch.setenv("PA_RESEARCH_QUESTIONS_PER_NIGHT", "0")
+    script_research(tmp_path, answering(tmp_path))
+    committed = wiki_head(data_root)
+
+    assert main(["nightly"]) == 0
+
+    assert sessions(tmp_path, "research") == [] and research_log(data_root) == []
+    assert wiki_head(data_root) == committed
+    recorded = status(data_root)
+    run = recorded.research.last_run
+    assert run is not None and run.succeeded and run.questions_per_night == 0
+    assert recorded.wiki.questions_waiting == 3
+    capsys.readouterr()
+
+    assert main(["status"]) == 0
+
+    shown = capsys.readouterr().out
+    assert "lookups: off (PA_RESEARCH_QUESTIONS_PER_NIGHT is 0); 3 questions waiting" in shown
+    for value in CONTENT:
+        assert value not in shown, value
+
+
+def test_a_night_whose_librarian_run_failed_still_runs_the_research_step_over_the_wiki(
+    data_root: Path, vault: Path, tmp_path: Path, asking: str
+):
+    write_note(vault, "2020-01-02", "## Errands\nPicked up the bikes.\n")
+    script_research(tmp_path, answering(tmp_path), observation=[{"fail": "API Error: overloaded"}])
+
+    outcome = night(data_root, vault, FIRST_NIGHT)
+
+    assert outcome.librarian_failure is not None
+    assert outcome.research is not None and outcome.research_failure is None
+    assert {session["question"] for session in sessions(tmp_path, "research")} == {
+        HOURS,
+        DELIVERY,
+        RETURNS,
+    }
+    assert FACT in kitchen(data_root)
+    assert outcome.snapshot is not None
+
+
+def test_a_night_whose_librarian_run_was_held_back_still_runs_the_research_step(
+    data_root: Path, vault: Path, tmp_path: Path, asking: str
+):
+    script_research(tmp_path, answering(tmp_path))
+    catalog = data_root / "catalog" / "catalog.sqlite"
+    catalog.unlink()
+    catalog.mkdir()  # so the catalog can't open, and the night's cycle fails to ingest
+
+    outcome = night(data_root, vault, FIRST_NIGHT)
+
+    assert outcome.librarian_failure == HELD_BACK
+    assert outcome.research is not None and len(outcome.research.lookups) == 3
+    assert outcome.snapshot is not None
+
+
+FAILING_SANDBOX = """\
+import sys
+sys.exit(1 if sys.argv[1] == "start" else 0)
+"""
+"""A research worker's sandbox whose VM never starts: a search outage, as the night sees it."""
+
+
+def test_a_research_step_that_fails_is_recorded_with_a_reason_and_the_backup_still_runs(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    sandbox = tmp_path / "research-sandbox"
+    sandbox.write_text(f"#!{sys.executable}\n{FAILING_SANDBOX}")
+    sandbox.chmod(sandbox.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.delenv("PA_RESEARCH_COMMAND")
+    monkeypatch.setenv("PA_RESEARCH_SANDBOX", str(sandbox))
+    script_research(tmp_path, answering(tmp_path))
+    committed = wiki_head(data_root)
+    capsys.readouterr()
+
+    assert main(["nightly"]) == 1
+
+    reason = "the research worker's sandbox could not be set up or taken down"
+    recorded = status(data_root)
+    run = recorded.research.last_run
+    assert run is not None and not run.succeeded and run.reason == reason
+    assert (run.sent, run.answered, run.sessions) == (None, None, 0)
+    failure = recorded.research.last_failure
+    assert failure is not None and failure.reason == reason and failure.at == run.at
+    # Nothing left, and the log says so; the wiki is as committed, and the backup ran.
+    assert research_log(data_root) == [] and sessions(tmp_path, "research") == []
+    assert backups(tmp_path)[-1]["wiki_head"] == wiki_head(data_root) == committed
+    assert recorded.backup.last_success is not None
+    assert recorded.wiki.questions_waiting == 3
+    output = capsys.readouterr()
+    assert f"pa: nightly: research: {reason}" in output.err
+    assert "nightly: backup: took snapshot 5d3f0a9b" in output.out
+
+    assert main(["status"]) == 0
+
+    shown = capsys.readouterr().out
+    assert f"research: last run {_moment_of(run.at)} failed ({reason})" in shown
+    printed = output.out + output.err + shown + (data_root / "status/status.json").read_text()
+    for value in CONTENT:
+        assert value not in printed, value
+
+
+def _moment_of(at: datetime) -> str:
+    """`at` as `pa status` shows a time: in the owner's time zone, to the minute."""
+    from pa_home.cli import _moment
+
+    return _moment(at, CHICAGO)
+
+
+def test_a_research_step_without_its_configuration_is_recorded_and_the_backup_still_runs(
+    data_root: Path, vault: Path, tmp_path: Path, asking: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("PA_RESEARCH_TIMEOUT_SECONDS", "soon")
+
+    outcome = night(data_root, vault, FIRST_NIGHT)
+
+    assert outcome.research is None and outcome.research_failure is not None
+    assert "PA_RESEARCH_TIMEOUT_SECONDS" in outcome.research_failure
+    run = status(data_root).research.last_run
+    assert run is not None and not run.succeeded and run.reason == outcome.research_failure
+    assert run.questions_per_night is None
+    assert outcome.snapshot is not None
+
+
+def test_the_view_is_published_after_the_research_step_with_the_new_fact_line(
+    data_root: Path, vault: Path, tmp_path: Path, asking: str, monkeypatch: pytest.MonkeyPatch
+):
+    view = name_view(vault, monkeypatch)
+    script_research(tmp_path, answering(tmp_path))
+
+    outcome = night(data_root, vault, FIRST_NIGHT, view=view)
+
+    assert outcome.view_after_research is not None
+    assert outcome.view_after_research.failure is None
+    published = files_in(view)["topics/kitchen.md"]
+    assert FACT in published
+    assert published == kitchen(data_root)
+    assert status(data_root).view.last_published == FIRST_NIGHT
+
+
+def test_pa_research_run_records_the_step_and_publishes_the_view(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    view = name_view(vault, monkeypatch)
+    script_research(tmp_path, answering(tmp_path))
+    capsys.readouterr()
+
+    assert main(["research", "run"]) == 0
+
+    assert FACT in files_in(view)["topics/kitchen.md"]
+    recorded = status(data_root)
+    run = recorded.research.last_run
+    assert run is not None and (run.answered, run.no_answer, run.failed) == (1, 1, 1)
+    assert recorded.view.last_published is not None
+    out = capsys.readouterr().out
+    assert "research run: view: wrote" in out
+    for value in CONTENT:
+        assert value not in out, value
+
+
+def test_pa_status_reads_a_status_written_before_the_research_step(
+    data_root: Path, capsys: pytest.CaptureFixture[str]
+):
+    path = data_root / "status" / "status.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "updated_at": "2026-10-20T09:00:00Z",
+                "wiki": {"current_through": "2026-10-20T08:00:00Z", "open_proposals": 2},
+                "backup": {"last_success": "2026-10-20T09:00:00Z"},
+                "nightly": {"running_since": None},
+            }
+        )
+    )
+
+    assert main(["status"]) == 0
+
+    shown = capsys.readouterr().out
+    assert "research: last run never; last failure none" in shown
+    assert "lookups: not counted yet" in shown
+
+
+def test_the_glossary_says_the_nightly_job_runs_the_research_step_before_the_backup():
+    glossary = (Path(__file__).parents[3] / "GLOSSARY.md").read_text()
+    entries = dict(re.findall(r"^\*\*(.+?)\*\*:\n(.+)$", glossary, re.M))
+
+    nightly = entries["Nightly job"]
+    assert "dreaming on the nights it is due, the research step, and the backup" in nightly
+    assert "whatever the librarian run did" in nightly
+    assert "a cap of 0 lookups are off" in nightly
+    assert "after dreaming, and after the research step" in nightly

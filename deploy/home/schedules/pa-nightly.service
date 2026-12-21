@@ -1,11 +1,12 @@
 # The nightly job (#98), started overnight by pa-nightly.timer: one process holding the data
 # root's lock throughout, which runs a capture cycle with calendar reconciliation, then the
-# librarian run (its sessions in the librarian's VM, through Incus), then the backup to the USB
+# librarian run (its sessions in the librarian's VM, through Incus), a dreaming run when one is
+# due, the research step (its sessions in the research worker's VM), then the backup to the USB
 # SSD, each recorded in the status; a step that fails doesn't stop the next. It skips if another
 # run holds the lock. nightly.sh gives it the instance's configuration. install-schedules.sh
 # renders the @…@ names from lib.sh.
 [Unit]
-Description=PA: the nightly job (capture with reconciliation, the librarian run, the backup)
+Description=PA: the nightly job (capture with reconciliation, the librarian run, dreaming, the research step, the backup)
 # The backup drive is wanted, never required: without it the job still runs, and the status
 # records the backup that found no repository.
 Wants=network-online.target @BACKUP_MOUNT_UNIT@
@@ -17,15 +18,16 @@ After=network-online.target incus.service @BACKUP_MOUNT_UNIT@ pa-capture.service
 Type=oneshot
 User=@USER@
 ExecStart=@DEPLOY@/nightly.sh
-# It writes what the capture cycle writes, the wiki and its git directory, the backup repository
-# and restic's cache, and /tmp: the run renders the librarian project there and Incus shares it
-# into the VM, so /tmp is the host's (no PrivateTmp). It reads the credentials, the vault copy
-# and the code without being able to write them. What's missing stays read-only, and the step
-# that needs it records the failure.
+# It writes what the capture cycle writes, the wiki and its git directory, the research log,
+# where a failed run keeps its whole error, the backup repository and restic's cache, and /tmp:
+# the run renders the librarian's and the research worker's projects there and Incus shares
+# them into the VMs, so /tmp is the host's (no PrivateTmp). It reads the credentials, the vault
+# copy and the code without being able to write them. What's missing stays read-only, and the
+# step that needs it records the failure.
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=-@DATA@/inbox -@DATA@/l0 -@DATA@/catalog -@DATA@/state -@DATA@/status -@DATA@/pa.lock
-ReadWritePaths=-@DATA@/wiki -@DATA@/wiki.git
+ReadWritePaths=-@DATA@/wiki -@DATA@/wiki.git -@DATA@/research-log -@DATA@/run-errors
 ReadWritePaths=-@BACKUP_REPOSITORY@ -@RESTIC_CACHE@
 ReadWritePaths=/tmp
 # The fence (#193): of the vault copy it writes the view's folder alone, and only once vault.env

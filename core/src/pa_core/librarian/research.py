@@ -13,9 +13,11 @@ it. What to send and what recording does are the Lookups module's rules
    third night. Hold each other question to the question's form again, and pick the ones to
    send tonight, asked earliest first, up to the night's cap (`lookups.questions_to_send`). A
    cap of 0 sends nothing and records nothing.
-3. Send each in a fresh worker session (`worker.ResearchWorker`), told the question and the
-   day and nothing else. Its record goes into the research log as sent before the session
-   starts, and with its outcome after it (`lookups.judged`): whether an answer was found is
+3. Make the worker ready (`worker.ResearchWorker.ready`), when there is a question to send,
+   and send each in a fresh worker session, told the question and the day and nothing else.
+   A worker that can't be made ready fails the step before any record is written. A
+   question's record goes into the research log as sent before its session starts, and with
+   its outcome after it (`lookups.judged`): whether an answer was found is
    the host's to say, never the worker's. An outcome the log can't take is written as a
    failure instead, so no record the step goes on from stands as sent. An answer out of form
    is asked for once more, in a session and a record of its own (`lookups.asks_again`); a
@@ -41,7 +43,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 
@@ -49,6 +51,7 @@ from pa_core.l0 import L0Store
 from pa_core.librarian.lint import Thresholds, lint
 from pa_core.librarian.lookups import (
     REUSE_DAYS,
+    NoAnswer,
     Recording,
     Settled,
     asked_questions,
@@ -107,11 +110,23 @@ class ResearchOutcome:
     window, or a lookup on its third failed night, as of the step's start."""
     commit: str | None = None
     """The recording commit, or None when nothing on a page changed."""
+    questions: Mapping[str, Outcome] = field(default_factory=dict)
+    """Each question sent, once however many sessions asked it, in the order sent, with where
+    the night left it: answered, no answer (the worker found none, or the lookup failed on its
+    third night and its lines are marked), or failed (sent again the next night). Real
+    content: what a command prints of them is their `question_counts`."""
 
     @property
     def counts(self) -> dict[str, int]:
         """How many of the lookups sent came to each outcome, every outcome named."""
         counted = Counter(str(lookup.outcome) for lookup in self.lookups)
+        return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
+
+    @property
+    def question_counts(self) -> dict[str, int]:
+        """How many of the questions sent the night left at each outcome, every outcome
+        named."""
+        counted = Counter(self.questions.values())
         return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
 
 
@@ -150,6 +165,9 @@ def run_research(
             asked, cap, records=log.records(), now=now, reuse_days=reuse_days
         )
         lookups: list[Lookup] = []
+        if sending.send:
+            # Before the first record: a worker that can't take a question leaves none.
+            worker.ready()
         for question in sending.send:
             for _ in range(2):
                 sent = Lookup(
@@ -195,6 +213,8 @@ def run_research(
             carried = last_run_fields(repository)
             answered = [o for o in outcomes if isinstance(o, Lookup)]
             commit = repository.commit(recording_message(lookups, answered, recorded, carried, now))
+        by_question = {outcome.question: outcome for outcome in outcomes}
+        questions = {question: _night(by_question.get(question)) for question in sending.send}
     except LibrarianRunError as error:
         repository.discard()
         raise LibrarianRunError(
@@ -213,7 +233,15 @@ def run_research(
         dropped=recorded.dropped,
         from_log=len(sending.settled),
         commit=commit,
+        questions=questions,
     )
+
+
+def _night(settled: Settled | None) -> Outcome:
+    """Where the night left a question it sent, given what the log now settles for it."""
+    if settled is None:
+        return Outcome.FAILED
+    return Outcome.NO_ANSWER if isinstance(settled, NoAnswer) else Outcome.ANSWERED
 
 
 UNWRITTEN = "its outcome couldn't be written to the research log"

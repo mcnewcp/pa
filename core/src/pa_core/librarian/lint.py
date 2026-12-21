@@ -65,6 +65,8 @@ A warning doesn't fail the run; it's recorded with it, and handed to the next co
 - **Slugs without pages**: linked on enough days to reach the page threshold, and engaged
   (`engagement.py`), but with no page. A retired slug isn't one until the owner engages with
   it again (`retirement.py`).
+- **Questions that got no answer**: a question line the host marked ` · no answer`, which isn't
+  sent again as it stands. A question waiting to be sent is no warning.
 
 Each rule is a function over one of the wiki's files that yields findings; add a rule by
 writing one and listing it in `_RULES` (rules about the layout itself live in `_layout`). The
@@ -169,6 +171,9 @@ class Finding:
     wherever its line moves."""
     slug: str | None = None
     """For a slug without a page, the slug."""
+    question: str | None = None
+    """For a question that got no answer, its question: which lookup it is, of those its page
+    asks."""
 
     def __str__(self) -> str:
         where = self.path if self.line is None else f"{self.path}:{self.line}"
@@ -212,6 +217,17 @@ page that turns out fine is dismissed, and held back until it changes."""
 QUIET_DAYS = 90
 """Unless configured otherwise, how long an active page may go unlinked before dreaming is
 offered it as quiet."""
+FACT_RECHECK_DAYS = 7
+"""Unless configured otherwise, how old an external fact is before a date near on its page has
+dreaming offered it for a check again: a week, so that a schedule that changed is caught
+before the day. The research step's reuse window can't undo it, whatever either is set to: a
+fact asked again is answered only by a lookup newer than the fact (`lookups.settled`)."""
+FACT_NEAR_DAYS = 14
+"""Unless configured otherwise, how near a date on an external fact's page must be, counting
+from today, for the fact to be checked again before it: two weeks."""
+FACT_OLD_DAYS = 180
+"""Unless configured otherwise, how old an external fact is before dreaming is offered it
+whatever its page holds: half a year."""
 
 
 @dataclass(frozen=True)
@@ -231,6 +247,14 @@ class Thresholds:
     quiet_days: int = QUIET_DAYS
     """The days since an observation last linked an active page's slug, counting none after
     `today`, at which the page is flagged as quiet. A candidate for dreaming too."""
+    fact_recheck_days: int = FACT_RECHECK_DAYS
+    """How old an external fact is, by the day it was retrieved, before a date within
+    `fact_near_days` on its page flags it for a check again. A candidate for dreaming too."""
+    fact_near_days: int = FACT_NEAR_DAYS
+    """How many days from `today` a loop on a fact's page may be due, or a day log linking
+    the page may be dated, for the date to be near."""
+    fact_old_days: int = FACT_OLD_DAYS
+    """How old an external fact is before it is flagged whatever its page holds."""
 
 
 def lint(
@@ -269,6 +293,7 @@ def lint(
         *_slugs_without_pages(
             tree, found, thresholds, engaged, still_retired(read_retired(tree), engaged)
         ),
+        *_unanswered(found),
     ]
     return LintReport(errors=tuple(errors), warnings=tuple(warnings), engaged_days=engaged)
 
@@ -680,6 +705,27 @@ def _asked_later(found: Iterable[Page], today: date) -> Iterator[Finding]:
                         "write the day it was asked, or today's",
                         number,
                     )
+
+
+def _unanswered(found: Iterable[Page]) -> Iterator[Finding]:
+    """A question line the host marked `no answer`: its lookup found nothing, or failed on its
+    last night, and it isn't sent again as it stands. A question waiting to be sent is no
+    warning."""
+    for page in found:
+        section = page.section(EXTERNAL_FACTS)
+        for number, line in section.lines if section else ():
+            question = parse_question(line)
+            if question is None or question.no_answer is None:
+                continue
+            yield Finding(
+                page.path,
+                f"a question that got no answer: asked {question.asked.isoformat()}, and marked "
+                f"no answer {question.no_answer.isoformat()}",
+                number,
+                kind=CandidateKind.NEEDS_LOOKUP,
+                pages=(page.path,),
+                question=question.question,
+            )
 
 
 def _question_lines(file: WikiFile) -> set[int]:

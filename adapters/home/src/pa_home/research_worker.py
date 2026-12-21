@@ -29,9 +29,10 @@ reaches the worker's VM, which holds the fence. With the worker's sandbox config
 (`ResearchConfig.sandbox`, research-sandbox.sh), a step wraps its sessions in it, as a librarian
 run is wrapped in the librarian's (`pa_home.librarian`):
 
-- `<sandbox> start <project>` is given the step's rendered project before its first session, and
-  only once there is a question to send: it makes the project the sessions' working directory
-  where they run (in the VM: read-only, and nothing else shared);
+- `<sandbox> start <project>` is given the step's rendered project when the step makes the
+  worker ready (`ClaudeResearchWorker.ready`), before its first question's record is written,
+  and only once there is a question to send: it makes the project the sessions' working
+  directory where they run (in the VM: read-only, and nothing else shared);
 - `<sandbox> kill` kills every session process in it, when a session runs out of time: killing
   the command that started a session there doesn't reach it, and it must be dead before the step
   sends the next question;
@@ -84,8 +85,9 @@ def worker_prompt(question: str, day: date) -> str:
 @contextmanager
 def research_worker(config: ResearchConfig) -> Iterator[ClaudeResearchWorker]:
     """The research worker for one step, run as `config` says: the worker's project rendered
-    into a temporary directory, and, with a sandbox, the sandbox started at the step's first
-    question and stopped after its last, whatever happened. Both are gone when it exits.
+    into a temporary directory, and, with a sandbox, the sandbox started when the step makes
+    the worker ready, before its first question, and stopped after its last, whatever
+    happened. Both are gone when it exits.
 
     When the step fails and the sandbox then fails to stop too, the step's error is the one
     raised, with the stop's failure added to it as a note."""
@@ -109,7 +111,8 @@ def research_worker(config: ResearchConfig) -> Iterator[ClaudeResearchWorker]:
 @dataclass
 class WorkerSandbox:
     """The worker's sandbox for one step (the module docstring says what each command does):
-    started once, on the first question; never stopped or killed unless a start was tried."""
+    started once, when the step makes the worker ready; never stopped or killed unless a start
+    was tried."""
 
     command: Sequence[str] | None
     """The sandbox's command, or None for no sandbox, when each of these does nothing."""
@@ -164,6 +167,12 @@ class ClaudeResearchWorker:
     sandbox, the sandbox gives the session its own (`WorkerSandbox`)."""
     sandbox: WorkerSandbox | None = None
 
+    def ready(self) -> None:
+        """Starts the sandbox, when there is one: a sandbox that fails to start raises
+        ResearchSandboxError before the step logs a question as sent."""
+        if self.sandbox is not None:
+            self.sandbox.start()
+
     def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
         config = self.config
         args = ["--model", config.model]
@@ -176,8 +185,6 @@ class ClaudeResearchWorker:
             "--json-schema",
             json.dumps(ANSWER_SCHEMA),
         ]
-        if self.sandbox is not None:
-            self.sandbox.start()
         try:
             session = run_print_stream(
                 self.command,

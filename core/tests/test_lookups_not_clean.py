@@ -22,6 +22,8 @@ from pa_core.librarian.lookups import (
     asks_again,
     recording,
     settled,
+    waiting_count,
+    waiting_questions,
 )
 from pa_core.librarian.lookups import (
     questions_to_send as to_send,
@@ -76,6 +78,16 @@ def test_a_question_marked_no_answer_isnt_sent_as_it_stands():
 
     assert sending.send == (POOL,)
     assert sending.waiting == ()
+
+
+def test_a_question_marked_no_answer_waits_neither_in_the_status_nor_for_the_cap():
+    """The status's count of questions waiting (#222) and the cap's (#225) leave out the same
+    lines, so the room a prompt states agrees with what `pa status` reports."""
+    marked = asked(no_answer=ASKED + timedelta(days=1))
+    lines = [marked, asked(POOL, POOL_PAGE)]
+
+    assert waiting_questions(lines) == [asked(POOL, POOL_PAGE)]
+    assert waiting_count(lines) == len(waiting_questions(lines)) == 1
 
 
 def test_an_answer_the_log_retrieved_within_the_window_is_used_without_sending():
@@ -311,3 +323,50 @@ def test_a_line_already_marked_no_answer_is_left_as_it_is(tmp_path: Path):
 
     assert recording(tree, [answer], [answer]).pages == {}
     assert [a.question.no_answer for a in asked_questions(tree)] == [ASKED]
+
+
+# A fact asked again (#225): dreaming adds its question's line under it, and only a newer
+# lookup answers it, whatever the reuse window.
+
+
+def test_a_fact_asked_again_is_sent_whatever_the_reuse_window(tmp_path: Path):
+    answer = record(1, ASKED, Outcome.ANSWERED)
+    tree = wiki(tmp_path, {RACE_PAGE: [fact_line(answer), question_line()]})
+    # A window longer than the week after which dreaming asks again.
+    tonight = night(ASKED + timedelta(days=7))
+
+    sending = to_send(asked_questions(tree), 5, records=[answer], now=tonight, reuse_days=30)
+
+    assert (sending.send, sending.settled) == ((RACE,), ())
+
+
+def test_a_fact_asked_again_takes_a_newer_lookups_answer_or_no_answer(tmp_path: Path):
+    answer = record(1, ASKED, Outcome.ANSWERED)
+    tree = wiki(tmp_path, {RACE_PAGE: [fact_line(answer), question_line()]})
+    day = ASKED + timedelta(days=7)
+    newer = record(2, day, Outcome.ANSWERED, answer="The Harvest 10K starts at 9 a.m.")
+    nothing = record(2, day, Outcome.NO_ANSWER)
+    failed = record(2, day, Outcome.FAILED)
+    asked_again = asked_questions(tree)
+
+    def settles(*records: Lookup) -> dict:
+        return settled(asked_again, records, night(day), reuse_days=30)
+
+    assert settles(answer, newer) == {RACE: newer}
+    assert settles(answer, nothing) == {RACE: NoAnswer(RACE, day)}
+    # A failed night leaves it waiting, for the next night, and the fact as it was.
+    assert settles(answer, failed) == {}
+
+
+def test_a_question_whose_page_holds_no_fact_of_it_is_answered_from_the_log_within_the_window(
+    tmp_path: Path,
+):
+    """The same question on a second page, asked after the first page's answer came back."""
+    answer = record(1, ASKED, Outcome.ANSWERED)
+    tree = wiki(tmp_path, {RACE_PAGE: [fact_line(answer)], POOL_PAGE: [question_line()]})
+
+    sending = to_send(
+        asked_questions(tree), 5, records=[answer], now=night(ASKED + timedelta(days=3))
+    )
+
+    assert (sending.send, sending.settled) == ((), (answer,))

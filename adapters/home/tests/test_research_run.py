@@ -38,6 +38,7 @@ from pa_core.librarian.session import LibrarianRunError
 from pa_core.librarian.wiki import parse_fact, parse_question
 from pa_core.librarian.worker import WorkerFailure, WorkerReply, WorkerSearch
 from pa_core.owner import Owner
+from pa_core.status import ResearchRun, read_status
 from pa_home import research as research_step
 from pa_home import research_project
 from pa_home.cli import main
@@ -732,6 +733,40 @@ def test_a_lookup_that_fails_on_three_nights_is_recorded_as_no_answer_on_the_thi
     assert len(sessions(data_root, "research")) == 3
 
 
+def last_step(data_root: Path) -> ResearchRun:
+    run = read_status(DataRoot(data_root).status).research.last_run
+    assert run is not None
+    return run
+
+
+def test_the_status_counts_a_question_asked_for_once_more_once_by_where_the_night_left_it(
+    data_root: Path,
+):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: [TOO_LONG, answered()]})
+
+    research_on(night(0))
+
+    run = last_step(data_root)
+    assert (run.sent, run.sessions) == (1, 2)
+    assert (run.answered, run.no_answer, run.failed, run.facts) == (1, 0, 0, 1)
+
+
+def test_the_status_counts_a_lookup_failed_on_its_third_night_as_no_answer(data_root: Path):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: FAILING})
+
+    research_on(night(0))
+    first = last_step(data_root)
+    research_on(night(1))
+    research_on(night(2))
+
+    assert (first.sent, first.no_answer, first.failed) == (1, 0, 1)
+    third = last_step(data_root)
+    assert (third.sent, third.no_answer, third.failed) == (1, 1, 0)
+    assert read_status(DataRoot(data_root).status).wiki.questions_waiting == 0
+
+
 def test_a_lookup_that_fails_and_then_succeeds_is_recorded_on_the_second_night(
     data_root: Path,
 ):
@@ -1080,6 +1115,9 @@ class Worker:
         self.behaviours = behaviours
         self.sessions: Counter[tuple[str, date]] = Counter()
 
+    def ready(self) -> None:
+        pass
+
     def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
         turn = sum(n for (asked, _), n in self.sessions.items() if asked == question)
         self.sessions[(question, day)] += 1
@@ -1364,6 +1402,27 @@ def test_a_sandbox_that_fails_to_start_sends_nothing_and_is_still_taken_down(
     assert [command for command, *_ in sandbox_commands(sandbox)] == ["start", "stop"]
     assert sessions(data_root, "research") == []
     assert commits(data_root) == before
+    # Nothing left the devbox, so the log says nothing did: no record stands as sent, and no
+    # night counts as the question's failure.
+    assert records(data_root) == ()
+
+
+def test_a_question_whose_step_found_the_sandbox_down_is_sent_whole_the_next_time(
+    data_root: Path, sandbox: Path, tmp_path: Path
+):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered()})
+    failing = tmp_path / "sandbox-fail"
+    failing.write_text("start")
+    for _ in range(FAILED_NIGHTS):
+        assert research() == 1
+    failing.unlink()
+
+    assert research() == 0
+
+    [lookup] = records(data_root)
+    assert lookup.outcome is Outcome.ANSWERED
+    assert parse_fact(committed(data_root).splitlines()[-1]) is not None
 
 
 def test_a_sandbox_that_fails_to_stop_fails_the_step_and_the_log_keeps_its_answers(

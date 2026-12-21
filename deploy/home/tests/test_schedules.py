@@ -20,7 +20,12 @@ from typing import Any
 
 import pytest
 
-from pa_home.config import ConfigError, load_capture_config, load_librarian_config
+from pa_home.config import (
+    ConfigError,
+    load_capture_config,
+    load_librarian_config,
+    load_research_config,
+)
 
 DEPLOY = Path(__file__).resolve().parents[1]
 LIB = DEPLOY / "lib.sh"
@@ -401,12 +406,17 @@ def test_systemd_reads_a_views_folder_with_a_space_in_its_name_as_one_path(
         assert name not in result.stderr
 
 
-def test_the_nightly_job_writes_the_wiki_and_the_backup_too(home: Path):
+def test_the_nightly_job_writes_the_wiki_the_research_log_and_the_backup_too(home: Path):
+    """The research step writes the research log (#222), and a failed run keeps its whole
+    error under run-errors/, which the job wrote before and the unit didn't grant."""
     data = value("PA_DATA_ROOT", home)
 
+    assert value("PA_RESEARCH_LOG", home) == f"{data}/research-log"
     assert writable("pa-nightly.service", home) == writable("pa-capture.service", home) | {
         f"{data}/wiki",
         f"{data}/wiki.git",
+        f"{data}/research-log",
+        f"{data}/run-errors",
         value("PA_BACKUP_REPOSITORY", home),
         value("PA_RESTIC_CACHE", home),
         "/tmp",
@@ -608,6 +618,27 @@ def test_the_nightly_job_dreams_weekly_whatever_the_environment_says(
     assert load_librarian_config(call["env"]).dreaming_interval_days == 7
 
 
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {},
+        {"PA_RESEARCH_QUESTIONS_PER_NIGHT": "5"},
+        {"PA_RESEARCH_QUESTIONS_PER_NIGHT": "15"},
+    ],
+)
+def test_the_nightly_job_sends_no_question_whatever_the_environment_says(
+    home: Path, instance: dict[str, str], environment: dict[str, str]
+):
+    """The home deployment's cap is lib.sh's PA_QUESTIONS_PER_NIGHT, and never the
+    environment's: 0 while lookups go live off (#232), until the owner has read the questions
+    that would be sent. Unset, `pa nightly` would send 5."""
+    call = run_job("nightly.sh", home, {**instance, **environment})
+
+    assert value("PA_QUESTIONS_PER_NIGHT", home) == "0"
+    # As the nightly job reads it.
+    assert load_research_config(call["env"]).questions_per_night == 0
+
+
 def test_the_nightly_job_finds_restic_installed_in_the_owners_bin_directory(
     home: Path, instance: dict[str, str]
 ):
@@ -749,9 +780,12 @@ def test_installing_puts_each_unit_in_place_and_reloads_systemd(
     assert not any("enable" in call.argv for call in installer.of("sudo"))
     # What the services may write exists before they start.
     data = Path(value("PA_DATA_ROOT", home))
-    for path in ("inbox", "l0", "catalog", "state", "status"):
+    for path in ("inbox", "l0", "catalog", "state", "status", "research-log", "run-errors"):
         assert (data / path).is_dir(), path
     assert (data / "pa.lock").is_file()
+    # The research log and the kept errors are real content: the owner's alone.
+    for path in ("research-log", "run-errors"):
+        assert (data / path).stat().st_mode & 0o777 == 0o700, path
 
 
 def test_installing_with_a_view_named_makes_its_folder_for_the_jobs_to_write(
