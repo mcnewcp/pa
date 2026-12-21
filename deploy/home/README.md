@@ -467,7 +467,7 @@ What holds it:
 
 - **Pull-only.** The client downloads what the owner's devices change and ignores any change made on the devbox, so nothing written into the copy ever reaches them. (`mirror-remote` would revert such a change instead; the spec chose pull-only.) The unit runs `pa-vault-sync run`, which, with no view named, refuses to sync a vault that isn't set up pull-only, with status 78. The unit doesn't restart on that, nor on the client's "not logged in" (2) or "no sync set up" (3). It restarts on anything else, forever, 30 seconds apart.
 - **Nothing in the PA writes the copy**, until a view is named, and then only the view's folder. The collector only reads it. The unit runs as the devbox user and can write only the copy and the client's state (`ProtectSystem=strict`, `ProtectHome=read-only`).
-- **No VM sees it.** The copy and the client's state are outside the data root, and no VM is shared them. `check-store.sh` and `check-vault-sync.sh` both fail if any VM is shared either, a directory in them, or a directory holding them.
+- **No VM sees it.** The copy and the client's state are outside the data root, and no VM is shared them. `check-store.sh` and `check-vault-sync.sh` both fail if any VM is shared either, a directory in them, or a directory holding them. `check-store.sh` fails the same way if any VM is shared the research log or a cut's copy of it.
 - **Note names stay out of the journal.** The client prints each note it downloads by name, so the unit drops its output; its errors still reach the journal. Its own log, in `~/.config/obsidian-headless/sync/<vault id>/sync.log`, keeps every name. That log, the journal and the copy are real content: a development session reads only `check-vault-sync.sh`, which reports counts and times.
 
 To check it, run `check-vault-sync.sh`. It checks the pins, the mode the vault syncs in against the one `vault.env` expects, the unit (enabled, running, how many restarts), the modes, that no VM is shared the copy, that the capture and nightly units as installed may write what `vault.env` says in the copy and nothing else, and how many daily notes there are and when the newest changed. It counts the copy's files and the view's folder's too, with when the newest of each changed, and never prints a file's name, a line of one, or the view's folder's name. The wizard's last stage proves the two directions from the phone, while no view is named:
@@ -710,7 +710,7 @@ deploy/home/run-evals.sh --agent claude --judge model --agent-model sonnet --jud
   [--configuration files-plus-wiki]           # the cut's own wiki, without --wiki
 ```
 
-A cut holds every episode captured by the moment it was taken (hard-linked from L0), the live wiki at its last commit, and a copy of the status file. `pa cut` takes the data root's lock, so it's refused while a capture cycle or librarian run holds it. `run-evals.sh` pushes the cut into the VM once (`/srv/pa/eval/cuts/<as-of>`) and reuses that copy on later runs; the eval set is pushed every run. The run asks the cut as it is, with no ingest, and its directory comes back to `<data root>/evals/runs/` (or `$PA_EVAL_RUNS_DIR`). The cut, the eval set, and the run directory are refused inside this checkout, by `run-evals.sh` and again by `pa-eval run`. A set naming an episode that isn't in the cut, or asked at another time than the cut was taken (its `as_of`), is refused before anything runs; so is a second drafting pass over such a draft.
+A cut holds every episode captured by the moment it was taken (hard-linked from L0), the live wiki at its last commit, a copy of the status file, and a copy of each research log record sent by then (`research-log/`, owner-only), so a cut's wiki with external facts lints and dreams against the answers it was written from. `pa cut` takes the data root's lock, so it's refused while a capture cycle or librarian run holds it. `run-evals.sh` pushes the cut into the VM once (`/srv/pa/eval/cuts/<as-of>`), without its research log, which no VM is given, and reuses that copy on later runs; the eval set is pushed every run. The run asks the cut as it is, with no ingest, and its directory comes back to `<data root>/evals/runs/` (or `$PA_EVAL_RUNS_DIR`). The cut, the eval set, and the run directory are refused inside this checkout, by `run-evals.sh` and again by `pa-eval run`. A set naming an episode that isn't in the cut, or asked at another time than the cut was taken (its `as_of`), is refused before anything runs; so is a second drafting pass over such a draft.
 
 ### Dreamed eval wikis
 
@@ -724,7 +724,7 @@ PA_LIBRARIAN_OWNER_ENV=evals/corpus/owner.env deploy/home/librarian.sh dream <re
 deploy/home/run-evals.sh --agent claude --judge model --corpus scale --runs 3 \
   --configuration files-plus-wiki --wiki <replays>/<name>
 
-# A copy of a cut's wiki, dreamed over the cut's L0 as the instance's owner, at the cut's as-of time.
+# A copy of a cut's wiki, dreamed over the cut's L0 and research log as the instance's owner, at the cut's as-of time.
 mkdir <replays>/<name> && cp -r <data root>/cuts/<as-of>/wiki <replays>/<name>/wiki
 deploy/home/librarian.sh dream <replays>/<name> --cut <data root>/cuts/<as-of>
 deploy/home/run-evals.sh --agent claude --judge model --cut <data root>/cuts/<as-of> \

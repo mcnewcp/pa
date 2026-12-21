@@ -114,6 +114,12 @@ PA_EVALS=$PA_DATA_ROOT/evals
 # lock on the directory itself while it runs, so one diagnosis runs at a time. The nightly backup
 # takes it whole.
 PA_DIAGNOSES=$PA_DATA_ROOT/diagnoses
+# The research log (DataRoot.research_log): every lookup sent to the web, with what came back.
+# Real content, mode 0700, files 0600, and shared with no VM (check-store.sh): neither the
+# librarian nor the assistant reads a lookup's sources or what it searched. The nightly backup
+# takes it whole, and a cut takes a copy (research-log/ in the cut), which stays on the devbox
+# too (push_cut).
+PA_RESEARCH_LOG=$PA_DATA_ROOT/research-log
 # Where a diagnosis's checked findings are released for a development session to read
 # (pa_home.config.load_released_directory): outside this checkout and the data root. A leading
 # ~/ is the home directory, as that reads it.
@@ -444,6 +450,7 @@ cut_name() {
 # push_cut DIR pushes the cut in DIR to $PA_VM_EVAL_CUTS/<name> in the VM, unless it's there
 # already. A cut never changes, so the VM's copy is kept and reused. It's unpacked beside the
 # others and moved into place whole, so a push that stopped part way is never taken for the cut.
+# The cut's research log stays behind: no VM is given the log.
 push_cut() {
   local name vm_cut partial
   name=$(cut_name "$1")
@@ -452,7 +459,7 @@ push_cut() {
     log "the cut $name is already in the VM: reusing $vm_cut"
   else
     partial=$PA_VM_EVAL_CUTS/.$name.partial
-    tar -C "$1" -cf - . |
+    tar -C "$1" --exclude="./${PA_RESEARCH_LOG##*/}" -cf - . |
       incus exec "$PA_VM" -- runuser -l "$PA_USER" -c \
         "rm -rf $partial && mkdir -p $partial && $PA_VM_UNTAR -C $partial -xf - &&
           mv -T $partial $vm_cut"
@@ -872,6 +879,17 @@ job_environment() {
 # and prints each VM shared the vault copy or the client's state, one per line: shared it, a
 # directory in it, or a directory holding it. It prints nothing when no VM is.
 vault_share_problems() { shared_into_vms "$PA_VAULT" "$PA_VAULT_SYNC_CONFIG"; }
+
+# research_log_share_problems reads every VM as `incus query /1.0/instances?recursion=1` prints
+# them, and prints each VM shared the research log or a cut's copy of it, one per line: shared
+# it, a file or directory in it, or a directory holding it. It prints nothing when no VM is.
+research_log_share_problems() {
+  local logs=("$PA_RESEARCH_LOG") log
+  for log in "$PA_DATA_ROOT"/cuts/*/"${PA_RESEARCH_LOG##*/}"; do
+    if [[ -d $log ]]; then logs+=("$log"); fi
+  done
+  shared_into_vms "${logs[@]}"
+}
 
 # shared_into_vms PATH... reads every VM as `incus query /1.0/instances?recursion=1` prints them,
 # and prints each VM shared a PATH, a directory in it, or a directory holding it, one per line.
