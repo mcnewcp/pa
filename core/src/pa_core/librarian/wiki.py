@@ -7,7 +7,8 @@ the librarian asks the owner, `proposals-answered.md`, what the owner has answer
 owner's own tasks that belong to no topic (spec #183). Nothing else may exist in it.
 
 A page has its type's sections, and may have one more, last: External facts, which holds its
-lookups, each a question line waiting to be sent to the web (spec #184).
+lookups, each a question line waiting to be sent to the web or a fact line the host wrote from
+what came back (spec #184).
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ CURRENT_STATE, DECISIONS, OPEN_LOOPS, NOTES = "Current state", "Decisions", "Ope
 """The sections a page's type gives it (`## <name>`). Current state and Notes are free-form."""
 EXTERNAL_FACTS = "External facts"
 """The section any page may have last, after its type's, while it holds a line: the page's
-lookups, each a question line (spec #184). No page has to have it."""
+lookups, each a question line or a fact line (spec #184). No page has to have it."""
 FIELDS = ("type", "aliases", "status", "summary", "updated")
 """The frontmatter every page has."""
 ACTIVE = "active"
@@ -429,6 +430,49 @@ def parse_question(line: str) -> Question | None:
     if match is None or asked is None:
         return None
     return Question(match["question"], asked, tuple(citations(match["citations"])))
+
+
+LOOKUP_ID = re.compile(r"W[1-9][0-9]*")
+"""A lookup's id in the research log, `W<number>`: given once, in order, and never again."""
+WEB_CITATION = re.compile(r"\[web:", re.IGNORECASE)
+"""A citation of a lookup, `[web:W<number>]`, well-formed or not. It stands only at the end of
+a fact line, in a page's External facts section."""
+_FACT = re.compile(
+    rf"- (?P<answer>\S.*?) · retrieved (?P<retrieved>{_DATE}) "
+    rf"\[web:(?P<lookup>{LOOKUP_ID.pattern})\]"
+)
+FACT_FORMAT = "- <answer> · retrieved YYYY-MM-DD [web:W<number>]"
+
+
+@dataclass(frozen=True)
+class Fact:
+    """A fact line: what one lookup found, on the page that asked it, as the host writes it
+    from the research log. It cites only its lookup, and no session writes or rewords one."""
+
+    answer: str
+    """What the lookup found, as the fact line says it."""
+    retrieved: date
+    """The day the answer was retrieved."""
+    lookup: str
+    """The lookup's id in the research log, `W<number>`."""
+
+    @property
+    def line(self) -> str:
+        """Its line in the wiki, exactly as `parse_fact` read it."""
+        return f"- {self.answer} · retrieved {self.retrieved.isoformat()} [web:{self.lookup}]"
+
+
+def parse_fact(line: str) -> Fact | None:
+    """The fact line `line` is, or None if it isn't one in the schema's format.
+
+    The format is `- <answer> · retrieved YYYY-MM-DD [web:W<number>]`: one citation, of the
+    lookup, and nothing after it.
+    """
+    match = _FACT.fullmatch(line)
+    retrieved = _date(match["retrieved"]) if match else None
+    if match is None or retrieved is None:
+        return None
+    return Fact(match["answer"], retrieved, match["lookup"])
 
 
 def _party(text: str) -> str:

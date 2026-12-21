@@ -53,6 +53,7 @@ from pa_core.librarian.dreaming import (
     run_dreaming,
 )
 from pa_core.librarian.replay import BATCH_DAYS, ReplayOutcome, ReplayTarget, replay_librarian
+from pa_core.librarian.research_log import ExternalFacts
 from pa_core.librarian.run import (
     Librarian,
     RunOutcome,
@@ -83,6 +84,7 @@ from pa_home.librarian_project import (
     project_files,
     render_librarian_project,
 )
+from pa_home.research_log import FilesystemResearchLog
 
 
 class ReplayTargetError(PaError):
@@ -125,6 +127,7 @@ def run(
                 now=started.astimezone(time_zone),
                 page_threshold=config.page_threshold,
                 loop_age_days=config.loop_age_days,
+                facts=external_facts(data_root),
             )
     except Exception as error:
         sessions = error.sessions if isinstance(error, LibrarianRunError) else ()
@@ -178,6 +181,7 @@ def dream(
                 librarian=_librarian(config, files),
                 now=started.astimezone(time_zone),
                 settings=config.dreaming,
+                facts=external_facts(data_root),
             )
     except Exception as error:
         sessions = error.sessions if isinstance(error, LibrarianRunError) else ()
@@ -198,6 +202,12 @@ def dream(
     )
     _record(data_root, repository, now, succeeded)
     return outcome
+
+
+def external_facts(data_root: DataRoot) -> ExternalFacts:
+    """What the data root's research log says each fact line in its wiki is: what lint holds
+    the wiki's fact lines to."""
+    return ExternalFacts.of(FilesystemResearchLog(data_root.research_log).records())
 
 
 def count_candidates(

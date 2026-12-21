@@ -11,9 +11,10 @@ An error fails the run. The rules so far:
 - **Pages** follow their type's schema (`wiki.py`): frontmatter with exactly the type's fields
   and valid values; the type's sections, in order, with only a `# <title>` before them, and
   `## External facts` after them if the page asks anything, holding at least one line;
-  well-formed decision and loop lines in Decisions and Open loops; well-formed question lines
-  in External facts, each citing the episodes that raise it, and each question in the form
-  that may leave the devbox (`lookups.py`); a citation on every other line; and no template
+  well-formed decision and loop lines in Decisions and Open loops; question lines and fact
+  lines in External facts, and nothing else there, each question line citing the episodes
+  that raise it, and each question in the form that may leave the devbox (`lookups.py`); a
+  citation on every other line; and no template
   `<placeholder>` left in its summary, aliases, or title. No page is
   named for a file at the wiki's top level (`index`, `proposals`, `proposals-answered`,
   `retired`, `own-tasks`), which a link by that name goes to, or for the wiki view's action
@@ -21,6 +22,13 @@ An error fails the run. The rules so far:
 - **Lookups.** A lookup's marker, `[needs lookup: …]`, stands only at the start of a question
   line in a page's External facts section. Anywhere else it is an error, in a day log too, so
   observation can't ask: the inline marker is retired.
+- **External facts.** A lookup's citation, `[web:…]`, stands only at the end of a fact line in
+  a page's External facts section: anywhere else, a day log included, it is an error, so web
+  text never reaches the rest of the wiki. Each fact line is the research log's exactly
+  (`research_log.ExternalFacts`): its lookup holds an answer, and the line gives that answer
+  and the day it was retrieved, so no session invents or rewords one. Without the log, every
+  fact line is an error. Whether a session moved one is the host's check, not lint's: lint
+  sees one wiki, and one lookup may stand on two pages (`session.written_fact_findings`).
 - **Citations** name episodes that are in L0.
 - **Proposals.** Each of the two files has one meaning. `proposals.md` holds at most its
   title, `# Proposals`, and well-formed open proposal lines. `proposals-answered.md` holds at
@@ -77,6 +85,7 @@ from pa_core.librarian.kinds import CandidateKind
 from pa_core.librarian.links import alias_targets
 from pa_core.librarian.lookups import question_problems
 from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.retirement import still_retired
 from pa_core.librarian.wiki import (
     ACTION_ITEMS,
@@ -86,6 +95,7 @@ from pa_core.librarian.wiki import (
     DECISION_FORMAT,
     DECISIONS,
     EXTERNAL_FACTS,
+    FACT_FORMAT,
     FOLDERS,
     INDEX,
     LOOP_FORMAT,
@@ -107,6 +117,7 @@ from pa_core.librarian.wiki import (
     RETIREMENT_FORMAT,
     ROOT_FILES,
     WEB_ADDRESS,
+    WEB_CITATION,
     FieldValue,
     LoopLine,
     Page,
@@ -123,6 +134,7 @@ from pa_core.librarian.wiki import (
     loop_lines,
     pages,
     parse_decision,
+    parse_fact,
     parse_loop,
     parse_observation,
     parse_proposal,
@@ -220,10 +232,17 @@ class Thresholds:
 
 
 def lint(
-    tree: Path, *, l0: L0Metadata, owner: Owner, thresholds: Thresholds, resolving: bool = False
+    tree: Path,
+    *,
+    l0: L0Metadata,
+    owner: Owner,
+    thresholds: Thresholds,
+    resolving: bool = False,
+    facts: ExternalFacts = NO_FACTS,
 ) -> LintReport:
     """Lints the wiki at `tree` against `l0`, the metadata of every episode in L0, for
-    `owner`.
+    `owner`, and its fact lines against `facts`, what the research log's answers say they are.
+    Without the log, a fact line is an error: it cites an answer lint can't find.
 
     `resolving` is for a consolidation session's own lint, and nothing else: an answered line
     in `proposals.md` passes it, held to every rule an answered proposal has. That is how a
@@ -238,6 +257,7 @@ def lint(
     errors.extend(_proposals(files, tree, l0, owner, resolving=resolving))
     found = pages(tree)
     errors.extend(_identifiers(found, l0, owner))
+    errors.extend(_held_to_the_log(found, facts))
     engaged = engaged_days(tree, l0, owner)
     warnings = [
         *_orphans(files, found),
@@ -452,6 +472,7 @@ def _section_lines(page: Page) -> Iterator[Finding]:
                 section.name not in (DECISIONS, OPEN_LOOPS)
                 and not line.startswith("#")
                 and not NEEDS_LOOKUP.search(line)
+                and not WEB_CITATION.search(line)
                 and not citations(line)
             ):
                 yield Finding(
@@ -463,10 +484,27 @@ def _section_lines(page: Page) -> Iterator[Finding]:
 
 
 def _external_fact(path: str, number: int, line: str) -> Iterator[Finding]:
-    """A line of a page's External facts section is a question line whose question may leave
-    the devbox (`lookups.question_problems`)."""
+    """A line of a page's External facts section is a fact line, which `_held_to_the_log`
+    holds to the research log, or a question line whose question may leave the devbox
+    (`lookups.question_problems`)."""
+    if parse_fact(line) is not None:
+        return
     question = parse_question(line)
-    if question is None and NEEDS_LOOKUP.match(line, 2) and not citations(line):
+    if question is None and WEB_CITATION.search(line):
+        yield Finding(
+            path,
+            f"a malformed fact line: expected `{FACT_FORMAT}`, got {line!r}: the host writes a "
+            "fact line from the research log, and no session writes or rewords one; remove it",
+            number,
+        )
+    elif question is None and not NEEDS_LOOKUP.match(line, 2):
+        yield Finding(
+            path,
+            f"neither a question line nor a fact line: expected `{QUESTION_FORMAT}`, or a fact "
+            f"line the host wrote, `{FACT_FORMAT}`; got {line!r}",
+            number,
+        )
+    elif question is None and not citations(line):
         yield Finding(
             path,
             "a question line citing no episode: it cites the episodes that raise it, as "
@@ -509,6 +547,74 @@ def _markers(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
                 f"`{QUESTION_FORMAT}`, and nowhere else",
                 number,
             )
+
+
+def _web_citations(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
+    """A lookup's citation, `[web:…]`, stands only at the end of a fact line, in a page's
+    External facts section, which `_pages` checks: anywhere else, a day log included, it is an
+    error, so web text never reaches the rest of the wiki. The index is the host's, and shows
+    a page's summary as it is."""
+    if file.path == INDEX:
+        return
+    section = _question_lines(file)
+    for number, line in enumerate(file.lines, start=1):
+        if number in section or not WEB_CITATION.search(line):
+            continue
+        if file.is_day_log:
+            yield Finding(
+                file.path,
+                "a `[web:…]` in a day log: a day log holds only observations of episodes; what "
+                f"a lookup found stands on its page, in `## {EXTERNAL_FACTS}`, as the host wrote "
+                "it",
+                number,
+            )
+        else:
+            yield Finding(
+                file.path,
+                "a `[web:…]` outside a fact line: what a lookup found stands only on the fact "
+                f"line the host wrote, in its page's `## {EXTERNAL_FACTS}` section, and never "
+                "rests anything else on the page; remove the citation",
+                number,
+            )
+
+
+def _held_to_the_log(found: Iterable[Page], facts: ExternalFacts) -> Iterator[Finding]:
+    """Each fact line is the research log's, exactly: its lookup's answer, as the host wrote
+    it, and the day it was retrieved. So no session invents or rewords one."""
+    for page in found:
+        for section in page.sections:
+            if section.name != EXTERNAL_FACTS:
+                continue
+            for number, line in section.lines:
+                fact = parse_fact(line)
+                if fact is None:
+                    continue
+                logged = facts.get(fact.lookup)
+                if logged is None:
+                    yield Finding(
+                        page.path,
+                        f"a fact line citing {fact.lookup}, which the research log holds no "
+                        "answer for: the host writes a fact line from the log alone, and no "
+                        "session writes one; remove it",
+                        number,
+                    )
+                    continue
+                if fact.answer != logged.answer:
+                    yield Finding(
+                        page.path,
+                        f"a fact line whose text isn't the research log's for {fact.lookup}: "
+                        "no session rewords a fact line; put it back exactly as "
+                        f"{logged.line!r}, or remove it",
+                        number,
+                    )
+                if fact.retrieved != logged.retrieved:
+                    yield Finding(
+                        page.path,
+                        f"a fact line whose date isn't the research log's for {fact.lookup}: "
+                        "no session redates a fact line; put it back exactly as "
+                        f"{logged.line!r}, or remove it",
+                        number,
+                    )
 
 
 def _question_lines(file: WikiFile) -> set[int]:
@@ -973,6 +1079,7 @@ _RULES: tuple[Rule, ...] = (
     _observations,
     _pages,
     _markers,
+    _web_citations,
     _cited_episodes_exist,
     _retired,
     _own_tasks,

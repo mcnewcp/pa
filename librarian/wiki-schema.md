@@ -109,7 +109,8 @@ matter has concluded; `dormant` means it has paused and may resume.
 - **Open loops** holds loop lines, open and closed.
 - **Notes** is free-form: anything else worth keeping, such as how a person is related to an
   organization or what makes two people distinct.
-- **External facts**, optional and last, holds question lines: the page's lookups.
+- **External facts**, optional and last, holds question lines and fact lines: the page's
+  lookups, and what they found.
 
 Every line in Current state and Notes cites the episodes it rests on.
 
@@ -154,7 +155,9 @@ Something owed by one party to another:
 - `due ~` is an estimated due date: the librarian's reading of when the thing will need
   doing, written when no date was given. It is a reading, not a deadline, so no loop is
   overdue by an estimate. It cites nothing of its own, unless the owner gave the horizon in
-  chat ("that one is long term"), when the chat's citation joins the line's.
+  chat ("that one is long term"), when the chat's citation joins the line's. An estimate may
+  rest on an external fact on the same page, such as a public deadline a lookup found (see
+  External facts); a given date never does.
 - A loop has a given date, an estimate, or neither, never both. A loop with neither is one
   the episodes gave nothing to place by. A given date replaces an estimate.
 - `<what>` holds no ` · `.
@@ -186,10 +189,11 @@ An own task with no topic has no such page, and lives in `own-tasks.md`.
 
 A page may end with an External facts section, after its type's sections, on a page of any
 type. It holds the page's lookups: public questions to ask the web about a detail the page
-lacks and L0 doesn't hold, such as when a race starts or what a business is. The section is
-there only while it holds a line: a page that asks nothing has none.
+lacks and L0 doesn't hold, such as when a race starts or what a business is, and what each
+one found. The section is there only while it holds a line: a page that asks nothing and was
+told nothing has none.
 
-Each line is a question line:
+Each line is a question line or a fact line. A question line is a lookup waiting to be sent:
 
 ```
 - [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]
@@ -211,6 +215,32 @@ Each line is a question line:
 
 `[needs lookup: ` stands at the start of a question line and nowhere else in the wiki: never
 inside another line, and never in a day log.
+
+A fact line is what a lookup found, an **external fact**. The host writes it in place of the
+question's line, from the research log, where it keeps every lookup:
+
+```
+- <answer> · retrieved YYYY-MM-DD [web:W<number>]
+```
+
+- The answer is what a web search said on one day, as the host validated it: plain words,
+  public, and possibly wrong. Its sources stay in the research log and never come into the
+  wiki.
+- The date after `retrieved` is the day the answer came back.
+- The line cites only its lookup, `[web:W<number>]`: the research log's id for that one
+  answer, never used for another. One lookup may stand on two pages, when both asked it.
+- Lint holds every fact line to the research log: its lookup is there, with that answer and
+  that date. A fact line is never written or reworded by a session: one may be removed, or
+  carried line for line in a merge, and nothing else.
+
+```
+- Summit Roofing is a residential roofing contractor based in Franklin, Tennessee · retrieved 2027-03-28 [web:W12]
+```
+
+`[web:` stands at the end of a fact line in a page's External facts section and nowhere else
+in the wiki: never in another section, never on a loop or any other line, and never in a
+day log. An external fact supports nothing outside its section but an estimated due date on a
+loop of the same page.
 
 ## Own tasks
 
@@ -361,6 +391,7 @@ expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root, in th
 | a slug's timeline (file names are the days) | `\[\[<slug>(\|[^]]*)?\]\]` | `days/` |
 | every line resting on an episode | `\[ep:<episode_id>\]` | everywhere |
 | every lookup the wiki is waiting on | `^- \[needs lookup: ` | `people/ orgs/ topics/` |
+| every external fact, and the lookup it came from | `· retrieved [0-9-]{10} \[web:W[0-9]+\]$` | `people/ orgs/ topics/` |
 
 Start from `index.md` to see every page and its summary: under each type, the active pages
 come first, the most recently updated at the top, then the rest by slug.
