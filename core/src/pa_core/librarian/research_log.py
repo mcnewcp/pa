@@ -127,18 +127,30 @@ def lookup_id(number: int) -> str:
 @dataclass(frozen=True)
 class ExternalFacts:
     """What lint holds the wiki's fact lines to: the fact line of each answered lookup in the
-    research log, by its id. Empty when there is no log, so a wiki with a fact line fails
-    lint wherever its log isn't given."""
+    research log, by its id, and the question each was sent as, which dreaming asks again in
+    the same words. Empty when there is no log, so a wiki with a fact line fails lint wherever
+    its log isn't given."""
 
     facts: Mapping[str, Fact] = field(default_factory=dict)
+    questions: Mapping[str, str] = field(default_factory=dict)
+    """The question each answered lookup was sent as, by its id."""
 
     @classmethod
     def of(cls, lookups: Iterable[Lookup]) -> ExternalFacts:
-        return cls({lookup.id: fact for lookup in lookups if (fact := lookup.fact) is not None})
+        answered = [(lookup, fact) for lookup in lookups if (fact := lookup.fact) is not None]
+        return cls(
+            {lookup.id: fact for lookup, fact in answered},
+            {lookup.id: lookup.question for lookup, _ in answered},
+        )
 
     def get(self, lookup: str) -> Fact | None:
         """The fact line the log gives `lookup`, or None when it holds no answer by that id."""
         return self.facts.get(lookup)
+
+    def question(self, lookup: str) -> str | None:
+        """The question `lookup` was sent as, or None when the log holds no answer by that
+        id."""
+        return self.questions.get(lookup)
 
 
 class ResearchLog(Protocol):

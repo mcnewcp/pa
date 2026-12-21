@@ -116,6 +116,29 @@ def test_a_question_cap_is_a_whole_number_of_at_least_one(var: str, value: str):
         load_librarian_config({var: value})
 
 
+FACT_THRESHOLDS = (
+    "PA_LIBRARIAN_FACT_RECHECK_DAYS",
+    "PA_LIBRARIAN_FACT_NEAR_DAYS",
+    "PA_LIBRARIAN_FACT_OLD_DAYS",
+)
+
+
+def test_a_fact_is_checked_again_a_week_old_near_a_date_two_weeks_off_or_at_180_days():
+    def thresholds(environ: dict[str, str]) -> tuple[int, int, int]:
+        dreaming = load_librarian_config(environ).dreaming
+        return dreaming.fact_recheck_days, dreaming.fact_near_days, dreaming.fact_old_days
+
+    assert thresholds({}) == (7, 14, 180)
+    assert thresholds(dict(zip(FACT_THRESHOLDS, ("10", "21", "365"), strict=True))) == (10, 21, 365)
+
+
+@pytest.mark.parametrize("var", FACT_THRESHOLDS)
+@pytest.mark.parametrize("value", ["2.5", "0", "-3", "weekly"])
+def test_a_fact_threshold_is_a_whole_number_of_at_least_one(var: str, value: str):
+    with pytest.raises(ConfigError, match=f"{var} must be a whole number"):
+        load_librarian_config({var: value})
+
+
 # The iCloud credential: an Apple ID, and an app-specific password in a file only the owner can
 # read. Neither may appear in an error.
 APPLE_ID = "zq.hush@quackmail.example"

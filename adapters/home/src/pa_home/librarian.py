@@ -184,6 +184,7 @@ def dream(
                 now=started.astimezone(time_zone),
                 settings=config.dreaming,
                 facts=external_facts(data_root),
+                question_caps=config.question_caps,
             )
     except Exception as error:
         sessions = error.sessions if isinstance(error, LibrarianRunError) else ()
@@ -229,6 +230,7 @@ def count_candidates(
         repository=GitWikiRepository.open(data_root.wiki, data_root.wiki_git),
         now=now().astimezone(time_zone),
         settings=config.dreaming,
+        facts=external_facts(data_root),
     )
 
 
@@ -364,6 +366,7 @@ def dream_copy(
                 source=source,
                 settings=config.dreaming,
                 facts=facts,
+                question_caps=config.question_caps,
             )
 
 

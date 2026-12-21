@@ -246,19 +246,30 @@ class AskedQuestion:
     line: int
     """Its line on the page, counting from 1."""
     question: Question
+    facts: frozenset[str] = frozenset()
+    """The lookups whose fact lines stand on its page, by id: when one of them was sent as its
+    question, the question asks that fact again."""
 
 
 def asked_questions(tree: Path) -> list[AskedQuestion]:
-    """Every well-formed question line in the wiki at `tree`, each a question waiting to be
-    sent, by page and then by line. A malformed one is lint's error, and counts once it is
-    put right."""
+    """Every well-formed question line in the wiki at `tree`, by page and then by line: those
+    waiting to be sent, and those marked `no answer` (`waiting_questions` tells them apart). A
+    malformed one is lint's error, and counts once it is put right."""
     asked: list[AskedQuestion] = []
     for page in pages(tree):
         section = page.section(EXTERNAL_FACTS)
-        for number, line in section.lines if section else ():
+        lines = section.lines if section else ()
+        facts = frozenset(fact.lookup for _, line in lines if (fact := parse_fact(line)))
+        for number, line in lines:
             if (question := parse_question(line)) is not None:
-                asked.append(AskedQuestion(page.path, number, question))
+                asked.append(AskedQuestion(page.path, number, question, facts))
     return asked
+
+
+def waiting_questions(asked: Sequence[AskedQuestion]) -> list[AskedQuestion]:
+    """The questions of `asked` waiting to be sent: all but those marked `no answer`, which
+    aren't sent again as they stand. The cap on waiting questions counts these."""
+    return [line for line in asked if line.question.no_answer is None]
 
 
 def new_questions(
@@ -315,7 +326,12 @@ def cap_problems(
     said. Removing a question makes no room in the same run. A session that asks nothing new
     passes whatever is waiting: rewording and removing are always allowed, so a cap lowered
     below what is waiting fails no run that adds nothing.
+
+    Only questions waiting to be sent count (`waiting_questions`), on both sides: a line marked
+    `no answer` waits for nothing, so it takes no room, and asking its question anew, in other
+    words, is a new question.
     """
+    as_found, left = waiting_questions(as_found), waiting_questions(left)
     asked = new_questions(as_found, left)
     room = caps.room(len(as_found))
     if len(asked) <= room:
@@ -574,7 +590,12 @@ def settled(
     record is within `reuse_days` of today: an answer by the day it was retrieved, no answer
     by the day it was sent. Otherwise it is settled as no answer once it failed on
     `FAILED_NIGHTS` nights, counting only failures sent since that record and on or after the
-    day its earliest waiting line was asked; two failures in one night are one night. A record
+    day its earliest waiting line was asked; two failures in one night are one night.
+
+    A question asked again under its fact (dreaming's re-check) is answered only by a lookup
+    newer than that fact: a record whose fact line stands on a page where the question waits
+    settles nothing, however recent, so no reuse window, whatever it is set to, answers a
+    re-check with the answer it checks. Its failures count from that record. A record
     that stands as sent is a failed night too: its step stopped before anything came back, and
     a step that stops at the same point every night must not send the question for ever. An
     asked date later than today bounds nothing, so a line dated in the future still settles.
@@ -585,6 +606,11 @@ def settled(
     def day(lookup: Lookup) -> date:
         return lookup.sent_at.astimezone(zone).date()
 
+    checking: dict[str, set[str]] = {}
+    """By question, the lookups whose fact lines stand on a page where it waits."""
+    for line in asked:
+        if line.question.no_answer is None:
+            checking.setdefault(line.question.question, set()).update(line.facts)
     found: dict[str, Settled] = {}
     for question, (asked_on, _, _) in _waiting(asked).items():
         # A day later than today bounds nothing: it was asked no later than tonight, so a
@@ -595,7 +621,7 @@ def settled(
             key=lambda r: (r.sent_at, r.number),
         )
         last = next((r for r in reversed(mine) if r.outcome not in _UNSETTLED), None)
-        if last is not None:
+        if last is not None and last.id not in checking.get(question, ()):
             on = last.retrieved if last.retrieved is not None else day(last)
             if (today - on).days < reuse_days:
                 found[question] = (
