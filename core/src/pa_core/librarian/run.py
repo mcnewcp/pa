@@ -220,6 +220,12 @@ DREAMING_AT_FIELD = "Dreaming-At"
 """The dreaming commit's field holding the time the run was told is now: what marks a commit as
 a dreaming run's (`pa_core.librarian.dreaming`), and what intervals between dreaming runs are
 measured from (the commit's own date is the clock's, whatever the run was told)."""
+RESEARCH_AT_FIELD = "Research-At"
+"""The recording commit's field holding the time the research step was told is now: what marks
+a commit as the research step's (`pa_core.librarian.research`)."""
+CARRIED_FORWARD = (DREAMING_AT_FIELD, RESEARCH_AT_FIELD)
+"""The fields of the commits that carry a librarian run's cursor and version forward without
+being one: a dreaming run's and the research step's."""
 UNPLACED_FIELD = "Check-Offs-Unplaced"
 """The field of a run whose batch offered check-offs, holding how many of them it left
 unapplied."""
@@ -425,14 +431,15 @@ def last_run_fields(repository: WikiRepository) -> dict[str, str]:
     run is reverted.
 
     A seed counts, and so does the commit that starts a copy to dream: each says where its
-    wiki is. A dreaming run's commit doesn't. It carries the cursor and version of the run it
-    sat on, which may since have been reverted from under it, so they are read from the run
-    itself: reverting a night's librarian run takes its cursor back whether or not that
-    night's dreaming commit still stands.
+    wiki is. A dreaming run's commit doesn't, and neither does the research step's recording
+    commit (`CARRIED_FORWARD`). Each carries the cursor and version of the run it sat on,
+    which may since have been reverted from under it, so they are read from the run itself:
+    reverting a night's librarian run takes its cursor back whether or not that night's
+    dreaming or recording commit still stands.
     """
     for commit in standing_runs(repository):
         fields = commit_fields(commit.message)
-        if DREAMING_AT_FIELD not in fields:
+        if not any(field in fields for field in CARRIED_FORWARD):
             return fields
     return {}
 
