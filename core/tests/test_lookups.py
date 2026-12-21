@@ -282,6 +282,10 @@ LINT_ERRORS = {
         f"{TOPIC}:20: a question out of form: it holds a web or email address "
         "(harvest10k.example.org): ",
     ),
+    "a question asked on a day after today": (
+        {TOPIC: asking(TOPIC_PAGE, RACE.replace("asked 2027-03-30", "asked 2028-03-30"))},
+        f"{TOPIC}:20: a question line asked 2028-03-30, a day after today (2027-03-30): ",
+    ),
     "a question line citing no episode": (
         {TOPIC: asking(TOPIC_PAGE, RACE.removesuffix(" [ep:obsidian_1111111111111111]"))},
         f"{TOPIC}:20: a question line citing no episode: ",

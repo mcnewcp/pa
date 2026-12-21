@@ -13,8 +13,8 @@ An error fails the run. The rules so far:
   `## External facts` after them if the page asks anything, holding at least one line;
   well-formed decision and loop lines in Decisions and Open loops; question lines and fact
   lines in External facts, and nothing else there, each question line citing the episodes
-  that raise it, and each question in the form that may leave the devbox (`lookups.py`); a
-  citation on every other line; and no template
+  that raise it, asked no later than the run's day, and each question in the form that may
+  leave the devbox (`lookups.py`); a citation on every other line; and no template
   `<placeholder>` left in its summary, aliases, or title. No page is
   named for a file at the wiki's top level (`index`, `proposals`, `proposals-answered`,
   `retired`, `own-tasks`), which a link by that name goes to, or for the wiki view's action
@@ -258,6 +258,7 @@ def lint(
     found = pages(tree)
     errors.extend(_identifiers(found, l0, owner))
     errors.extend(_held_to_the_log(found, facts))
+    errors.extend(_asked_later(found, thresholds.today))
     engaged = engaged_days(tree, l0, owner)
     warnings = [
         *_orphans(files, found),
@@ -649,6 +650,26 @@ def _held_to_the_log(found: Iterable[Page], facts: ExternalFacts) -> Iterator[Fi
                         f"a fact line whose date isn't the research log's for {fact.lookup}: "
                         "no session redates a fact line; put it back exactly as "
                         f"{logged.line!r}, or remove it",
+                        number,
+                    )
+
+
+def _asked_later(found: Iterable[Page], today: date) -> Iterator[Finding]:
+    """A question line's asked date is the day it was asked, never a day after `today`: a
+    wrong year, or an event's date copied, would leave its failed lookups uncounted. What is
+    said holds the dates alone, so the finding stays the same when the host marks the line."""
+    for page in found:
+        for section in page.sections:
+            if section.name != EXTERNAL_FACTS:
+                continue
+            for number, line in section.lines:
+                question = parse_question(line)
+                if question is not None and question.asked > today:
+                    yield Finding(
+                        page.path,
+                        f"a question line asked {question.asked.isoformat()}, a day after "
+                        f"today ({today.isoformat()}): its asked date is the day it was asked; "
+                        "write the day it was asked, or today's",
                         number,
                     )
 
