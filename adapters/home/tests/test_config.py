@@ -8,6 +8,7 @@ from pa_home.config import (
     ConfigError,
     DataRoot,
     DiagnosticianConfig,
+    ResearchConfig,
     load_capture_config,
     load_diagnostician_config,
     load_icloud_calendars,
@@ -15,6 +16,7 @@ from pa_home.config import (
     load_librarian_config,
     load_owner,
     load_released_directory,
+    load_research_config,
 )
 
 
@@ -247,3 +249,52 @@ def test_the_diagnosticians_model_effort_turn_limit_and_timeout_are_configuratio
 def test_a_diagnosticians_turn_limit_or_timeout_that_isnt_one_is_refused(var: str, value: str):
     with pytest.raises(ConfigError, match=f"{var} must be a "):
         load_diagnostician_config({var: value})
+
+
+def test_the_research_steps_cap_and_the_workers_session_are_configuration():
+    configured = load_research_config(
+        {
+            "PA_RESEARCH_QUESTIONS_PER_NIGHT": "2",
+            "PA_RESEARCH_MODEL": " claude-sonnet-5-5 ",
+            "PA_RESEARCH_EFFORT": "low",
+            "PA_RESEARCH_MAX_TURNS": "6",
+            "PA_RESEARCH_TIMEOUT_SECONDS": "120",
+            "PA_RESEARCH_COMMAND": "/opt/pa/research-sandbox.sh claude",
+        }
+    )
+
+    assert configured == ResearchConfig(
+        questions_per_night=2,
+        model="claude-sonnet-5-5",
+        effort="low",
+        max_turns=6,
+        timeout_seconds=120,
+        command=("/opt/pa/research-sandbox.sh", "claude"),
+    )
+    # Unconfigured: 5 a night, on Haiku at its default effort, in 8 turns and 5 minutes.
+    assert load_research_config({}) == ResearchConfig(
+        questions_per_night=5,
+        model="claude-haiku-5-5",
+        effort=None,
+        max_turns=8,
+        timeout_seconds=300,
+        command=None,
+    )
+    # 0 turns lookups off.
+    assert load_research_config({"PA_RESEARCH_QUESTIONS_PER_NIGHT": "0"}).questions_per_night == 0
+
+
+@pytest.mark.parametrize(
+    "var, value",
+    [
+        ("PA_RESEARCH_QUESTIONS_PER_NIGHT", "-1"),
+        ("PA_RESEARCH_QUESTIONS_PER_NIGHT", "five"),
+        ("PA_RESEARCH_MAX_TURNS", "0"),
+        ("PA_RESEARCH_MAX_TURNS", "2.5"),
+        ("PA_RESEARCH_TIMEOUT_SECONDS", "0"),
+        ("PA_RESEARCH_TIMEOUT_SECONDS", "five minutes"),
+    ],
+)
+def test_a_research_cap_turn_limit_or_timeout_that_isnt_one_is_refused(var: str, value: str):
+    with pytest.raises(ConfigError, match=f"{var} must be a "):
+        load_research_config({var: value})
