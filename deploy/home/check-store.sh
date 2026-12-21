@@ -4,8 +4,8 @@
 # directory is the only part of the data root it can write, as the capture user and never as the
 # assistant (#94); on the devbox, that inbox directory
 # is a filesystem of its own that nothing written into it can run from, and the VM is shared
-# exactly those four directories. No VM is shared the vault copy or the headless Sync client's state (#87). Exits
-# non-zero if any check fails.
+# exactly those four directories. No VM is shared the vault copy or the headless Sync client's state (#87),
+# or the research log or a cut's copy of it (#184). Exits non-zero if any check fails.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -189,6 +189,15 @@ if ! problems=$(incus query '/1.0/instances?recursion=1' | vault_share_problems)
   fail "can't read the VMs' devices"
 elif [[ -z $problems ]]; then
   pass "no VM is shared $PA_VAULT or $PA_VAULT_SYNC_CONFIG, or a directory holding them"
+else
+  while read -r problem; do fail "$problem"; done <<<"$problems"
+fi
+
+echo "No VM is shared the research log:"
+if ! problems=$(incus query '/1.0/instances?recursion=1' | research_log_share_problems); then
+  fail "can't read the VMs' devices"
+elif [[ -z $problems ]]; then
+  pass "no VM is shared $PA_RESEARCH_LOG, a cut's copy of it, or a directory holding them"
 else
   while read -r problem; do fail "$problem"; done <<<"$problems"
 fi

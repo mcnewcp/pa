@@ -133,18 +133,33 @@ def test_unreadable_vm_devices_fail_the_share_checks_and_the_check_carries_on(st
 
     assert result.returncode == 1
     assert "  FAIL  can't read pa-home's devices" in result.stdout
-    assert "  FAIL  can't read the VMs' devices" in result.stdout
+    # Once by the vault copy's section, and once by the research log's.
+    assert result.stdout.count("  FAIL  can't read the VMs' devices\n") == 2
 
 
-def vault_check(stand_ins, vms: list[dict[str, Any]]) -> list[str]:
-    """What check-store.sh, run whole, says of the vault copy when Incus reports `vms`."""
+def section_of_the_check(stand_ins, vms: list[dict[str, Any]], heading: str) -> list[str]:
+    """What check-store.sh, run whole, says under `heading` when Incus reports `vms`: its
+    lines up to the next heading."""
     stand_ins.answer("incus", "query", "recursion=1", stdout=json.dumps(vms))
     stand_ins.answer("incus", "query", stdout=json.dumps(vms[0]))
 
     out = stand_ins.run(Path(LIB).parent / "check-store.sh").stdout
 
-    said = out.split("No VM is shared the vault copy or the headless Sync client's state:\n")[1]
-    return said.splitlines()
+    said = out.split(f"{heading}\n")[1].splitlines()
+    ended = [number for number, line in enumerate(said) if not line.startswith("  ")]
+    return said[: ended[0]] if ended else said
+
+
+def vault_check(stand_ins, vms: list[dict[str, Any]]) -> list[str]:
+    """What check-store.sh, run whole, says of the vault copy when Incus reports `vms`."""
+    return section_of_the_check(
+        stand_ins, vms, "No VM is shared the vault copy or the headless Sync client's state:"
+    )
+
+
+def research_log_check(stand_ins, vms: list[dict[str, Any]]) -> list[str]:
+    """What check-store.sh, run whole, says of the research log when Incus reports `vms`."""
+    return section_of_the_check(stand_ins, vms, "No VM is shared the research log:")
 
 
 @pytest.mark.parametrize("shared", ["", "Wiki", "Daily"], ids=["whole", "the view", "the notes"])
@@ -222,3 +237,56 @@ def test_an_episode_in_l0_is_read_and_its_writes_are_probed(stand_ins):
     assert "  PASS  assistant reads episodes under /srv/pa/l0" in out
     assert "  FAIL  root opened /srv/pa/l0/episodes/a.json for writing" in out
     assert "SKIP  L0 has no episodes" not in out
+
+
+CUT_LOG = Path("cuts") / "20261026T120000Z" / "research-log"
+"""A cut's copy of the research log, under the data root."""
+
+
+@pytest.mark.parametrize(
+    ("shared", "logs"),
+    [
+        ("research-log", ["research-log"]),
+        ("research-log/W1.json", ["research-log"]),
+        ("", ["research-log", str(CUT_LOG)]),
+        (str(CUT_LOG.parent), [str(CUT_LOG)]),
+    ],
+    ids=["the log", "a record", "the data root", "a cut"],
+)
+def test_the_store_check_fails_when_a_vm_is_shared_the_research_log(
+    stand_ins, shared: str, logs: list[str]
+):
+    """Neither the librarian nor the assistant reads a lookup's sources or what it searched
+    (#184): a share of the log, of anything in it or holding it, or of a cut's copy fails, and
+    read-only too."""
+    root = data_root(stand_ins.home)
+    (root / CUT_LOG).mkdir(parents=True)
+    source = root / shared if shared else root
+    assistant = {"name": "pa-home", "expanded_devices": the_store(stand_ins.home)}
+    librarian = {
+        "name": "pa-librarian",
+        "expanded_devices": {"lib-log": disk(source, "/srv/pa/log", True)},
+    }
+
+    said = research_log_check(stand_ins, [assistant, librarian])
+
+    assert said == [
+        f"  FAIL  pa-librarian is shared {root / log} (as {source}, at /srv/pa/log)" for log in logs
+    ]
+
+
+def test_the_store_check_passes_the_research_log_when_no_vm_is_shared_it(stand_ins):
+    root = data_root(stand_ins.home)
+    (root / CUT_LOG).mkdir(parents=True)
+    librarian = {
+        "name": "pa-librarian",
+        "expanded_devices": {"lib-l0": disk(root / CUT_LOG.parent / "l0", "/srv/pa/l0", True)},
+    }
+    vms = [{"name": "pa-home", "expanded_devices": the_store(stand_ins.home)}, librarian]
+
+    [said] = research_log_check(stand_ins, vms)
+
+    assert said == (
+        f"  PASS  no VM is shared {root / 'research-log'}, a cut's copy of it, or a directory "
+        "holding them"
+    )

@@ -61,7 +61,7 @@ The scripts that both VMs share take `--vm assistant|librarian`, and work on the
 | `view.sh publish\|probe-fence` | `publish` runs `pa view publish` on the devbox with the instance's configuration, as the capture cycle's last step does, and refuses while the view is held; `probe-fence` writes one file inside the view's folder and tries one outside it, for the wizard's fenced process ([The view's folder and the fence](#the-views-folder-and-the-fence)) |
 | `gmail.sh auth\|dry-run …` | Runs `pa gmail` on the devbox: the consent (and re-auth), and the dry run's counts ([Gmail](#gmail)) |
 | `install-backup-drive.sh <UUID>` | Mounts the USB SSD with that filesystem UUID at `/mnt/pa-backup`, at every boot, and makes its `restic/` directory the owner's (needs sudo) |
-| `backup.sh` | Runs `pa backup` on the devbox: one restic snapshot of L0, the wiki's git directory, the private eval directory and the private diagnoses directory, on the USB SSD ([The backup](#the-backup)) |
+| `backup.sh` | Runs `pa backup` on the devbox: one restic snapshot of L0, the wiki's git directory, the private eval directory, the private diagnoses directory and the research log, on the USB SSD ([The backup](#the-backup)) |
 | `capture.sh [--backfill W \| --reconcile]` | Runs a capture cycle on the devbox with the instance's configuration, as `pa-capture.service` does every 15 minutes ([The live schedule](#the-live-schedule)) |
 | `nightly.sh` | Runs the nightly job on the devbox: a capture cycle with reconciliation, the librarian run, a dreaming run when one is due, the backup, as `pa-nightly.service` does overnight |
 | `install-schedules.sh [--enable]` | Installs the schedules' units and timers (`schedules/`, needs sudo), fenced to the view's folder of the vault copy when `vault.env` names one; `--enable` starts both timers once the wiki is seeded |
@@ -249,7 +249,7 @@ To run either job by hand, as its timer does: `deploy/home/capture.sh` (with `--
 
 ## The backup
 
-The nightly job backs up once the schedules are on ([The live schedule](#the-live-schedule)), and `backup.sh` runs `pa backup` by hand. Each takes one restic snapshot of what can't be rebuilt cheaply: the data root's `l0/`, the wiki's git directory `wiki.git/`, the private eval directory `evals/` (real-data eval sets, runs and verdicts), and the private diagnoses directory `diagnoses/` (each diagnosis's referral, private analysis, raw output and check notes: [Diagnoses](#diagnoses)). `wiki.git/`, `evals/` and `diagnoses/` are left out until they exist. Nothing else goes in: the catalog is rebuilt from L0, the wiki's files are checked out from `wiki.git/`, and the inbox and collector state are captured again (a payload captured twice collapses on ingest). Cuts (`cuts/`) and dreamed copies (`replays/`) aren't in it, so a restored diagnosis keeps its private analysis and not the case it read. `owner.env` isn't in it either; it's yours to write again. Nothing is ever pruned in v0.13. L0 only grows, and restic stores each file's content once, so a snapshot costs only what changed since the last.
+The nightly job backs up once the schedules are on ([The live schedule](#the-live-schedule)), and `backup.sh` runs `pa backup` by hand. Each takes one restic snapshot of what can't be rebuilt cheaply: the data root's `l0/`, the wiki's git directory `wiki.git/`, the private eval directory `evals/` (real-data eval sets, runs and verdicts), and the private diagnoses directory `diagnoses/` (each diagnosis's referral, private analysis, raw output and check notes: [Diagnoses](#diagnoses)), and the research log `research-log/` (every lookup sent to the web, with what came back and the last id it gave: an answer as retrieved on one day can't be fetched again). `wiki.git/`, `evals/`, `diagnoses/` and `research-log/` are left out until they exist. Nothing else goes in: the catalog is rebuilt from L0, the wiki's files are checked out from `wiki.git/`, and the inbox and collector state are captured again (a payload captured twice collapses on ingest). Cuts (`cuts/`) and dreamed copies (`replays/`) aren't in it, so a restored diagnosis keeps its private analysis and not the case it read. `owner.env` isn't in it either; it's yours to write again. Nothing is ever pruned in v0.13. L0 only grows, and restic stores each file's content once, so a snapshot costs only what changed since the last.
 
 - **The drive.** The USB SSD is mounted at `/mnt/pa-backup` by its filesystem's UUID, so no other drive is ever mounted there, whatever device name it gets. `install-backup-drive.sh` writes the mount unit, `mnt-pa\x2dbackup.mount`. The unit is wanted at boot, never required: without the drive the devbox still boots, and the mount point stays empty.
 - **The repository** is `/mnt/pa-backup/restic`. It's encrypted with the password in `~/.config/pa/restic.password`, mode 0600. Keep a copy of the password in your password manager: without it no backup can be restored, and the devbox's copy goes with the devbox. The wizard's backup stages (`setup-wizard.sh --backup`) mount the drive, make the password once, offer to show it so you can save it, and initialize the repository.
@@ -264,7 +264,7 @@ Restic needs the repository and its password. On a new devbox, first install res
 ```sh
 export RESTIC_REPOSITORY=/mnt/pa-backup/restic RESTIC_PASSWORD_FILE=~/.config/pa/restic.password
 restic snapshots                                   # one per backup; the newest is "latest"
-restic restore latest --target /tmp/pa-restore     # l0/, wiki.git/, evals/ and diagnoses/, as backed up
+restic restore latest --target /tmp/pa-restore     # l0/, wiki.git/, evals/, diagnoses/ and research-log/, as backed up
 ```
 
 To bring back a whole data root, start from an empty one. Move the old one aside if it's still there, and stop anything that runs against it.
@@ -278,7 +278,7 @@ git --git-dir "$data_root/wiki.git" --work-tree "$data_root/wiki" checkout -f ma
 PA_DATA_DIR=$data_root uv run pa catalog rebuild    # the catalog, from L0
 ```
 
-L0 then holds every episode it held at the snapshot, byte for byte. The wiki is at its last commit before the snapshot, and its cursor is where that commit left it, so the next librarian run takes everything captured after.
+L0 then holds every episode it held at the snapshot, byte for byte. The wiki is at its last commit before the snapshot, and its cursor is where that commit left it, so the next librarian run takes everything captured after. The research log holds every lookup the snapshot held, with the last id it gave, so no id is given twice.
 
 To bring back a single file deleted by mistake, restore just that file: `restic restore latest --target "$data_root" --include /l0/<path>`.
 
@@ -467,7 +467,7 @@ What holds it:
 
 - **Pull-only.** The client downloads what the owner's devices change and ignores any change made on the devbox, so nothing written into the copy ever reaches them. (`mirror-remote` would revert such a change instead; the spec chose pull-only.) The unit runs `pa-vault-sync run`, which, with no view named, refuses to sync a vault that isn't set up pull-only, with status 78. The unit doesn't restart on that, nor on the client's "not logged in" (2) or "no sync set up" (3). It restarts on anything else, forever, 30 seconds apart.
 - **Nothing in the PA writes the copy**, until a view is named, and then only the view's folder. The collector only reads it. The unit runs as the devbox user and can write only the copy and the client's state (`ProtectSystem=strict`, `ProtectHome=read-only`).
-- **No VM sees it.** The copy and the client's state are outside the data root, and no VM is shared them. `check-store.sh` and `check-vault-sync.sh` both fail if any VM is shared either, a directory in them, or a directory holding them.
+- **No VM sees it.** The copy and the client's state are outside the data root, and no VM is shared them. `check-store.sh` and `check-vault-sync.sh` both fail if any VM is shared either, a directory in them, or a directory holding them. `check-store.sh` fails the same way if any VM is shared the research log or a cut's copy of it.
 - **Note names stay out of the journal.** The client prints each note it downloads by name, so the unit drops its output; its errors still reach the journal. Its own log, in `~/.config/obsidian-headless/sync/<vault id>/sync.log`, keeps every name. That log, the journal and the copy are real content: a development session reads only `check-vault-sync.sh`, which reports counts and times.
 
 To check it, run `check-vault-sync.sh`. It checks the pins, the mode the vault syncs in against the one `vault.env` expects, the unit (enabled, running, how many restarts), the modes, that no VM is shared the copy, that the capture and nightly units as installed may write what `vault.env` says in the copy and nothing else, and how many daily notes there are and when the newest changed. It counts the copy's files and the view's folder's too, with when the newest of each changed, and never prints a file's name, a line of one, or the view's folder's name. The wizard's last stage proves the two directions from the phone, while no view is named:
@@ -710,7 +710,7 @@ deploy/home/run-evals.sh --agent claude --judge model --agent-model sonnet --jud
   [--configuration files-plus-wiki]           # the cut's own wiki, without --wiki
 ```
 
-A cut holds every episode captured by the moment it was taken (hard-linked from L0), the live wiki at its last commit, and a copy of the status file. `pa cut` takes the data root's lock, so it's refused while a capture cycle or librarian run holds it. `run-evals.sh` pushes the cut into the VM once (`/srv/pa/eval/cuts/<as-of>`) and reuses that copy on later runs; the eval set is pushed every run. The run asks the cut as it is, with no ingest, and its directory comes back to `<data root>/evals/runs/` (or `$PA_EVAL_RUNS_DIR`). The cut, the eval set, and the run directory are refused inside this checkout, by `run-evals.sh` and again by `pa-eval run`. A set naming an episode that isn't in the cut, or asked at another time than the cut was taken (its `as_of`), is refused before anything runs; so is a second drafting pass over such a draft.
+A cut holds every episode captured by the moment it was taken (hard-linked from L0), the live wiki at its last commit, a copy of the status file, and a copy of each research log record sent by then (`research-log/`, owner-only), so a cut's wiki with external facts lints and dreams against the answers it was written from. `pa cut` takes the data root's lock, so it's refused while a capture cycle or librarian run holds it. `run-evals.sh` pushes the cut into the VM once (`/srv/pa/eval/cuts/<as-of>`), without its research log, which no VM is given, and reuses that copy on later runs; the eval set is pushed every run. The run asks the cut as it is, with no ingest, and its directory comes back to `<data root>/evals/runs/` (or `$PA_EVAL_RUNS_DIR`). The cut, the eval set, and the run directory are refused inside this checkout, by `run-evals.sh` and again by `pa-eval run`. A set naming an episode that isn't in the cut, or asked at another time than the cut was taken (its `as_of`), is refused before anything runs; so is a second drafting pass over such a draft.
 
 ### Dreamed eval wikis
 
@@ -724,7 +724,7 @@ PA_LIBRARIAN_OWNER_ENV=evals/corpus/owner.env deploy/home/librarian.sh dream <re
 deploy/home/run-evals.sh --agent claude --judge model --corpus scale --runs 3 \
   --configuration files-plus-wiki --wiki <replays>/<name>
 
-# A copy of a cut's wiki, dreamed over the cut's L0 as the instance's owner, at the cut's as-of time.
+# A copy of a cut's wiki, dreamed over the cut's L0 and research log as the instance's owner, at the cut's as-of time.
 mkdir <replays>/<name> && cp -r <data root>/cuts/<as-of>/wiki <replays>/<name>/wiki
 deploy/home/librarian.sh dream <replays>/<name> --cut <data root>/cuts/<as-of>
 deploy/home/run-evals.sh --agent claude --judge model --cut <data root>/cuts/<as-of> \
