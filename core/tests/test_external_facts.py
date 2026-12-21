@@ -8,7 +8,10 @@ L0's metadata, and through the host's check of a session, given the wiki before 
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, date, datetime
+from itertools import combinations, product
 from pathlib import Path
 
 import pytest
@@ -18,7 +21,7 @@ from pa_core.librarian.lint import LintReport, Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Source
 from pa_core.librarian.session import placed_facts, written_fact_findings
-from pa_core.librarian.wiki import pages, read_loops
+from pa_core.librarian.wiki import pages, read_loops, read_page
 from pa_core.owner import Owner
 
 DAY = date(2027, 3, 30)
@@ -232,7 +235,8 @@ def test_a_text_that_differs_is_told_what_the_log_says(tmp_path: Path):
     assert error.endswith(f"put it back exactly as {FACT!r}, or remove it")
 
 
-# The host's check of a session: it may remove a fact line, and carry one only in a merge
+# The host's check of a session: it may remove a fact line, and carry one only with its page,
+# moved to another folder or merged into another page
 
 SAME_SLUG = "topics/summit-roofing.md"
 """A page in another folder by the slug of `PAGE`."""
@@ -355,6 +359,152 @@ def test_a_renamed_page_whose_old_name_has_a_page_again_keeps_one_of_its_fact_li
     assert finding.startswith(
         "orgs/summit-roofers.md:19: a fact line this session wrote, citing W12: "
     )
+
+
+def test_a_page_moved_to_another_folder_gives_its_fact_lines_to_no_page_taking_its_name(
+    tmp_path: Path,
+):
+    # Its name still has a page, in the other folder, so no page was merged into another.
+    taker = merged_into("Roof repair")
+    after = {SAME_SLUG: topic("Summit Roofing", BARE), "topics/roof-repair.md": taker}
+
+    [finding] = written(tmp_path, {PAGE: ROOFER_PAGE}, after)
+
+    assert finding.startswith("topics/roof-repair.md:20: a fact line this session wrote, citing")
+
+
+# The rule as a whole, over every small wiki: each fact line after a session stands for one
+# that stood before, one to one, at the same path, or at a path that is no longer a page by
+# the page's slug (a move) or by a slug it takes as an alias that no page holds (a merge).
+
+NAMES = {
+    "summit-roofing": "Summit Roofing",
+    "roof-repair": "Roof repair",
+    "roof-quote": "Roof quote",
+}
+
+type Small = tuple[int, tuple[str, ...]]
+"""A small page: how many times it holds W12's fact line, and the slugs whose names it takes
+as aliases."""
+
+
+def stem(path: str) -> str:
+    return path.rpartition("/")[2].removesuffix(".md")
+
+
+def small_page(path: str, copies: int, aliases: tuple[str, ...]) -> str:
+    """A page at `path` holding W12's fact line `copies` times, taking the names of the slugs
+    `aliases` as aliases."""
+    title = NAMES[stem(path)]
+    text = BARE.replace("# Summit Roofing\n", f"# {title}\n")
+    text = text if path.startswith("orgs/") else topic(title, BARE)
+    names = ", ".join(NAMES[slug] for slug in aliases)
+    return text.replace("aliases: []", f"aliases: [{names}]") + (
+        f"\n## External facts\n{f'{FACT}\n' * copies}" if copies else ""
+    )
+
+
+def test_the_small_pages_hold_what_they_are_built_to(tmp_path: Path):
+    files = {
+        "orgs/roof-quote.md": small_page("orgs/roof-quote.md", 2, ("summit-roofing",)),
+        "topics/roof-repair.md": small_page("topics/roof-repair.md", 1, ()),
+    }
+    tree = wiki(tmp_path, files)
+
+    assert placed_facts(tree) == {
+        path: Counter({"W12": 2 if "quote" in path else 1}) for path in files
+    }
+    assert [(page.path, page.aliases) for page in pages(tree)] == [
+        ("orgs/roof-quote.md", ("Summit Roofing",)),
+        ("topics/roof-repair.md", ()),
+    ]
+    assert errors(linted(tmp_path / "linted", files)) == []
+
+
+def fewest_written(before: dict[str, int], after: dict[str, Small]):
+    """By brute force, from the rule: the fewest fact lines the session wrote, and each way
+    the lines it wrote can lie across the pages (their counts, by path) with that few."""
+    slugs = {stem(path) for path in after}
+
+    def may_stand_for(page: str, was: str) -> bool:
+        if was == page:
+            return True
+        merged = stem(was) in after[page][1] and stem(was) not in slugs
+        return was not in after and (stem(was) == stem(page) or merged)
+
+    lines = [page for page, (copies, _) in after.items() for _ in range(copies)]
+    ways: dict[int, set[tuple[tuple[str, int], ...]]] = {}
+
+    def assign(index: int, left: dict[str, int], unmatched: tuple[str, ...]) -> None:
+        if index == len(lines):
+            counts = tuple(sorted(Counter(unmatched).items()))
+            ways.setdefault(len(unmatched), set()).add(counts)
+            return
+        page = lines[index]
+        assign(index + 1, left, (*unmatched, page))
+        for was in left:
+            if left[was] and may_stand_for(page, was):
+                assign(index + 1, {**left, was: left[was] - 1}, unmatched)
+
+    assign(0, before, ())
+    fewest = min(ways)
+    return fewest, ways[fewest]
+
+
+def every_small_wiki(paths: tuple[str, ...], states: Callable[[str], list[Small]], most: int):
+    """Checks the host against the rule for every wiki in which each of `paths` holds, after
+    a session, no page or a page in one of its `states`, and before it held W12's line up to
+    `most` times."""
+    parsed = {
+        (path, state): read_page(path, small_page(path, *state))
+        for path in paths
+        for state in states(path)
+    }
+    for chosen in product(*([None, *states(path)] for path in paths)):
+        after = {
+            path: state for path, state in zip(paths, chosen, strict=True) if state is not None
+        }
+        found = [parsed[path, state] for path, state in after.items()]
+        for held in product(range(most + 1), repeat=len(paths)):
+            before = {path: copies for path, copies in zip(paths, held, strict=True) if copies}
+            placed = {path: Counter({"W12": copies}) for path, copies in before.items()}
+            findings = written_fact_findings(placed, found)
+            counts = tuple(sorted(Counter(finding.path for finding in findings).items()))
+            fewest, ways = fewest_written(before, after)
+            case = f"before {before}, after {after}: {counts}"
+            assert len(findings) == fewest, case
+            assert counts in ways, case
+
+
+def test_the_host_finds_the_fewest_fact_lines_the_rule_allows_over_two_slugs():
+    # A page may hold the line twice, and take the other slug's name.
+    paths = ("orgs/summit-roofing.md", "topics/summit-roofing.md", "topics/roof-repair.md")
+
+    def states(path: str) -> list[Small]:
+        other = "roof-repair" if stem(path) == "summit-roofing" else "summit-roofing"
+        return [(copies, aliases) for copies in (0, 1, 2) for aliases in ((), (other,))]
+
+    every_small_wiki(paths, states, most=2)
+
+
+def test_the_host_finds_the_fewest_fact_lines_the_rule_allows_over_three_slugs():
+    # Where pages taking different names compete for one merged page's line, a first claim
+    # may have to give way.
+    paths = (
+        "orgs/summit-roofing.md",
+        "orgs/roof-quote.md",
+        "topics/summit-roofing.md",
+        "topics/roof-repair.md",
+    )
+
+    def states(path: str) -> list[Small]:
+        others = [slug for slug in NAMES if slug != stem(path)]
+        held: list[Small] = [
+            (1, names) for size in (0, 1, 2) for names in combinations(others, size)
+        ]
+        return [(0, ()), *held]
+
+    every_small_wiki(paths, states, most=1)
 
 
 # What an external fact may support: an estimate, which is never overdue
