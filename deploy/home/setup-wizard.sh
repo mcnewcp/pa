@@ -191,7 +191,8 @@ finish() {
 # Gmail and iCloud Calendar included, or deploy/home/setup-wizard.sh --owner for the data root and
 # its owner alone, --go-live to move the assistant's VM from the synthetic data root onto the real
 # one (#99), --librarian for
-# the librarian's VM alone, --vault for the vault copy alone (Obsidian Sync and its headless
+# the librarian's VM alone, --research for the research worker's VM alone (#228: built, Claude
+# Code installed, its setup token seen to, and its check passed), --vault for the vault copy alone (Obsidian Sync and its headless
 # client), --gmail for Gmail's Cloud project and consent (#86), the re-auth too, --icloud for
 # iCloud Calendar's app-specific password and calendars (#97), a new password too, --backup
 # for the backup drive alone (#89), or --schedules to turn on the schedules alone (#98), once the
@@ -204,6 +205,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 OWNER_STAGES=2
 ASSISTANT_STAGES=18
 LIBRARIAN_STAGES=7
+RESEARCH_STAGES=1
 VAULT_STAGES=8
 GMAIL_STAGES=3
 ICLOUD_STAGES=3
@@ -212,13 +214,14 @@ SCHEDULE_STAGES=2
 GO_LIVE_STAGES=10
 VIEW_STAGES=9
 VIEW_BACK_STAGES=3
-only_librarian=false only_vault=false only_gmail=false only_icloud=false only_backup=false
+only_librarian=false only_research=false only_vault=false only_gmail=false only_icloud=false only_backup=false
 only_schedules=false only_owner=false only_go_live=false only_view=false only_view_back=false
 case ${1:-} in
-  "") TOTAL_STAGES=$((OWNER_STAGES + ASSISTANT_STAGES + LIBRARIAN_STAGES + VAULT_STAGES + GMAIL_STAGES + ICLOUD_STAGES + BACKUP_STAGES + SCHEDULE_STAGES)) ;;
+  "") TOTAL_STAGES=$((OWNER_STAGES + ASSISTANT_STAGES + LIBRARIAN_STAGES + RESEARCH_STAGES + VAULT_STAGES + GMAIL_STAGES + ICLOUD_STAGES + BACKUP_STAGES + SCHEDULE_STAGES)) ;;
   --owner) TOTAL_STAGES=$OWNER_STAGES; only_owner=true ;;
   --go-live) TOTAL_STAGES=$((OWNER_STAGES + GO_LIVE_STAGES)); only_go_live=true ;;
   --librarian) TOTAL_STAGES=$LIBRARIAN_STAGES; only_librarian=true ;;
+  --research) TOTAL_STAGES=$RESEARCH_STAGES; only_research=true ;;
   --vault) TOTAL_STAGES=$VAULT_STAGES; only_vault=true ;;
   --gmail) TOTAL_STAGES=$GMAIL_STAGES; only_gmail=true ;;
   --icloud) TOTAL_STAGES=$ICLOUD_STAGES; only_icloud=true ;;
@@ -226,7 +229,7 @@ case ${1:-} in
   --schedules) TOTAL_STAGES=$SCHEDULE_STAGES; only_schedules=true ;;
   --view) TOTAL_STAGES=$VIEW_STAGES; only_view=true ;;
   --view-back) TOTAL_STAGES=$VIEW_BACK_STAGES; only_view_back=true ;;
-  *) printf 'usage: setup-wizard.sh [--owner | --go-live | --librarian | --vault | --gmail | --icloud | --backup | --schedules | --view | --view-back]\n' >&2; exit 2 ;;
+  *) printf 'usage: setup-wizard.sh [--owner | --go-live | --librarian | --research | --vault | --gmail | --icloud | --backup | --schedules | --view | --view-back]\n' >&2; exit 2 ;;
 esac
 
 # run CMD... shows a command, then runs it; a failure stops the wizard.
@@ -665,6 +668,157 @@ pause
 
 # private_file PATH: PATH is a file only its owner can read.
 private_file() { [[ -f $1 && $(stat -c %a "$1") == 600 ]]; }
+
+# research_claude_current: the research worker's VM runs the pinned Claude Code with the repo's
+# managed settings. A stopped VM is started to look, and stopped again.
+research_claude_current() {
+  local started="" installed settings status=0
+  if [[ $(incus list "^$PA_RESEARCH_VM\$" -c s -f csv 2>/dev/null) != RUNNING ]]; then
+    incus start "$PA_RESEARCH_VM" </dev/null >/dev/null 2>&1 || return 1
+    started=yes
+  fi
+  # incus exec forwards stdin: none of these may take what the owner types next.
+  if (select_vm research && wait_for_agent) </dev/null; then
+    installed=$(incus exec "$PA_RESEARCH_VM" -- runuser -u "$PA_RESEARCH_USER" -- \
+      "$PA_LIB_VM_CLAUDE" --version </dev/null 2>/dev/null || true)
+    settings=$(incus exec "$PA_RESEARCH_VM" -- sha256sum "$PA_LIB_VM_MANAGED_SETTINGS" \
+      </dev/null 2>/dev/null || true)
+    [[ $installed == "$PA_RESEARCH_CLAUDE_VERSION "* &&
+      ${settings%% *} == "$(sha256sum "$PA_RESEARCH_MANAGED_SETTINGS" | cut -d' ' -f1)" ]] ||
+      status=1
+  else
+    status=1
+  fi
+  [[ -z $started ]] || incus stop "$PA_RESEARCH_VM" </dev/null >/dev/null 2>&1 || true
+  return "$status"
+}
+
+# token_problem TOKEN prints why TOKEN, as pasted with its spaces and line breaks dropped, can't
+# be a setup token, and fails; it prints nothing for one that can. A setup token is
+# sk-ant-oat01- and then letters, digits, - and _ alone: anything else was picked up in copying
+# (a box border, a bracketed paste's escape, a neighbouring pane's text). It never prints TOKEN.
+token_problem() {
+  if [[ $1 != sk-ant-oat01-* ]]; then
+    printf "that isn't a setup token: one begins sk-ant-oat01-"
+    return 1
+  fi
+  if [[ ! $1 =~ ^sk-ant-oat01-[A-Za-z0-9_-]+$ ]]; then
+    printf "it holds characters a setup token can't: only letters, digits, - and _ (copy it again)"
+    return 1
+  fi
+}
+
+# try_research_token: a one-turn session in the research worker's VM, through its sandbox as the
+# research step runs one, on the token saved at PA_RESEARCH_TOKEN. It says why it failed.
+try_research_token() {
+  local work status=0 output problems
+  work=$(mktemp -d)
+  if ! uv run --quiet --project "$REPO_DIR" pa research-project render "$work/project" >/dev/null; then
+    bad "pa research-project render failed"
+    status=1
+  elif ! "$DEPLOY_DIR/research-sandbox.sh" start "$work/project" </dev/null; then
+    bad "the worker's VM wouldn't start (above)"
+    status=1
+  else
+    output=$(echo "Reply with the word OK." | "$DEPLOY_DIR/research-sandbox.sh" claude -p \
+      --output-format stream-json --verbose --model claude-haiku-5-5 --max-turns 4 2>&1) || true
+    if ! problems=$(session_fence_problems "${PA_RESEARCH_TOOLS[@]}" <<<"$output" 2>&1); then
+      bad "a session on the token failed: $problems"
+      status=1
+    fi
+  fi
+  # A failed start may leave it half up: stop takes it down, and is safe at any time.
+  "$DEPLOY_DIR/research-sandbox.sh" stop </dev/null >/dev/null 2>&1 || true
+  rm -rf "$work"
+  return "$status"
+}
+
+# The research worker's VM, pa-research (spec #184, docs/research/search-only-spike.md): one
+# stage, since each of its steps is the owner's to run once, and every one checks its result.
+research_stages() {
+
+# ── R1 ────────────────────────────────────────────────────────────────────
+stage "The research worker's VM"
+say "A VM of its own, $PA_RESEARCH_VM, on the librarian's bridge behind the librarian's ACL, that"
+say "holds nothing of the store. Its sessions have web search alone, and each research step starts"
+say "it and stops it again. This builds it, installs Claude Code, sees to its setup token, and"
+say "checks its fences from inside it."
+printf '\n'
+if incus network show "$PA_LIBRARIAN_BRIDGE" >/dev/null 2>&1 &&
+  systemctl is-enabled --quiet pa-vm-firewall.service; then
+  ok "the librarian's bridge, $PA_LIBRARIAN_BRIDGE, and the firewall are in place"
+else
+  bad "the worker's VM is fenced by the librarian's bridge and the firewall: run setup-wizard.sh --librarian first"
+  exit 1
+fi
+
+if incus info "$PA_RESEARCH_VM" >/dev/null 2>&1; then
+  ok "$PA_RESEARCH_VM exists"
+else
+  note "Ubuntu 26.04, 2 vCPU, 3 GiB RAM, 10 GiB disk, user $PA_RESEARCH_USER; left stopped."
+  note "The first build downloads the image and waits for cloud-init: a few minutes."
+  run "$DEPLOY_DIR/create-vm.sh" --vm research </dev/null
+  incus info "$PA_RESEARCH_VM" >/dev/null 2>&1 || { bad "$PA_RESEARCH_VM wasn't created"; exit 1; }
+  ok "$PA_RESEARCH_VM exists"
+fi
+
+if research_claude_current; then
+  ok "Claude Code $PA_RESEARCH_CLAUDE_VERSION is installed in $PA_RESEARCH_VM, with the managed settings"
+else
+  note "Snapshots the VM, then downloads Claude Code $PA_RESEARCH_CLAUDE_VERSION on the devbox, checks"
+  note "its signature and checksum, and pushes it in with the managed settings: web search alone."
+  run "$DEPLOY_DIR/update.sh" --vm research </dev/null
+  research_claude_current ||
+    { bad "$PA_RESEARCH_VM doesn't run Claude Code $PA_RESEARCH_CLAUDE_VERSION with the managed settings"; exit 1; }
+  ok "Claude Code $PA_RESEARCH_CLAUDE_VERSION is installed in $PA_RESEARCH_VM, with the managed settings"
+fi
+
+if private_file "$PA_RESEARCH_TOKEN"; then
+  if [[ $PA_RESEARCH_TOKEN == "$PA_LIBRARIAN_TOKEN" ]]; then
+    ok "the worker shares the librarian's setup token, at $PA_RESEARCH_TOKEN"
+  else
+    ok "the worker's setup token is saved at $PA_RESEARCH_TOKEN"
+  fi
+else
+  say "The worker runs on your subscription with a setup token, which can only make model"
+  say "requests. It stays on the devbox, mode 0600, and reaches each session through stdin."
+  step "In another terminal on the devbox, run: claude setup-token"
+  step "Sign in in the browser it opens, then copy the token it prints (sk-ant-oat01-…)."
+  step "Paste it below, then press Enter on an empty line. Spaces and line breaks are dropped."
+  printf '\n'
+  token=""
+  while IFS= read -rs line && [[ -n $line ]]; do token+=$line; done
+  token=$(tr -d '[:space:]' <<<"$token")
+  if ! why=$(token_problem "$token"); then
+    bad "$why"
+    exit 1
+  fi
+  mkdir -p "$(dirname "$PA_RESEARCH_TOKEN")"
+  (umask 077 && printf '%s\n' "$token" >"$PA_RESEARCH_TOKEN")
+  unset token
+  note "Trying it at once, in a one-turn session in $PA_RESEARCH_VM, on Haiku."
+  if ! try_research_token; then
+    rm -f "$PA_RESEARCH_TOKEN"
+    bad "the token wasn't kept: make another with claude setup-token, then re-run setup-wizard.sh --research"
+    exit 1
+  fi
+  ok "the token works; saved at $PA_RESEARCH_TOKEN, mode 0600"
+fi
+
+printf '\n'
+say "The check starts $PA_RESEARCH_VM as a research step does, then checks from inside it: the"
+say "project read-only and nothing else shared; the API reachable and the web, the devbox, the"
+say "LAN and the other VMs not; Claude Code's pin and settings; and three short sessions on"
+say "Haiku, one with every flag that asks for more, each with web search alone. Then stops it."
+printf '\n'
+if "$DEPLOY_DIR/check-research.sh"; then
+  ok "every fence holds"
+else
+  bad "the worker's check failed: fix what it says, then re-run setup-wizard.sh --research"
+  exit 1
+fi
+pause
+}
 
 # Gmail's capture (#86): the owner's Cloud project, and the consent. Run in the go-live ticket,
 # and again (stage G2) whenever the token dies.
@@ -2594,6 +2748,14 @@ if $only_schedules; then
   printf '\n'
   exit 0
 fi
+if $only_research; then
+  research_stages
+  finish
+  note "Each research step starts the worker's VM and stops it again; lookups stay off until"
+  note "PA_QUESTIONS_PER_NIGHT in deploy/home/lib.sh is raised (deploy/home/README.md)."
+  printf '\n'
+  exit 0
+fi
 # A plain run: the data root and its owner first, which the VMs' shares and the Gmail and iCloud
 # dry runs need, and the schedules last, once everything they run is set up.
 if $only_vault; then
@@ -2604,6 +2766,7 @@ else
   owner_stages
   assistant_stages
   librarian_stages
+  research_stages
   vault_stages
   gmail_stages
   icloud_stages
