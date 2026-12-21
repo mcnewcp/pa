@@ -30,8 +30,9 @@ it. What to send and what recording does are the Lookups module's rules
 The recording commit is marked by its `Research-At` field, so a librarian run's cursor and
 version are never read from it (`run.last_run_fields`), and holds counts and ids alone.
 
-A step stopped mid-session leaves its record as sent, which settles nothing: the next night
-sends the question again, under a new id. One stopped after an outcome was logged and before
+A step stopped mid-session leaves its record as sent, which counts as that night's failure:
+the next night sends the question again, under a new id, and a step that stops there every
+night settles it as no answer on the third. One stopped after an outcome was logged and before
 the commit leaves the outcome in the log, and the next night records it without a session.
 """
 

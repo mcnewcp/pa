@@ -26,7 +26,8 @@ The research step (`pa_core.librarian.research`) asks the rest of this module:
   form again, asked earliest first, up to the night's cap. A question marked `no answer` isn't
   sent as it stands, and one the research log already settles isn't sent at all
   (`settled`): an outcome within the reuse window (`REUSE_DAYS`), so no question is sent
-  twice within it, or a lookup that failed on its third night (`FAILED_NIGHTS`).
+  twice within it, or a lookup that failed on its third night (`FAILED_NIGHTS`), a night
+  whose step stopped mid-session counting as failed.
 - **The answer's form** (`answer_problems`), what comes back on its way onto a page: one line
   of plain words, 300 characters at most, with no control or format character, no space but
   the plain one, no web or email address, and nothing Markdown or Obsidian gives meaning to,
@@ -468,6 +469,11 @@ rebuilt wiki or a recording that was discarded costs no second search."""
 FAILED_NIGHTS = 3
 """How many nights a failed lookup is tried on: on the last, it is settled as no answer."""
 
+_UNSETTLED = frozenset({Outcome.FAILED, Outcome.SENT})
+"""What a failed night is: a lookup that failed, or one an earlier step left as sent when it
+stopped before its outcome was written. Every step writes each of its records' outcomes before
+it settles anything, so a record that stands as sent is an earlier night's."""
+
 
 @dataclass(frozen=True)
 class NoAnswer:
@@ -529,8 +535,10 @@ def settled(
     record is within `reuse_days` of today: an answer by the day it was retrieved, no answer
     by the day it was sent. Otherwise it is settled as no answer once it failed on
     `FAILED_NIGHTS` nights, counting only failures sent since that record and on or after the
-    day its earliest waiting line was asked; two failures in one night are one night. A
-    record that stands as sent settles nothing: its step stopped before anything came back.
+    day its earliest waiting line was asked; two failures in one night are one night. A record
+    that stands as sent is a failed night too: its step stopped before anything came back, and
+    a step that stops at the same point every night must not send the question for ever. An
+    asked date later than today bounds nothing, so a line dated in the future still settles.
     """
     today = now.date()
     zone = now.tzinfo
@@ -540,11 +548,14 @@ def settled(
 
     found: dict[str, Settled] = {}
     for question, (asked_on, _, _) in _waiting(asked).items():
+        # A day later than today bounds nothing: it was asked no later than tonight, so a
+        # failure tonight counts tonight. Lint refuses such a line, and a session puts it right.
+        since = asked_on if asked_on <= today else date.min
         mine = sorted(
-            (r for r in records if r.question == question and r.outcome is not Outcome.SENT),
+            (r for r in records if r.question == question),
             key=lambda r: (r.sent_at, r.number),
         )
-        last = next((r for r in reversed(mine) if r.outcome is not Outcome.FAILED), None)
+        last = next((r for r in reversed(mine) if r.outcome not in _UNSETTLED), None)
         if last is not None:
             on = last.retrieved if last.retrieved is not None else day(last)
             if (today - on).days < reuse_days:
@@ -555,9 +566,9 @@ def settled(
         nights = {
             day(r)
             for r in mine
-            if r.outcome is Outcome.FAILED
+            if r.outcome in _UNSETTLED
             and (last is None or r.sent_at > last.sent_at)
-            and day(r) >= asked_on
+            and day(r) >= since
         }
         if len(nights) >= FAILED_NIGHTS:
             found[question] = NoAnswer(question, max(nights))

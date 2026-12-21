@@ -48,6 +48,10 @@ def asked(question: str = RACE, path: str = RACE_PAGE, *, no_answer: date | None
     return AskedQuestion(path, 20, Question(question, ASKED, ("e1",), no_answer))
 
 
+def asked_on(day: date, question: str = RACE, path: str = RACE_PAGE) -> AskedQuestion:
+    return AskedQuestion(path, 20, Question(question, day, ("e1",)))
+
+
 def record(number: int, day: date, outcome: Outcome, question: str = RACE, **more) -> Lookup:
     answered = outcome is Outcome.ANSWERED
     return Lookup(
@@ -147,14 +151,42 @@ def test_failures_before_the_question_was_asked_or_answered_dont_count():
     )
 
 
-def test_a_lookup_still_sent_settles_nothing():
+def test_a_question_whose_asked_date_is_later_than_tonight_still_settles_on_its_third_night():
+    """A line dated in the future, by a wrong year or an event's date copied: a failure
+    tonight counts tonight, whatever day the line says it was asked."""
+    later = asked_on(ASKED + timedelta(days=365))
+    first, second, third = (ASKED + timedelta(days=n) for n in (1, 2, 3))
+    failed = [record(n, day, Outcome.FAILED) for n, day in enumerate((first, second), start=1)]
+
+    assert settled([later], failed, night(second)) == {}
+    assert settled([later], [*failed, record(3, third, Outcome.FAILED)], night(third)) == {
+        RACE: NoAnswer(RACE, third)
+    }
+
+
+def stopped(number: int, day: date) -> Lookup:
+    """A record left as sent: the step stopped mid-session on `day`."""
+    return Lookup(id=f"W{number}", question=RACE, sent_at=night(day), outcome=Outcome.SENT)
+
+
+def test_a_lookup_still_sent_is_sent_again_the_next_night():
     """A record that stands as sent is a step that stopped mid-session: the next night sends
     the question again, under a new id."""
-    sent = Lookup(id="W1", question=RACE, sent_at=night(ASKED), outcome=Outcome.SENT)
-
-    sending = to_send([asked()], 5, records=[sent], now=night(ASKED + timedelta(days=1)))
+    sending = to_send([asked()], 5, records=[stopped(1, ASKED)], now=night(ASKED + timedelta(1)))
 
     assert sending.send == (RACE,)
+
+
+def test_a_step_that_stops_mid_session_on_three_nights_settles_its_question_as_no_answer():
+    """A crash that repeats is a failure like any other: each night a record was left as
+    sent counts as a failed night, so the question isn't sent for ever."""
+    first, second, third = (ASKED + timedelta(days=n) for n in (1, 2, 3))
+    log = [stopped(1, first), record(2, second, Outcome.FAILED), stopped(3, second)]
+
+    assert settled([asked()], log, night(third)) == {}
+    assert settled([asked()], [*log, stopped(4, third)], night(third + timedelta(1))) == {
+        RACE: NoAnswer(RACE, third)
+    }
 
 
 def reply(reported: object) -> WorkerReply:
