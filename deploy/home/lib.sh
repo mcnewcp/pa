@@ -140,6 +140,9 @@ PA_DIAGNOSES=$PA_DATA_ROOT/diagnoses
 # takes it whole, and a cut takes a copy (research-log/ in the cut), which stays on the devbox
 # too (push_cut).
 PA_RESEARCH_LOG=$PA_DATA_ROOT/research-log
+# Where a failed librarian run, dreaming run or research recording keeps its whole error
+# (DataRoot.run_errors): it quotes pages and lint findings, so it's real content, files 0600.
+PA_RUN_ERRORS=$PA_DATA_ROOT/run-errors
 # Where a diagnosis's checked findings are released for a development session to read
 # (pa_home.config.load_released_directory): outside this checkout and the data root. A leading
 # ~/ is the home directory, as that reads it.
@@ -229,6 +232,11 @@ PA_NIGHTLY_AT=03:00
 # many days apart its runs are. Weekly since dreaming went live (#153); 0 turns the step off.
 # `librarian.sh dream` runs one by hand either way.
 PA_DREAMING_INTERVAL_DAYS=7
+# The research step (#184, #222), a step of the nightly job: the most questions it sends the
+# research worker a night. 0 turns lookups off: it sends nothing and records nothing, and the
+# status says lookups are off. Off while asking goes live (#232), until the owner has read on
+# the lookups page every question that would be sent and approved turning them on.
+PA_QUESTIONS_PER_NIGHT=0
 
 # Where the VM sees the store: L0, the wiki and the status read-only, and its own inbox directory,
 # its only way back.

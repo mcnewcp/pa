@@ -43,6 +43,11 @@ LIBRARIAN_STALE_LATER_DAYS_VAR = "PA_LIBRARIAN_STALE_LATER_DAYS"
 LIBRARIAN_QUIET_DAYS_VAR = "PA_LIBRARIAN_QUIET_DAYS"
 # Dreaming's candidates: the most a run is offered.
 LIBRARIAN_CANDIDATE_CAP_VAR = "PA_LIBRARIAN_CANDIDATE_CAP"
+# Dreaming's external facts to check again: how old one is before a near date flags it, how near
+# that date is, and how old one is before it is flagged whatever its page holds.
+LIBRARIAN_FACT_RECHECK_DAYS_VAR = "PA_LIBRARIAN_FACT_RECHECK_DAYS"
+LIBRARIAN_FACT_NEAR_DAYS_VAR = "PA_LIBRARIAN_FACT_NEAR_DAYS"
+LIBRARIAN_FACT_OLD_DAYS_VAR = "PA_LIBRARIAN_FACT_OLD_DAYS"
 # Dreaming's proposals: the most a run may add, and the most that may be open at once.
 LIBRARIAN_NEW_PROPOSALS_VAR = "PA_LIBRARIAN_NEW_PROPOSALS"
 LIBRARIAN_OPEN_PROPOSALS_VAR = "PA_LIBRARIAN_OPEN_PROPOSALS"
@@ -513,6 +518,15 @@ def load_librarian_config(environ: Mapping[str, str] = os.environ) -> LibrarianC
                 environ, LIBRARIAN_STALE_LATER_DAYS_VAR, unset.stale_later_days
             ),
             quiet_days=_positive_integer(environ, LIBRARIAN_QUIET_DAYS_VAR, unset.quiet_days),
+            fact_recheck_days=_positive_integer(
+                environ, LIBRARIAN_FACT_RECHECK_DAYS_VAR, unset.fact_recheck_days
+            ),
+            fact_near_days=_positive_integer(
+                environ, LIBRARIAN_FACT_NEAR_DAYS_VAR, unset.fact_near_days
+            ),
+            fact_old_days=_positive_integer(
+                environ, LIBRARIAN_FACT_OLD_DAYS_VAR, unset.fact_old_days
+            ),
             candidate_cap=_positive_integer(
                 environ, LIBRARIAN_CANDIDATE_CAP_VAR, unset.candidate_cap
             ),

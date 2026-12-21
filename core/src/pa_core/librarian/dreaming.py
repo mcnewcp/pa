@@ -45,6 +45,14 @@ anything fails. It differs in what it asks and what it records:
   it would have: when a loop is due isn't asked of the owner in a proposal. And an undated
   loop it reports as applied is placed in time: its line has an estimate or a date now, or is
   closed (`_placement_problems`, #202). Anything else resumes the session;
+- the session may ask a lookup's question, ask one again, or reword one, as consolidation may,
+  within the room its prompt states (`lookups.cap_problems`), and only on a page of a
+  candidate it settles, named in that candidate's applied outcome: a question line new
+  anywhere else fails the run (`_asked_elsewhere`). It never writes or rewords a fact line
+  (`session.written_fact_findings`). An applied `fact-recheck` candidate asks its fact's
+  question again, in the same words and on the line under the fact, or removes the fact; an
+  applied `needs-lookup` candidate takes its marked question off its page, as it stood
+  (`_lookup_problems`). Anything else resumes the session;
 - it is held to what it changed. A lint error the last commit already had (a rule tightened
   since, or a seeded wiki) neither resumes its session nor fails the run: dreaming has rules
   for its candidates and none for such an error, so it is committed again as it was, for
@@ -75,6 +83,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -98,12 +107,22 @@ from pa_core.librarian.index import write_index
 from pa_core.librarian.kinds import CandidateKind
 from pa_core.librarian.links import rewrite_alias_links
 from pa_core.librarian.lint import (
+    FACT_NEAR_DAYS,
+    FACT_OLD_DAYS,
+    FACT_RECHECK_DAYS,
     QUIET_DAYS,
     STALE_LATER_DAYS,
     Finding,
     LintReport,
     Thresholds,
     lint,
+)
+from pa_core.librarian.lookups import (
+    QUESTION_CAPS,
+    QuestionCaps,
+    asked_questions,
+    cap_problems,
+    waiting_questions,
 )
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
@@ -117,6 +136,7 @@ from pa_core.librarian.run import (
     Librarian,
     WikiRepository,
     last_run_fields,
+    question_room,
     standing_runs,
 )
 from pa_core.librarian.session import (
@@ -146,6 +166,7 @@ from pa_core.librarian.session import (
 )
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
+    EXTERNAL_FACTS,
     INDEX,
     OPEN_LOOPS,
     ORGANIZATION,
@@ -159,11 +180,13 @@ from pa_core.librarian.wiki import (
     Loop,
     Page,
     Proposal,
+    Question,
     WikiLoop,
     citations,
     file_proposals,
     pages,
     parse_loop,
+    parse_question,
     read_loops,
     read_proposals,
     read_retired,
@@ -303,7 +326,10 @@ class DreamingSettings:
     """How long a loop may stay open before it's flagged, as a librarian run's lint has it."""
     stale_later_days: int = STALE_LATER_DAYS
     quiet_days: int = QUIET_DAYS
-    """These two are as `Thresholds` describes them."""
+    fact_recheck_days: int = FACT_RECHECK_DAYS
+    fact_near_days: int = FACT_NEAR_DAYS
+    fact_old_days: int = FACT_OLD_DAYS
+    """These five are as `Thresholds` describes them."""
     candidate_cap: int = CANDIDATE_CAP
     """The most candidates a run is offered; the rest wait for the next run."""
     proposal_caps: ProposalCaps = PROPOSAL_CAPS
@@ -317,6 +343,9 @@ class DreamingSettings:
             self.loop_age_days,
             stale_later_days=self.stale_later_days,
             quiet_days=self.quiet_days,
+            fact_recheck_days=self.fact_recheck_days,
+            fact_near_days=self.fact_near_days,
+            fact_old_days=self.fact_old_days,
         )
 
 
@@ -334,12 +363,15 @@ def run_dreaming(
     now: datetime,
     settings: DreamingSettings = DREAMING_SETTINGS,
     facts: ExternalFacts = NO_FACTS,
+    question_caps: QuestionCaps = QUESTION_CAPS,
 ) -> DreamingOutcome:
     """Runs dreaming once over the wiki as last committed, and commits what it changed.
 
     `now` is what the session is told the current time is, and what the candidates are
     measured against, by `settings`. `facts` are the research log's answers, which lint holds
-    the wiki's fact lines to. With no candidates it does nothing. Raises
+    the wiki's fact lines to, and which give each fact's question. The session may ask
+    questions within `question_caps`, as consolidation may. With no candidates it does
+    nothing. Raises
     LibrarianRunError when the run fails, after restoring the wiki.
     """
     tree = repository.tree
@@ -359,6 +391,7 @@ def run_dreaming(
             thresholds=thresholds,
             history=dreaming_history(repository, now),
             cap=settings.candidate_cap,
+            facts=facts,
         )
         offered, waiting = offer.offered, len(offer.held_back)
         if not offered:
@@ -369,7 +402,16 @@ def run_dreaming(
         linter = partial(lint, l0=l0, owner=owner, thresholds=thresholds, facts=facts)
         committed = Committed(linter(tree).errors)
         result, outcomes, suggestion = _dream(
-            offered, tree, runner, now, linter, committed, settings.proposal_caps, l0, owner
+            offered,
+            tree,
+            runner,
+            now,
+            linter,
+            committed,
+            settings.proposal_caps,
+            question_caps,
+            l0,
+            owner,
         )
         sessions.append((Phase.DREAMING, result))
         # Filed again before the last lint, as every run is. The session's own lint let no
@@ -435,9 +477,11 @@ def count_candidates(
     repository: WikiRepository,
     now: datetime,
     settings: DreamingSettings = DREAMING_SETTINGS,
+    facts: ExternalFacts = NO_FACTS,
 ) -> CandidateCounts:
     """Counts what a dreaming run told that `now` is the time would find in the wiki as it
-    is, by the `settings` and the memory `run_dreaming` goes by. It runs no session and
+    is, by the `settings`, the research log's `facts`, and the memory `run_dreaming` goes by.
+    It runs no session and
     changes nothing: the counts are what a session that may not read the wiki can report of
     it, before a run and after."""
     thresholds = settings.thresholds(now.date())
@@ -449,6 +493,7 @@ def count_candidates(
         thresholds=thresholds,
         history=dreaming_history(repository, now),
         cap=settings.candidate_cap,
+        facts=facts,
     )
     flagged = Counter(str(candidate.kind) for candidate in offer.flagged)
     return CandidateCounts(
@@ -469,13 +514,16 @@ def _dream(
     linter: Linter,
     committed: Committed,
     caps: ProposalCaps,
+    question_caps: QuestionCaps,
     l0: L0Metadata,
     owner: Owner,
 ) -> tuple[SessionResult, tuple[Outcome, ...], Proposed | None]:
     """Runs the dreaming session over `offered`, and returns its result, its outcomes, in the
     candidates' order, and its template suggestion, if it made one. The loops it closes are
-    held to `l0`, for `owner` (`_closure_problems`)."""
+    held to `l0`, for `owner` (`_closure_problems`), and the questions it asks to
+    `question_caps` (`lookups.cap_problems`)."""
     before = tree_state(tree)
+    asked = asked_questions(tree)
     was = pages(tree)
     facts_were = placed_facts(tree)
     loops_were = read_loops(tree)
@@ -540,6 +588,7 @@ def _dream(
             return Refused((*error.problems, *problems))
         problems += _room_problems(outcomes, as_found, left, caps)
         problems += _placement_problems(outcomes, offered, loops_were, read_loops(tree))
+        problems += _lookup_problems(outcomes, offered, was, pages(tree), now.date())
         applied = [o for o in outcomes if isinstance(o, Applied)]
         claimed = {page for o in applied for page in o.pages}
         # A retired page left out of `pages` is a problem to resume for, above; it is claimed.
@@ -550,6 +599,13 @@ def _dream(
                 f"the dreaming session changed {', '.join(unclaimed)}, which no outcome claims; "
                 "dreaming may change a page only to settle a candidate, and its applied "
                 "outcome names it"
+            )
+        strays = _asked_elsewhere(applied, offered, was, pages(tree))
+        if strays:
+            raise LibrarianRunError(
+                f"the dreaming session changed the questions on {', '.join(strays)}, which no "
+                "candidate it applied is about; dreaming asks or rewords a question only on a "
+                "page of a candidate it settles, and that candidate's applied outcome names it"
             )
         return Refused(problems) if problems else outcomes
 
@@ -563,16 +619,25 @@ def _dream(
 
     def lint_with_answered_page(tree: Path) -> LintReport:
         """The run's lint of the wiki, and the host's checks of the answered page, which the
-        session may not change, and of the fact lines, which it may not write, as findings of
-        the same kind: the session is resumed to put them back."""
+        session may not change, of the fact lines, which it may not write, and of the questions
+        it asked against the caps, as findings of the same kind: the session is resumed to put
+        them right."""
         found = linter(tree)
         changed = answered_page_findings(before, tree_state(tree), instead=ONLY_ADDS)
         written = written_fact_findings(facts_were, pages(tree))
-        return replace(found, errors=(*found.errors, *changed, *written))
+        capped = [
+            Finding(past.path, problem, past.line)
+            for past, problem in cap_problems(asked, asked_questions(tree), question_caps)
+        ]
+        return replace(found, errors=(*found.errors, *changed, *written, *capped))
 
     result, outcomes = run_reporting_session(
         Phase.DREAMING,
-        dreaming_prompt(offered, runner.paths)
+        dreaming_prompt(
+            offered,
+            runner.paths,
+            room=question_room(len(waiting_questions(asked)), question_caps),
+        )
         + "\n"
         + proposals_prompt(as_found, caps, runner.paths)
         + "\n"
@@ -1050,6 +1115,124 @@ def _placement_problems(
     return problems
 
 
+def _lookup_problems(
+    outcomes: Sequence[Outcome],
+    offered: Sequence[Candidate],
+    was: Sequence[Page],
+    left: Sequence[Page],
+    today: date,
+) -> list[str]:
+    """What's wrong with the lookups' candidates a session reports as applied, among those it
+    was `offered`, given the pages as last committed (`was`) and as it left them (`left`), on
+    a run told the day is `today`.
+
+    An applied `fact-recheck` candidate asks its fact's question again: its fact line stands
+    as it was, and the line under it is a question line asking the candidate's question in
+    the same words, asked `today`, which the research step answers that night, replacing the
+    fact only with a new answer. Or it removed the fact line, as for an old fact that no
+    longer matters. An applied `needs-lookup` candidate takes its marked line off its page:
+    reworded, which asks anew, removed, or removed with its answer written elsewhere on the
+    page from an episode. Its question asked again in the same words, unmarked, is no
+    rewording: it found nothing as it stands.
+    """
+    by_id = {candidate.id: candidate for candidate in offered}
+    lines_were = {page.path: _external(page) for page in was}
+    lines_left = {page.path: _external(page) for page in left}
+    problems: list[str] = []
+    for outcome in outcomes:
+        if not isinstance(outcome, Applied):
+            continue
+        candidate = by_id.get(outcome.candidate)
+        if candidate is None or candidate.question is None or candidate.line is None:
+            continue
+        stood = _line_at(lines_were.get(candidate.path, ()), candidate.line)
+        if stood is None:
+            continue
+        if candidate.kind is CandidateKind.FACT_RECHECK:
+            again = Question(candidate.question, today, ("<id>",))
+            holding = [
+                lines for lines in lines_left.values() if any(line == stood for _, line in lines)
+            ]
+            if not holding or any(_asks_under(lines, stood, again) for lines in holding):
+                continue
+            problems.append(
+                f"{candidate.id} is applied, but {candidate.path} doesn't ask again under its "
+                f"fact line: `{again.line}`, on the line under `{stood}`, in the same words, "
+                "asked today, citing the episodes that make the date matter. An applied "
+                f"`{CandidateKind.FACT_RECHECK}` candidate leaves the fact line as it is and "
+                "asks its question again under it, or removes the fact line. Write it, or "
+                "put the page back as it was and dismiss the candidate"
+            )
+        elif candidate.kind is CandidateKind.NEEDS_LOOKUP:
+            lines = [line for _, line in lines_left.get(candidate.path, ())]
+            waiting = {
+                question.question
+                for line in lines
+                if (question := parse_question(line)) and question.no_answer is None
+            }
+            if stood not in lines and candidate.question not in waiting:
+                continue
+            problems.append(
+                f"{candidate.id} is applied, but {candidate.path} still asks "
+                f"`{candidate.question}` as it did, which found nothing as it stands. An "
+                f"applied `{CandidateKind.NEEDS_LOOKUP}` candidate rewords the question, "
+                "asked today, removes its line, or removes it and writes the answer an "
+                "episode now gives where it belongs on the page. Do one, or put the line back "
+                "as it was and dismiss the candidate"
+            )
+    return problems
+
+
+def _asked_elsewhere(
+    applied: Sequence[Applied],
+    offered: Sequence[Candidate],
+    was: Sequence[Page],
+    left: Sequence[Page],
+) -> list[str]:
+    """The pages, as a session `left` them, holding a question line the wiki held on no page
+    as last committed (`was`), each one that isn't a page of a candidate it was `offered`
+    whose `applied` outcome names it: a question asked, asked again, or reworded where no
+    candidate it settled is about. A line carried unchanged to another page, as a merge or a
+    retirement's fold carries it, is none."""
+    by_id = {candidate.id: candidate for candidate in offered}
+    judged = {
+        path
+        for outcome in applied
+        if (candidate := by_id.get(outcome.candidate)) is not None
+        for path in candidate.pages
+        if path in outcome.pages
+    }
+    stood = {line for page in was for _, line in _external(page) if parse_question(line)}
+    return [
+        page.path
+        for page in left
+        if page.path not in judged
+        and any(parse_question(line) and line not in stood for _, line in _external(page))
+    ]
+
+
+def _external(page: Page) -> list[tuple[int, str]]:
+    """The non-blank lines of `page`'s External facts section, each with its number on the
+    page, in order."""
+    section = page.section(EXTERNAL_FACTS)
+    return list(section.lines) if section else []
+
+
+def _line_at(lines: Sequence[tuple[int, str]], number: int) -> str | None:
+    """The line numbered `number` among `lines`, if one is."""
+    return next((line for at, line in lines if at == number), None)
+
+
+def _asks_under(lines: Sequence[tuple[int, str]], fact: str, again: Question) -> bool:
+    """Whether a line of `lines` that is `fact` has under it, as the section's next line, a
+    question line asking `again`'s question on its day, unmarked, whatever it cites."""
+    for (_, above), (_, below) in pairwise(lines):
+        question = parse_question(below)
+        if above == fact and question and replace(question, citations=again.citations) == again:
+            return True
+    return False
+
+
 def _placed(loops: Sequence[WikiLoop], episodes: Collection[str]) -> int:
     """How many of `loops` that cite all of `episodes` as opening them are placed in time:
     closed, or with a due date or an estimate."""
@@ -1245,9 +1428,9 @@ def _asking(outcome: Outcome) -> str | None:
 CANDIDATES_PROMPT_HEADING = "## Candidates"
 
 
-def dreaming_prompt(offered: Sequence[Candidate], paths: SessionPaths) -> str:
-    """What the dreaming session is asked: the candidates, as a JSON block under
-    `CANDIDATES_PROMPT_HEADING`."""
+def dreaming_prompt(offered: Sequence[Candidate], paths: SessionPaths, *, room: str) -> str:
+    """What the dreaming session is asked: how many questions it may ask (`room`, a sentence
+    of prose), and the candidates, as a JSON block under `CANDIDATES_PROMPT_HEADING`."""
     folders = [f"`{paths.wiki / folder}`" for folder in PAGE_FOLDERS]
     return (
         f"Phase: {Phase.DREAMING}\n\n"
@@ -1261,6 +1444,8 @@ def dreaming_prompt(offered: Sequence[Candidate], paths: SessionPaths) -> str:
         f"and never write `{INDEX}`: the host generates it.\n\n"
         "End your final message with the outcomes, as CLAUDE.md describes them: the run can't "
         "be committed without one outcome for every candidate.\n\n"
+        "A question you ask, ask again, or reword in other words goes on a page of a candidate "
+        f"you settle, as CLAUDE.md's Dreaming section says. {room}\n\n"
         f"{CANDIDATES_PROMPT_HEADING}\n\n"
         "Each candidate has its `id`, its `kind`, the `pages` it is about (for an own task "
         f"that is on no page, `{OWN_TASKS}`), and the file "

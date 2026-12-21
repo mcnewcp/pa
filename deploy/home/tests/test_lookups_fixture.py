@@ -296,7 +296,13 @@ of plain words that names no site."""
 
 class _NoWorker:
     """The research step's worker in the fixture, which nothing reaches: the research log
-    settles every question before the step would send one."""
+    settles every question before the step would send one, so it is never made ready either."""
+
+    def ready(self) -> None:
+        raise AssertionError(
+            "the fixture's recording made its worker ready: every waiting question should be "
+            "settled by the research log, and no worker session starts in a fixture run"
+        )
 
     def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
         raise AssertionError(

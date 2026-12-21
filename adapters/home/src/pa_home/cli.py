@@ -22,7 +22,7 @@ from pa_core.librarian.session import (
     LibrarianRunError,
 )
 from pa_core.renormalize import renormalize
-from pa_core.status import CheckOffCounts, DreamingRun, Failure, read_status
+from pa_core.status import CheckOffCounts, DreamingRun, Failure, Status, read_status
 from pa_home import librarian, research
 from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
@@ -170,7 +170,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Run the nightly job under the data root's lock: a capture cycle with "
         "reconciliation, then the librarian run, then a dreaming run when one is due "
         f"(every {LIBRARIAN_DREAMING_INTERVAL_VAR} days, {DREAMING_INTERVAL_DAYS} unless set; "
-        "0 for never), then the "
+        "0 for never), then the research step (up to "
+        f"{RESEARCH_QUESTIONS_VAR} questions sent, 0 for none, whatever the librarian run "
+        "did), then the "
         "backup, each recorded in the status, publishing the wiki view after each step that "
         "changes the wiki. A step that fails doesn't stop the next. Skips if another job holds "
         "the lock.",
@@ -178,8 +180,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser(
         "status",
         help="Print how current the PA is: each source's watermark, cadence, and failures, and "
-        "the last ingest, librarian run, dreaming run, and backup, with how many proposals "
-        "are open and when the wiki view was last published. Prints no content.",
+        "the last ingest, librarian run, dreaming run, research step, and backup, with how "
+        "many proposals are open, how many questions wait and whether lookups are off, and "
+        "when the wiki view was last published. Prints no content.",
     )
     view = commands.add_parser("view", help="Manage the wiki view in the owner's vault.")
     view_commands = view.add_subparsers(dest="view_command", required=True)
@@ -400,7 +403,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Send the questions waiting on the wiki's pages to the research worker, oldest "
         f"first, up to the night's cap ({RESEARCH_QUESTIONS_VAR}, 0 for none), each in a "
         "fresh session told the question and today's date alone; keep every lookup in the "
-        "research log; and record each answer on its page as a fact line, in one commit. "
+        "research log; and record each answer on its page as a fact line, in one commit; "
+        "then record the step in the status and publish the wiki view, when one is named. "
         "Prints counts only. Refused while another job holds the data root's lock.",
     )
     args = parser.parse_args(argv)
@@ -688,6 +692,15 @@ def _nightly(data_root: DataRoot) -> int:
         print(f"pa: nightly: dreaming: {outcome.dreaming_failure}", file=sys.stderr)
     if outcome.view_after_dreaming is not None:
         _report_publish(outcome.view_after_dreaming, "nightly: dreaming: view")
+    if outcome.research is not None:
+        # As the step recorded itself.
+        run = read_status(data_root.status).research.last_run
+        if run is not None:
+            print(f"nightly: research: {research.report(run)}")
+    if outcome.research_failure is not None:
+        print(f"pa: nightly: research: {outcome.research_failure}", file=sys.stderr)
+    if outcome.view_after_research is not None:
+        _report_publish(outcome.view_after_research, "nightly: research: view")
     if outcome.snapshot is not None:
         print(f"nightly: backup: took snapshot {outcome.snapshot[:8]}")
     if outcome.backup_failure is not None:
@@ -801,6 +814,15 @@ def _print_status(data_root: DataRoot) -> None:
     print(f"dreaming: last run {'never' if dreamed is None else _dreamed(dreamed, moment)}")
     waiting = status.wiki.open_proposals
     print(f"proposals: {'not counted yet' if waiting is None else f'{waiting} open'}")
+    looked_up = status.research.last_run
+    if looked_up is None:
+        last_step = "never"
+    else:
+        outcome = research.report(looked_up)
+        done = f"succeeded, {outcome}" if looked_up.succeeded else outcome
+        last_step = f"{moment(looked_up.at)} {done}"
+    print(f"research: last run {last_step}; last failure {failure(status.research.last_failure)}")
+    print(f"lookups: {_lookups(status)}")
     print(
         f"view: last published {moment(status.view.last_published)}; "
         f"last failure {failure(status.view.last_failure)}"
@@ -830,6 +852,22 @@ def _print_status(data_root: DataRoot) -> None:
             f"assistant login: {ends} (checked {moment(login.checked_at)})"
             f"{again if status.login_ending(now=now) else ''}"
         )
+
+
+def _lookups(status: Status) -> str:
+    """What `pa status` says of lookups: whether they are off, as the last research step ran,
+    and how many questions wait on the wiki's pages."""
+    waiting = status.wiki.questions_waiting
+    run = status.research.last_run
+    cap = None if run is None else run.questions_per_night
+    if waiting is None and cap is None:
+        return "not counted yet"
+    counted = "questions not counted yet" if waiting is None else f"{waiting} questions waiting"
+    if cap is None:
+        return counted
+    if cap == 0:
+        return f"off ({RESEARCH_QUESTIONS_VAR} is 0); {counted}"
+    return f"up to {cap} questions a night; {counted}"
 
 
 def _check_off_counts(counts: CheckOffCounts) -> str:
@@ -945,6 +983,8 @@ def _research(data_root: DataRoot) -> None:
     holds the lock: a lookup by hand is asked for now."""
     owner, time_zone = load_owner(), load_time_zone()
     librarian_config, config = load_librarian_config(), load_research_config()
+    view = load_capture_config().view
+    publish = None
     try:
         with data_root_lock(data_root):
             outcome = research.run(
@@ -954,6 +994,10 @@ def _research(data_root: DataRoot) -> None:
                 librarian=librarian_config,
                 config=config,
             )
+            if view is not None:
+                publish = publish_view(
+                    data_root, view, time_zone=time_zone, now=lambda: datetime.now(UTC)
+                )
     except LibrarianRunError as error:
         failed = _failed_run(error, data_root.run_errors / research.RESEARCH_ERROR)
         # The run's error quotes content, but its notes don't (pa_home.research_worker).
@@ -966,14 +1010,18 @@ def _research(data_root: DataRoot) -> None:
             f"research: lookups are off ({RESEARCH_QUESTIONS_VAR} is 0); "
             f"{outcome.waiting} questions waiting{refused}"
         )
-        return
-    counts = ", ".join(f"{count} {name}" for name, count in outcome.counts.items())
-    committed = "nothing to commit" if outcome.commit is None else f"committed {outcome.commit[:8]}"
-    print(
-        f"research: sent {len(outcome.lookups)} ({counts}); {outcome.waiting} waiting{refused}; "
-        f"{outcome.from_log} settled from the log; {outcome.facts} fact lines recorded, "
-        f"{outcome.marked} marked no answer; {committed}"
-    )
+    else:
+        counts = ", ".join(f"{count} {name}" for name, count in outcome.counts.items())
+        committed = (
+            "nothing to commit" if outcome.commit is None else f"committed {outcome.commit[:8]}"
+        )
+        print(
+            f"research: sent {len(outcome.lookups)} ({counts}); {outcome.waiting} "
+            f"waiting{refused}; {outcome.from_log} settled from the log; {outcome.facts} fact "
+            f"lines recorded, {outcome.marked} marked no answer; {committed}"
+        )
+    if publish is not None:
+        _report_publish(publish, "research run: view")
 
 
 def _count_candidates(data_root: DataRoot) -> None:

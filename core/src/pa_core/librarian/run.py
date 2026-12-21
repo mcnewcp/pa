@@ -89,7 +89,13 @@ from pa_core.librarian.identity import IdentityTable, identity_table
 from pa_core.librarian.index import write_index
 from pa_core.librarian.links import rewrite_alias_links
 from pa_core.librarian.lint import Finding, LintReport, Thresholds, lint
-from pa_core.librarian.lookups import QUESTION_CAPS, QuestionCaps, asked_questions, cap_problems
+from pa_core.librarian.lookups import (
+    QUESTION_CAPS,
+    QuestionCaps,
+    asked_questions,
+    cap_problems,
+    waiting_questions,
+)
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.retirement import still_retired, update_retired
@@ -555,7 +561,7 @@ def _consolidate(
             {page.slug: page.path for page in pages(tree)},
             runner.paths,
             retired=read_retired(tree),
-            waiting=len(asked),
+            waiting=len(waiting_questions(asked)),
             question_caps=question_caps,
         )
         + "\n"
@@ -915,8 +921,9 @@ def warnings_prompt(warnings: Sequence[Finding]) -> str:
     return (
         f"{WARNINGS_HEADING}\n\n"
         "Lint's open warnings about the wiki, which don't block the run: orphan pages, loops "
-        "past due or open too long, duplicate candidates, and slugs that have reached the page "
-        "threshold without a page. Act only on the warnings about pages you touch in this run, "
+        "past due or open too long, duplicate candidates, slugs that have reached the page "
+        "threshold without a page, and questions that got no answer. Act only on the warnings "
+        "about pages you touch in this run, "
         "where the evidence settles them; leave the rest.\n\n"
         f"```json\n{as_json(listed)}\n```\n"
     )

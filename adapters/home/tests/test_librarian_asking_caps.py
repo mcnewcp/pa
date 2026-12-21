@@ -217,6 +217,26 @@ def test_the_consolidation_prompt_states_the_room_left_by_the_questions_waiting(
     assert room in started["prompt"]
 
 
+def test_a_question_marked_no_answer_isnt_waiting_and_takes_no_room(data_root: Path):
+    """It isn't sent again as it stands (#225): only its rewording would be."""
+    standing = with_waiting(data_root, 15)
+    marked = [line.replace(" [ep:", f" · no answer {ASKED} [ep:") for line in standing[:3]]
+    page = data_root / "wiki" / LODGE
+    page.write_text(lodge_page(*marked, *standing[3:]))
+    repository = GitWikiRepository.open(data_root / "wiki", data_root / "wiki.git")
+    repository.commit(repository.commits()[0].message)
+    script(data_root, consolidation=writing(*marked, *asking(3, standing[3:])))
+
+    assert main(["librarian", "run"]) == 0
+
+    started = sessions(data_root, "consolidation")[-1]
+    assert (
+        "You may ask at most 3 new questions in this run (12 are waiting, and at most 15 may "
+        "wait at once)"
+    ) in started["prompt"]
+    assert "--resume" not in started["argv"]
+
+
 def test_a_consolidation_that_asks_past_the_runs_cap_is_shown_the_cap_and_drops_one(
     data_root: Path,
 ):
