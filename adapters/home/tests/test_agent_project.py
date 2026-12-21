@@ -24,6 +24,7 @@ from pa_core.status import (
     ActionItemCounts,
     CheckOffCounts,
     DreamingRun,
+    ResearchRun,
     Status,
     ViewStatus,
 )
@@ -461,6 +462,116 @@ def test_with_a_wiki_the_action_items_page_is_never_evidence_and_isnt_among_the_
     assert not [path for path in _files(target) if "action-items" in path.name]
 
 
+def test_with_a_wiki_an_external_fact_is_passed_on_as_a_dated_web_lookup_never_as_an_episode(
+    tmp_path: Path, instance
+):
+    """A fact line is what a web search said on one day: the owner hears it as that, cited by
+    its lookup, and nothing about their world rests on it (#184, stories 85 and 86)."""
+    section = _wiki_section(tmp_path, instance)
+
+    # What a fact line is, as the schema writes it, and where the schema gives its format.
+    assert "`## External facts`" in section
+    assert "what a web search said on one day, public and possibly wrong" in section
+    rule = _rule(section, "Pass an external fact on as a web lookup with its date")
+    # Said as a lookup, dated by the line's retrieval day, cited by its lookup.
+    assert '"A web lookup on Mar 28 found' in rule
+    assert "[web:W12]" in rule
+    assert "the date after `retrieved`" in rule
+    # Never an episode, and never what someone said or did.
+    assert "Never cite it as an episode" in rule
+    assert "rest no claim about what someone said, did or owes on it" in rule
+    # The citation rule in the steps names it as the one other citation.
+    steps = section[section.index("For each question:") : section.index("The librarian builds")]
+    assert "never a page, a day log or a proposal" in steps
+    assert "The one other citation is an external fact's lookup" in steps
+
+
+def test_with_a_wiki_a_waiting_or_unanswered_lookup_is_said_so_the_owner_knows_the_gap_is_known(
+    tmp_path: Path, instance
+):
+    """A question line is a gap the PA knows of: waiting to be sent, or marked as having found
+    nothing (#184, story 87)."""
+    section = _wiki_section(tmp_path, instance)
+
+    # The two states a question line is in, as the schema marks them.
+    assert "A question line, `[needs lookup: …]`, is a lookup waiting to be sent" in section
+    # Marked when it found nothing or failed too often: either way, it got no answer.
+    assert "marked ` · no answer <day>`, one that got no answer, on that day" in section
+    rule = _rule(section, "When a question bears on what the owner asked")
+    for value in (
+        "say that the gap is known",
+        "a lookup is waiting",
+        "it got no answer, and on what day",
+    ):
+        assert value in rule, value
+    # A question is no answer: what it asks is still unknown.
+    assert "A question line says only what is still unknown" in rule
+
+
+def test_with_a_wiki_a_request_for_a_lookup_is_restated_as_one_public_question_for_the_librarian(
+    tmp_path: Path, instance
+):
+    """The assistant can't browse; the librarian asks the lookup from the captured exchange
+    alone, so the restatement stands on its own. The librarian may drop the question or hold
+    it past its caps, and the research step may leave it waiting, find nothing or fail, so
+    the assistant says where the answer will be and how soon at the earliest, and promises
+    no night. A request with no page yet to go on is told plainly (#184, stories 4, 12, 88
+    and 89)."""
+    section = _wiki_section(tmp_path, instance)
+
+    rule = _rule(section, "When the owner asks you to look something up")
+    # It says it can't browse, restates one public question, and says when the answer comes.
+    for value in (
+        "say that you can't browse the web",
+        "restate the question in one public sentence",
+        "as a stranger could ask it",
+        "stand on its own",
+    ):
+        assert value in rule, value
+    # Noted for the librarian, which may ask it: the answer's place and its earliest night.
+    for value in (
+        "say when to expect the answer",
+        "may ask it as a lookup",
+        "once a lookup is answered, the answer is on its page",
+        "the night it is asked at the earliest",
+        "promise it for no night",
+    ):
+        assert value in rule, value
+    assert "tonight" not in rule
+    # The example is the schema's public form: the thing, its place, and its date.
+    assert "What time does the Harvest 10K in Asheville start on 2027-04-17?" in rule
+    # A lookup may stand on a page of any type, as the schema allows.
+    assert "a page of the wiki, of any type" in rule
+    # With no page yet, it says so, and that a lookup waits for one: the librarian may make
+    # the page from the same exchange.
+    for value in ("no page yet it could belong to", "a lookup can be asked only once there is one"):
+        assert value in rule, value
+    assert "no lookup will be asked" not in rule
+
+
+def test_with_a_wiki_a_facts_sources_are_on_the_lookups_page_which_the_assistant_never_reads(
+    tmp_path: Path, instance
+):
+    """The sources stay in the research log and on the view's lookups page; the assistant points
+    the owner there, by the page's link and the record's heading (#184, story 90)."""
+    target = _render(instance, wiki=tmp_path / "data" / "wiki", status=_status(tmp_path))
+    claude_md = " ".join((target / "CLAUDE.md").read_text().split())
+    section = claude_md.split("## Find your way with the wiki")[1].split("## How current")[0]
+
+    rule = _rule(section, "For a fact's sources, point the owner to their lookups page")
+    # Where the page is in the owner's copy of the wiki, and how to find the fact's record.
+    for value in ("`[[lookups]]`", "under Sent", "the heading that starts with its lookup's id"):
+        assert value in rule, value
+    # Its Sent is the research log's and its Waiting the wiki's questions.
+    assert "a rendering of the research log and the wiki's question lines" in rule
+    # The page is no evidence, and it is nowhere the assistant reads.
+    assert "it isn't in any directory you read" in rule
+    assert "you never hold a fact's sources" in rule
+    settings = json.loads((target / SETTINGS).read_text())
+    assert len(settings["permissions"]["additionalDirectories"]) == 4
+    assert not [path for path in _files(target) if "lookups" in path.name]
+
+
 def test_with_a_wiki_the_settings_attach_it_after_l0_and_scratch(tmp_path: Path, instance):
     wiki = tmp_path / "data" / "wiki"
     target = _render(instance, wiki=wiki)
@@ -662,6 +773,50 @@ def test_with_a_status_and_a_wiki_the_assistant_reports_the_action_items_in_coun
     assert "These are counts only" in report
 
 
+def test_with_a_status_and_a_wiki_the_assistant_reports_the_last_research_step_in_counts(
+    tmp_path: Path, instance
+):
+    """Sent, answered, no answer, failed, waiting, facts recorded and cost, and whether lookups
+    are off (#184, story 96)."""
+    section = _wiki_status_section(tmp_path, instance)
+    research = section[section.index("`research.last_run`") :]
+    named = set(re.findall(r"`([a-z_.]+)`", research))
+
+    # Every field the status holds of the step is described, and every name is the status's.
+    assert set(ResearchRun.model_fields) | {"research.last_failure"} <= named
+    assert "wiki.questions_waiting" in named
+    assert named <= _status_names(), named - _status_names()
+    # What the assistant reports when asked.
+    report = research[research.index("When the owner asks whether lookups are working") :]
+    for value in (
+        "when it ran",
+        "in the owner's local time",
+        "whether it succeeded",
+        "how many questions it sent",
+        "answered",
+        "got no answer",
+        "failed",
+        "waiting",
+        "fact lines it recorded",
+        "what it cost",
+    ):
+        assert value in report, value
+    # Lookups off is a cap of 0, said whenever a lookup is taken or reported waiting, and in
+    # place of when to expect the answer, never beside it.
+    off = _rule(research, "Lookups are off")
+    assert "when `research.last_run.questions_per_night` is 0" in off
+    assert "When you take a lookup or say one is waiting" in off
+    assert "in place of when to expect the answer" in off
+    # The wiki's rule for a request, rendered beside it, names the expectation this replaces.
+    claude_md = " ".join((instance["target"] / "CLAUDE.md").read_text().split())
+    assert "say when to expect the answer" in _rule(claude_md, "When the owner asks you to look")
+    # Before the first step, after a failed one, and the counts are only counts.
+    for value in ("no research step has been recorded yet", "give its `reason`"):
+        assert value in report, value
+    assert "These are counts only" in report
+    assert "on the owner's lookups page" in report
+
+
 def test_without_both_a_status_and_a_wiki_the_project_says_nothing_of_dreaming_runs(
     tmp_path: Path, instance
 ):
@@ -677,6 +832,9 @@ def test_without_both_a_status_and_a_wiki_the_project_says_nothing_of_dreaming_r
             assert value not in claude_md, (wiki, status, value)
         # Nor of the action items page's counts, which are the wiki's loops, counted.
         for value in ("view.action_items", "check_offs", "last_published"):
+            assert value not in claude_md, (wiki, status, value)
+        # Nor of the research step, which answers the wiki's lookups.
+        for value in ("research.", "questions_per_night", "research step"):
             assert value not in claude_md, (wiki, status, value)
 
 
@@ -709,11 +867,43 @@ def test_without_a_wiki_the_project_says_nothing_of_one(instance):
     target = _render(instance)
 
     claude_md = (target / "CLAUDE.md").read_text()
-    for value in ("index.md", "wiki-schema.md", "librarian", "proposal", "loop", "waiting on"):
+    for value in (
+        "index.md",
+        "wiki-schema.md",
+        "librarian",
+        "proposal",
+        "loop",
+        "waiting on",
+        "lookup",
+        "web:",
+        "External facts",
+    ):
         assert value not in claude_md, value
     assert not (target / "wiki-schema.md").exists()
     settings = json.loads((target / SETTINGS).read_text())
     assert len(settings["permissions"]["additionalDirectories"]) == 2
+
+
+def test_the_wiki_and_status_instructions_render_the_same_for_either_instance(tmp_path: Path):
+    """Both instances read the same rules of lookups and the research step: only the owner and
+    the paths differ (#184)."""
+    other = Owner(name="Wren Okafor", email_addresses=("wren@example.org",))
+    rendered = []
+    for owner, root in ((OWNER, tmp_path / "home"), (other, tmp_path / "synthetic")):
+        target, wiki, status = root / "rendered", root / "wiki", root / "status" / "status.json"
+        render_agent_project(
+            target, owner=owner, l0=root / "l0", scratch=root / "scratch", wiki=wiki, status=status
+        )
+        text = (target / "CLAUDE.md").read_text()
+        sections = text[text.index("## Find your way with the wiki") :]
+        rendered.append(sections.replace(str(wiki), "WIKI").replace(str(status), "STATUS"))
+
+    home, synthetic = rendered
+    assert home == synthetic
+    for value in ("External facts", "lookups page", "research.last_run"):
+        assert value in home, value
+    for value in ("Argus", "Wren", str(tmp_path)):
+        assert value not in home, value
 
 
 def test_the_source_project_names_no_owner_and_no_instance_path():
