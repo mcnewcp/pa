@@ -13,9 +13,11 @@ it. What to send and what recording does are the Lookups module's rules
    third night. Hold each other question to the question's form again, and pick the ones to
    send tonight, asked earliest first, up to the night's cap (`lookups.questions_to_send`). A
    cap of 0 sends nothing and records nothing.
-3. Send each in a fresh worker session (`worker.ResearchWorker`), told the question and the
-   day and nothing else. Its record goes into the research log as sent before the session
-   starts, and with its outcome after it (`lookups.judged`): whether an answer was found is
+3. Make the worker ready (`worker.ResearchWorker.ready`), when there is a question to send,
+   and send each in a fresh worker session, told the question and the day and nothing else.
+   A worker that can't be made ready fails the step before any record is written. A
+   question's record goes into the research log as sent before its session starts, and with
+   its outcome after it (`lookups.judged`): whether an answer was found is
    the host's to say, never the worker's. An outcome the log can't take is written as a
    failure instead, so no record the step goes on from stands as sent. An answer out of form
    is asked for once more, in a session and a record of its own (`lookups.asks_again`); a
@@ -150,6 +152,9 @@ def run_research(
             asked, cap, records=log.records(), now=now, reuse_days=reuse_days
         )
         lookups: list[Lookup] = []
+        if sending.send:
+            # Before the first record: a worker that can't take a question leaves none.
+            worker.ready()
         for question in sending.send:
             for _ in range(2):
                 sent = Lookup(

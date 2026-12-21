@@ -65,6 +65,14 @@ class WorkerFailure:
 class ResearchWorker(Protocol):
     """Asks the web one public question, in a fresh session that keeps nothing afterwards."""
 
+    def ready(self) -> None:
+        """Makes the worker ready to take questions, such as starting the VM its sessions run
+        in: the step calls it once, before it writes its first question's record, and only
+        when it has a question to send. Raises when the worker can't be made ready, and the
+        step then fails with no record written, so the log never says a question left that
+        didn't."""
+        ...
+
     def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
         """`question`, as it is sent, on `day`, the owner's today: the session is told those
         two and nothing else."""

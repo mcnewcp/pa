@@ -1080,6 +1080,9 @@ class Worker:
         self.behaviours = behaviours
         self.sessions: Counter[tuple[str, date]] = Counter()
 
+    def ready(self) -> None:
+        pass
+
     def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
         turn = sum(n for (asked, _), n in self.sessions.items() if asked == question)
         self.sessions[(question, day)] += 1
@@ -1364,6 +1367,27 @@ def test_a_sandbox_that_fails_to_start_sends_nothing_and_is_still_taken_down(
     assert [command for command, *_ in sandbox_commands(sandbox)] == ["start", "stop"]
     assert sessions(data_root, "research") == []
     assert commits(data_root) == before
+    # Nothing left the devbox, so the log says nothing did: no record stands as sent, and no
+    # night counts as the question's failure.
+    assert records(data_root) == ()
+
+
+def test_a_question_whose_step_found_the_sandbox_down_is_sent_whole_the_next_time(
+    data_root: Path, sandbox: Path, tmp_path: Path
+):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered()})
+    failing = tmp_path / "sandbox-fail"
+    failing.write_text("start")
+    for _ in range(FAILED_NIGHTS):
+        assert research() == 1
+    failing.unlink()
+
+    assert research() == 0
+
+    [lookup] = records(data_root)
+    assert lookup.outcome is Outcome.ANSWERED
+    assert parse_fact(committed(data_root).splitlines()[-1]) is not None
 
 
 def test_a_sandbox_that_fails_to_stop_fails_the_step_and_the_log_keeps_its_answers(
