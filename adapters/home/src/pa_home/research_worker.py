@@ -85,7 +85,10 @@ def worker_prompt(question: str, day: date) -> str:
 def research_worker(config: ResearchConfig) -> Iterator[ClaudeResearchWorker]:
     """The research worker for one step, run as `config` says: the worker's project rendered
     into a temporary directory, and, with a sandbox, the sandbox started at the step's first
-    question and stopped after its last, whatever happened. Both are gone when it exits."""
+    question and stopped after its last, whatever happened. Both are gone when it exits.
+
+    When the step fails and the sandbox then fails to stop too, the step's error is the one
+    raised, with the stop's failure added to it as a note."""
     with tempfile.TemporaryDirectory(prefix="pa-research-") as directory:
         project = Path(directory) / "project"
         render_research_project(project)
@@ -94,8 +97,13 @@ def research_worker(config: ResearchConfig) -> Iterator[ClaudeResearchWorker]:
             yield ClaudeResearchWorker(
                 config, command=config.command or (), project=project, sandbox=sandbox
             )
-        finally:
-            sandbox.stop()
+        except BaseException as error:
+            try:
+                sandbox.stop()
+            except ResearchSandboxError as stopping:
+                error.add_note(str(stopping))
+            raise
+        sandbox.stop()
 
 
 @dataclass

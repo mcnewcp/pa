@@ -28,7 +28,9 @@ import pytest
 from pa_core.librarian.lint import Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Search, Source
+from pa_core.librarian.session import LibrarianRunError
 from pa_core.owner import Owner
+from pa_home import research as research_step
 from pa_home import research_project
 from pa_home.cli import main
 from pa_home.config import DataRoot, load_research_config
@@ -605,7 +607,7 @@ def stand_in_sandbox(directory: Path, claude: Path) -> Path:
     "research"`, records each command but `claude` to `sandbox.jsonl`, and runs the stand-in
     `claude` there. As in a VM, `claude` runs apart from the command that started it, so killing
     that command doesn't kill it; `kill` does, recording whether the session was still alive.
-    `sandbox-fail` holding a command's name makes that command fail."""
+    `sandbox-fail` holding a command's name, one a line, makes that command fail."""
     script = directory / "sandbox"
     script.write_text(
         f"#!{sys.executable}\n"
@@ -632,7 +634,7 @@ def stand_in_sandbox(directory: Path, claude: Path) -> Path:
                 with (HERE / "sandbox.jsonl").open("a") as log:
                     log.write(json.dumps([command, *args]) + "\\n")
             failing = HERE / "sandbox-fail"
-            if failing.exists() and failing.read_text().strip() == command:
+            if failing.exists() and command in failing.read_text().split():
                 print(f"the sandbox can't {command}", file=sys.stderr)
                 sys.exit(1)
             if command == "start":
@@ -771,6 +773,46 @@ def test_a_sandbox_that_fails_to_stop_fails_the_step_and_the_log_keeps_its_answe
     assert "research worker's sandbox failed to stop" in capsys.readouterr().err
     [lookup] = records(data_root)
     assert lookup.outcome is Outcome.ANSWERED
+
+
+def test_a_sandbox_that_fails_to_start_then_to_stop_reports_both_the_start_first(
+    data_root: Path, sandbox: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered()})
+    (tmp_path / "sandbox-fail").write_text("start\nstop\n")
+
+    assert research() == 1
+
+    err = capsys.readouterr().err
+    assert "research worker's sandbox failed to start" in err
+    assert err.index("failed to start") < err.index("failed to stop")
+
+
+def test_a_failed_recording_stays_the_steps_error_when_the_sandbox_then_fails_to_stop(
+    data_root: Path,
+    sandbox: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The recording's error is kept under the data root, with the stop's failure after it."""
+
+    def failed_recording(*, worker: Any, **_: Any) -> None:
+        worker.sandbox.start()
+        raise LibrarianRunError("the recording has 1 lint errors:\n- a fictional finding")
+
+    monkeypatch.setattr(research_step, "run_research", failed_recording)
+    ask(data_root, question_line(CHECK_IN))
+    (tmp_path / "sandbox-fail").write_text("stop")
+
+    assert research() == 1
+
+    err = capsys.readouterr().err
+    assert "the run failed and was discarded" in err
+    assert "research worker's sandbox failed to stop" in err
+    kept = (DataRoot(data_root).run_errors / research_step.RESEARCH_ERROR).read_text()
+    assert kept.index("the recording has 1 lint errors") < kept.index("failed to stop")
 
 
 def test_a_configured_command_overrides_the_sandboxs_own():

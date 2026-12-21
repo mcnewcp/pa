@@ -496,6 +496,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             _run_librarian(data_root)
     except PaError as error:
         print(f"pa: {error}", file=sys.stderr)
+        # What failed after it, such as the research worker's sandbox failing to stop: a note,
+        # printed like the error, holds no content either.
+        for note in getattr(error, "__notes__", ()):
+            print(f"pa: {note}", file=sys.stderr)
         return 1
     return 0
 
@@ -951,7 +955,11 @@ def _research(data_root: DataRoot) -> None:
                 config=config,
             )
     except LibrarianRunError as error:
-        raise _failed_run(error, data_root.run_errors / research.RESEARCH_ERROR) from None
+        failed = _failed_run(error, data_root.run_errors / research.RESEARCH_ERROR)
+        # The run's error quotes content, but its notes don't (pa_home.research_worker).
+        for note in getattr(error, "__notes__", ()):
+            failed.add_note(note)
+        raise failed from None
     refused = f"; {outcome.refused} out of form, never sent" if outcome.refused else ""
     if config.questions_per_night == 0:
         print(

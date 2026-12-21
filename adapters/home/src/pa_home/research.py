@@ -83,5 +83,7 @@ def run(
     except LibrarianRunError as error:
         kept = data_root.run_errors / RESEARCH_ERROR
         kept.parent.mkdir(parents=True, exist_ok=True)
-        write_atomically(kept, f"{started.isoformat()}\n{error}\n".encode(), mode=0o600)
+        # Its notes say what failed after it, such as the worker's sandbox failing to stop.
+        whole = "\n".join([str(error), *getattr(error, "__notes__", ())])
+        write_atomically(kept, f"{started.isoformat()}\n{whole}\n".encode(), mode=0o600)
         raise
