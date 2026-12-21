@@ -31,6 +31,8 @@ PASSING = {
     "a time and a short number": "Does the 5K start at 7:30 or 8:00, and is bib pickup at gate 12?",
     "a figure and an abbreviation": "Is the 2.5 mile loop at Cedar Hill Park open before 8 a.m.?",
     "round brackets": "What is the address of Pinecrest Dental (the Franklin office)?",
+    "letters past ASCII": "Is Café Zoë on Rue Saint-Étienne in Montréal open on 2027-01-02?",
+    "abbreviations by a letter past ASCII": "Does the café on St. Paul's Ave. open at 8 a.m.?",
     "200 characters": "What " + "x" * (QUESTION_LIMIT - 6) + "?",
 }
 
@@ -60,6 +62,31 @@ REFUSED = {
     "a hostname": (
         "What time does the race on harvest10k.example.org start?",
         "it holds a web or email address (harvest10k.example.org)",
+    ),
+    # An app's linkifier may count only ASCII as a word's characters, or any letter.
+    "an address against letters past ASCII": (
+        "What is éwww.evil.comé about?",
+        "it holds a web or email address (éwww.evil.comé)",
+    ),
+    "an address after an underscore": (
+        "What is _www.evil.comé about?",
+        "it holds a web or email address (_www.evil.comé)",
+    ),
+    "a hostname against digits": (
+        "What does 1evil.example2 say about the start?",
+        "it holds a web or email address (1evil.example",
+    ),
+    "a hostname past ASCII": (
+        "What does évil.example say about the start?",
+        "it holds a web or email address (évil.example)",
+    ),
+    "a hostname in another script": (
+        "What does пример.рф say about the start?",
+        "it holds a web or email address (пример.рф)",
+    ),
+    "an email address with a domain past ASCII": (
+        "Who answers the race inbox at info@évil.example?",
+        "it holds a web or email address (info@évil.example)",
     ),
     "7 digits spread through spaces and punctuation": (
         "Whose number is 615 55-5.0 on the race flyer?",
