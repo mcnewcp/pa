@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -77,6 +78,20 @@ def test_a_sessions_reply_is_its_last_results_text():
 INCUS = """\
 import json, os, sys
 argv = sys.argv[1:]
+if argv[:5] == ["config", "device", "get", "pa-research", "research-project"]:
+    # The project's share, as the last add left it, unless a remove took it off since.
+    shares = [None]
+    for line in open(os.environ["CALLS"]):
+        call = json.loads(line)
+        if call["prog"] == "incus" and call["argv"][:5] == ["config", "device", "add",
+                                                           "pa-research", "research-project"]:
+            shares.append(dict(word.split("=", 1) for word in call["argv"][6:]))
+        elif call["prog"] == "incus" and call["argv"][:3] == ["config", "device", "remove"]:
+            shares.append(None)
+    if shares[-1] is None:
+        sys.exit("Error: Device doesn't exist")
+    print(shares[-1][argv[5]])
+    sys.exit(0)
 if argv[:2] == ["query", "/1.0/instances/pa-research"]:
     calls = [json.loads(line) for line in open(os.environ["CALLS"])]
     added = [c["argv"] for c in calls if c["prog"] == "incus" and c["argv"][:3] == ["config",
@@ -117,7 +132,7 @@ class Check:
         (bin_ / "incus").chmod(0o755)
         (bin_ / "uv").write_text(UV)
         (bin_ / "uv").chmod(0o755)
-        for tool in ("getent", "ip", "ss", "ping", "timeout"):
+        for tool in ("getent", "ip", "ss", "ping", "timeout", "systemctl"):
             stand_ins.add(tool)
         self.env = {
             "GENERIC_INCUS": str(generic),
@@ -147,8 +162,9 @@ class Check:
         a("getent", "ahostsv4", "example.com", stdout="192.0.2.80 STREAM example.com\n")
         a("ip", "route get", stdout="1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.5\n")
         a("ip", "route show default", stdout="default via 192.168.1.1 dev eth0\n")
-        # The worker's VM: stopped until the sandbox starts it, then running.
-        a("incus", "list", "^pa-research$", "-c s", stdout="\n", times=1)
+        # The worker's VM: stopped until the sandbox starts it (as the check and then the
+        # sandbox see it), then running.
+        a("incus", "list", "^pa-research$", "-c s", stdout="\n", times=2)
         a("incus", "list", "^pa-research$", "-c s", stdout="RUNNING\n")
         a("incus", "list", "^pa-research$", "-c 4", stdout="10.99.0.30 (enp5s0)\n")
         a("incus", "list", "^pa-librarian$", "-c s", stdout="STOPPED\n")
@@ -355,6 +371,108 @@ def test_a_running_librarian_vm_is_probed_as_it_is_and_left_running(check: Check
     assert not [
         line for line in lines if line.endswith(("start pa-librarian", "stop pa-librarian"))
     ]
+
+
+def touched(check: Check, vm: str) -> list[str]:
+    """What the check did to VM beyond looking at it: every incus call naming it but a list."""
+    return [
+        call.line
+        for call in check.stand_ins.of("incus")
+        if vm in call.line and call.argv[:1] not in (["list"], ["info"])
+    ]
+
+
+def test_the_check_refuses_to_start_while_the_nightly_job_runs(check: Check):
+    """Its librarian needs the librarian's VM, and its research step the worker's."""
+    check.answer("systemctl", "pa-nightly.service", "ActiveState", stdout="activating\n")
+
+    result = check.run()
+
+    assert result.returncode == 1
+    assert "the nightly job is running" in result.stderr
+    assert touched(check, "pa-research") == []
+    assert touched(check, "pa-librarian") == []
+
+
+def test_a_worker_vm_running_already_fails_it_and_is_left_as_it_was(check: Check):
+    """A nightly research step, or one run by hand, has it: the check can't check it."""
+    check.answer("incus", "list", "^pa-research$", "-c s", stdout="RUNNING\n")
+
+    result = check.run()
+
+    assert result.returncode == 1
+    assert "pa-research is running already" in result.stdout + result.stderr
+    # Not its sessions killed, its state wiped, the VM stopped or its share taken off.
+    assert touched(check, "pa-research") == []
+
+
+def test_a_start_refused_since_a_step_started_the_vm_meanwhile_leaves_it_as_it_was(check: Check):
+    # Stopped as the check looks, and running as the sandbox looks a moment later.
+    check.answer("incus", "list", "^pa-research$", "-c s", stdout="\n", times=1)
+    check.answer("incus", "list", "^pa-research$", "-c s", stdout="RUNNING\n")
+
+    result = check.run()
+
+    assert result.returncode == 1
+    assert "pa-research is running already" in result.stderr
+    assert "FAIL  research-sandbox.sh start failed" in result.stdout
+    assert touched(check, "pa-research") == []
+
+
+def test_a_start_that_fails_once_it_shared_the_project_is_taken_down(check: Check):
+    """That VM, half up, is the check's own: its share is the project the check rendered."""
+    check.answer("incus", "exec", "mountpoint", exit=1)
+
+    result = check.run()
+
+    assert result.returncode == 1
+    assert "isn't mounted in pa-research" in result.stderr
+    lines = [call.line for call in check.stand_ins.of("incus")]
+    assert lines.index("incus stop pa-research --timeout 60") > lines.index(
+        "incus start pa-research"
+    )
+    assert lines[-1] == "incus config device remove pa-research research-project"
+
+
+def test_a_failed_render_touches_no_vm(check: Check):
+    (check.stand_ins.bin / "uv").write_text("#!/bin/bash\nexit 1\n")
+
+    result = check.run()
+
+    assert result.returncode == 1
+    assert "FAIL  pa research-project render failed" in result.stdout
+    assert touched(check, "pa-research") == []
+    assert touched(check, "pa-librarian") == []
+
+
+def stopped(check: Check) -> list[str]:
+    return [c.line for c in check.stand_ins.of("incus") if c.argv[:1] == ["stop"]]
+
+
+def test_a_check_ended_by_an_error_part_way_stops_the_vm_it_started(check: Check):
+    check.answer("incus", "network get", exit=1)
+
+    result = check.run()
+
+    assert result.returncode != 0
+    assert "PASS  example.com doesn't resolve" in result.stdout
+    assert stopped(check) == ["incus stop pa-research --timeout 60"]
+
+
+def test_an_interrupted_check_stops_the_vm_it_started(check: Check):
+    # Ctrl-C reaches the check and what it runs, here as it probes the web from the devbox.
+    timeout = check.stand_ins.bin / "timeout"
+    timeout.write_text('#!/bin/bash\nkill -INT "$PPID"; kill -INT $$\n')
+
+    result = check.run()
+
+    assert result.returncode == -signal.SIGINT
+    assert stopped(check) == ["incus stop pa-research --timeout 60"]
+    assert check.stand_ins.of("incus")[-1].line == (
+        "incus config device remove pa-research research-project"
+    )
+    root = check.stand_ins.home / ".local" / "share" / "pa-home"
+    assert list(root.iterdir()) == []
 
 
 def test_managed_settings_that_differ_from_the_repos_fail_it(check: Check):

@@ -19,8 +19,11 @@
 #
 # Like check-librarian.sh, each target the VM must not reach is first probed from the devbox as a
 # control, and a TCP probe counts as blocked only if it times out. It records each failure and
-# carries on, and exits non-zero if any check failed. Run it clear of the nightly job: it starts
-# the worker's VM, and the librarian's if it's stopped.
+# carries on, and exits non-zero if any check failed.
+#
+# It starts the worker's VM, and the librarian's if it's stopped, so it refuses to start while the
+# nightly job runs, and fails, touching nothing, if the worker's VM is running already (a research
+# step has it). It stops only what it started, however it ends: an error part-way or Ctrl-C too.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 select_vm research
@@ -87,14 +90,34 @@ expect_vms_apart() {
   fi
 }
 
+# The nightly job's librarian needs the librarian's VM, and its research step the worker's.
+nightly_running && die "the nightly job is running: run the check once it's done (it starts" \
+  "$PA_VM, and $PA_LIBRARIAN_VM if it's stopped)"
+# A VM running already is another step's (a nightly research step, or one run by hand): the check
+# can't check it, and leaves it exactly as it is.
+vm_running && die "$PA_VM is running already, so a research step has it (a nightly one, or" \
+  "research.sh run): the check can't check a VM in use, and leaves it alone. Run the check once" \
+  "that step is done; if none is going, research-sandbox.sh stop takes the VM down"
+
 work=$(mktemp -d)
 marker=pa-research-check-$RANDOM$RANDOM
 markers=()
 [[ -d $PA_DATA_ROOT ]] && markers+=("$PA_DATA_ROOT/$marker")
-librarian_started=""
+# The check stops only what it started: the worker's VM once its own start succeeded, or once a
+# start of its own that failed or was cut short left the VM shared the check's project (so half
+# up, and the check's: a step's start that was refused shares the step's project, or nothing);
+# and the librarian's once the check started it.
+worker_started="" librarian_started=""
+# shellcheck disable=SC2329 # run by the trap
+ours() {
+  [[ -n $worker_started ]] && return
+  [[ -n ${project:-} && -d $project ]] || return 1
+  [[ $(incus config device get "$PA_VM" "$PA_RESEARCH_DEVICE" source 2>/dev/null) == \
+    "$(realpath "$project")" ]]
+}
 # shellcheck disable=SC2329 # run by the trap
 cleanup() {
-  "$sandbox" stop || true
+  if ours; then "$sandbox" stop || true; fi
   if [[ -n $librarian_started ]]; then incus stop "$PA_LIBRARIAN_VM" || true; fi
   rm -f "${markers[@]}"
   rm -rf "$work"
@@ -113,6 +136,7 @@ fi
 echo "$PA_VM starts as a research step starts it:"
 for file in "${markers[@]}"; do : >"$file"; done
 if "$sandbox" start "$project"; then
+  worker_started=yes
   pass "research-sandbox.sh start shares the project and starts $PA_VM"
 else
   fail "research-sandbox.sh start failed (above)"
