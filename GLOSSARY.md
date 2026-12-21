@@ -139,8 +139,12 @@ _Avoid_: Opinion, view
 ## Memory
 
 **Librarian**:
-The process that keeps the wiki current, and the wiki's only writer. Each run observes new episodes into day logs and then consolidates them into pages; dreaming is its periodic review of the whole wiki.
+The process that keeps the wiki current, and the wiki's only writer. Each run observes new episodes into day logs and then consolidates them into pages, asking a **Lookup** where a page it touches lacks a public detail that L0 doesn't hold; dreaming is its periodic review of the whole wiki. It never writes a public detail from its own knowledge.
 _Avoid_: Extractor, indexer, pipeline
+
+**Lookup**:
+A public question the **Librarian** asks the web about a detail one of the owner's pages lacks, with what came back. It is written on that page, as a stranger could ask it and citing the episodes that raise it, and the host checks its form before it leaves the devbox. What comes back is never evidence.
+_Avoid_: Search, query, research request, needs-lookup marker
 
 **Wiki**:
 L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from.

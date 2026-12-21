@@ -9,12 +9,18 @@ An error fails the run. The rules so far:
   A day log is named for its day (`YYYY-MM-DD.md`), a page for its slug (`<slug>.md`).
 - **Day logs** hold only observation lines (and blank lines).
 - **Pages** follow their type's schema (`wiki.py`): frontmatter with exactly the type's fields
-  and valid values; the type's sections, in order, with only a `# <title>` before them;
-  well-formed decision and loop lines in Decisions and Open loops; a citation on every other
-  line; and no template `<placeholder>` left in its summary, aliases, or title. No page is
+  and valid values; the type's sections, in order, with only a `# <title>` before them, and
+  `## External facts` after them if the page asks anything, holding at least one line;
+  well-formed decision and loop lines in Decisions and Open loops; well-formed question lines
+  in External facts, each citing the episodes that raise it, and each question in the form
+  that may leave the devbox (`lookups.py`); a citation on every other line; and no template
+  `<placeholder>` left in its summary, aliases, or title. No page is
   named for a file at the wiki's top level (`index`, `proposals`, `proposals-answered`,
   `retired`, `own-tasks`), which a link by that name goes to, or for the wiki view's action
   items page (`action-items`), which the host generates in the view and the wiki never holds.
+- **Lookups.** A lookup's marker, `[needs lookup: …]`, stands only at the start of a question
+  line in a page's External facts section. Anywhere else it is an error, in a day log too, so
+  observation can't ask: the inline marker is retired.
 - **Citations** name episodes that are in L0.
 - **Proposals.** Each of the two files has one meaning. `proposals.md` holds at most its
   title, `# Proposals`, and well-formed open proposal lines. `proposals-answered.md` holds at
@@ -50,7 +56,6 @@ A warning doesn't fail the run; it's recorded with it, and handed to the next co
 - **Slugs without pages**: linked on enough days to reach the page threshold, and engaged
   (`engagement.py`), but with no page. A retired slug isn't one until the owner engages with
   it again (`retirement.py`).
-- **"Needs lookup" markers** for outside information, until the research worker exists.
 
 Each rule is a function over one of the wiki's files that yields findings; add a rule by
 writing one and listing it in `_RULES` (rules about the layout itself live in `_layout`). The
@@ -60,7 +65,6 @@ file: both proposals files, the pages, the retired slugs, and the owner.
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -71,6 +75,7 @@ from pa_core.librarian.engagement import engaged_days
 from pa_core.librarian.identity import is_automated_mailbox
 from pa_core.librarian.kinds import CandidateKind
 from pa_core.librarian.links import alias_targets
+from pa_core.librarian.lookups import question_problems
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.retirement import still_retired
 from pa_core.librarian.wiki import (
@@ -80,6 +85,7 @@ from pa_core.librarian.wiki import (
     DAYS,
     DECISION_FORMAT,
     DECISIONS,
+    EXTERNAL_FACTS,
     FOLDERS,
     INDEX,
     LOOP_FORMAT,
@@ -96,9 +102,11 @@ from pa_core.librarian.wiki import (
     PROPOSAL_TEXT_LIMIT,
     PROPOSALS,
     PROPOSALS_TITLE,
+    QUESTION_FORMAT,
     RETIRED,
     RETIREMENT_FORMAT,
     ROOT_FILES,
+    WEB_ADDRESS,
     FieldValue,
     LoopLine,
     Page,
@@ -118,6 +126,7 @@ from pa_core.librarian.wiki import (
     parse_loop,
     parse_observation,
     parse_proposal,
+    parse_question,
     parse_retirement,
     read_page,
     read_retired,
@@ -237,7 +246,6 @@ def lint(
         *_slugs_without_pages(
             tree, found, thresholds, engaged, still_retired(read_retired(tree), engaged)
         ),
-        *_needs_lookup(files),
     ]
     return LintReport(errors=tuple(errors), warnings=tuple(warnings), engaged_days=engaged)
 
@@ -298,7 +306,7 @@ def _observations(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
     if not file.is_day_log:
         return
     for number, line in enumerate(file.lines, start=1):
-        if line.strip() and parse_observation(line) is None:
+        if line.strip() and parse_observation(line) is None and not NEEDS_LOOKUP.search(line):
             yield Finding(
                 file.path,
                 "malformed observation: expected `- <one line linking a [[slug]]> "
@@ -380,17 +388,37 @@ def _frontmatter_problems(fields: Mapping[str, FieldValue], page_type: PageType)
 
 
 def _sections(page: Page, page_type: PageType) -> Iterator[Finding]:
+    """A page has its type's sections, in order, and may have `## External facts` after them,
+    holding at least one line."""
     expected = page_type.sections
     names = tuple(section.name for section in page.sections)
-    if names != expected:
+    others = tuple(name for name in names if name != EXTERNAL_FACTS)
+    asking = [section for section in page.sections if section.name == EXTERNAL_FACTS]
+    if others == expected and len(asking) == 1 and names[-1] != EXTERNAL_FACTS:
+        yield Finding(
+            page.path,
+            f"`## {EXTERNAL_FACTS}` isn't last: it comes after every other section, "
+            f"`## {expected[-1]}` included",
+            asking[0].line,
+        )
+    elif names not in (expected, (*expected, EXTERNAL_FACTS)):
         line = page.sections[0].line if page.sections else None
         yield Finding(
             page.path,
             f"wrong sections for a {page_type.type} page: expected "
-            f"{', '.join(f'`## {name}`' for name in expected)}, in that order; got "
+            f"{', '.join(f'`## {name}`' for name in expected)}, in that order, and "
+            f"`## {EXTERNAL_FACTS}` last if the page asks anything; got "
             f"{', '.join(f'`## {name}`' for name in names) or 'none'}",
             line,
         )
+    for section in asking:
+        if not section.lines:
+            yield Finding(
+                page.path,
+                f"an empty `## {EXTERNAL_FACTS}` section: it holds at least one question line; "
+                "remove the heading when the page asks nothing",
+                section.line,
+            )
     for number, line in page.preamble:
         if number != page.preamble[0][0] or not line.startswith("# "):
             yield Finding(
@@ -410,7 +438,9 @@ def _sections(page: Page, page_type: PageType) -> Iterator[Finding]:
 def _section_lines(page: Page) -> Iterator[Finding]:
     for section in page.sections:
         for number, line in section.lines:
-            if section.name == DECISIONS and parse_decision(line) is None:
+            if section.name == EXTERNAL_FACTS:
+                yield from _external_fact(page.path, number, line)
+            elif section.name == DECISIONS and parse_decision(line) is None:
                 yield Finding(
                     page.path,
                     f"malformed decision: expected `{DECISION_FORMAT}`, got {line!r}",
@@ -421,6 +451,7 @@ def _section_lines(page: Page) -> Iterator[Finding]:
             elif (
                 section.name not in (DECISIONS, OPEN_LOOPS)
                 and not line.startswith("#")
+                and not NEEDS_LOOKUP.search(line)
                 and not citations(line)
             ):
                 yield Finding(
@@ -429,6 +460,72 @@ def _section_lines(page: Page) -> Iterator[Finding]:
                     f"[ep:<episode_id>]; got {line!r}",
                     number,
                 )
+
+
+def _external_fact(path: str, number: int, line: str) -> Iterator[Finding]:
+    """A line of a page's External facts section is a question line whose question may leave
+    the devbox (`lookups.question_problems`)."""
+    question = parse_question(line)
+    if question is None and NEEDS_LOOKUP.match(line, 2) and not citations(line):
+        yield Finding(
+            path,
+            "a question line citing no episode: it cites the episodes that raise it, as "
+            f"`{QUESTION_FORMAT}`; got {line!r}",
+            number,
+        )
+    elif question is None:
+        yield Finding(
+            path, f"malformed question line: expected `{QUESTION_FORMAT}`, got {line!r}", number
+        )
+    else:
+        for problem in question_problems(question.question):
+            yield Finding(
+                path, f"a question out of form: {problem}; got {question.question!r}", number
+            )
+
+
+def _markers(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
+    """A lookup's marker, `[needs lookup: …]`, stands only at the start of a question line, in
+    a page's External facts section, which `_pages` checks: anywhere else, a day log
+    included, it is an error. The index is the host's, and shows a page's summary as it is."""
+    if file.path == INDEX:
+        return
+    asking = _question_lines(file)
+    for number, line in enumerate(file.lines, start=1):
+        if number in asking or not NEEDS_LOOKUP.search(line):
+            continue
+        if file.is_day_log:
+            yield Finding(
+                file.path,
+                "a question in a day log: a day log holds only observations; a question goes "
+                f"on its page, in `## {EXTERNAL_FACTS}`, and only consolidation asks one",
+                number,
+            )
+        else:
+            yield Finding(
+                file.path,
+                "a `[needs lookup: …]` outside a question line: a question goes on a line of "
+                f"its own in its page's `## {EXTERNAL_FACTS}` section, last on the page, as "
+                f"`{QUESTION_FORMAT}`, and nowhere else",
+                number,
+            )
+
+
+def _question_lines(file: WikiFile) -> set[int]:
+    """The numbers of the lines in a page's External facts section: none for a file that
+    isn't a page, or a page whose frontmatter can't be read."""
+    if file.path.partition("/")[0] not in PAGE_TYPES:
+        return set()
+    try:
+        page = read_page(file.path, "\n".join(file.lines))
+    except PageFormatError:
+        return set()
+    return {
+        number
+        for section in page.sections
+        if section.name == EXTERNAL_FACTS
+        for number, _ in section.lines
+    }
 
 
 def _malformed_loop(path: str, number: int, line: str) -> Finding:
@@ -481,23 +578,6 @@ def _identifiers(pages: Iterable[Page], l0: L0Metadata, owner: Owner) -> Iterato
                 "organization's page or its topic's",
                 1,
             )
-
-
-_URL = re.compile(
-    r"[a-z][a-z0-9+.-]*://\S*"  # anything with a scheme
-    r"|\bwww\.\S+"
-    r"|\bmailto:\S+"
-    r"|\]\(\S*"  # a Markdown link's target
-    r"|[^\s@]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"  # an email address
-    # A bare hostname, with its path if it has one: a dotted name ending in letters.
-    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b(?:/\S*)?",
-    re.IGNORECASE,
-)
-"""A web address, or anything a reader's app would turn into one: a chat client on a phone
-links a bare hostname and an email address. A slug holds no dot, so no link to a page is one.
-An abbreviation (`e.g.`, `a.m.`, `U.S.`) and a figure (`2.5`) aren't either: a hostname's last
-part is two letters or more. Prose that leaves out the space after a full stop is taken for
-one, which costs its session a resume."""
 
 
 def _proposals(
@@ -564,7 +644,7 @@ class _ProposalLines:
                 f"{PROPOSAL_TEXT_LIMIT} a proposal may have: ask one short question",
                 number,
             )
-        if url := _URL.search(proposal.text):
+        if url := WEB_ADDRESS.search(proposal.text):
             yield Finding(
                 path,
                 f"{name}'s text holds a URL ({url[0]}): a proposal is plain text, linking only "
@@ -881,22 +961,6 @@ def _slugs_without_pages(
             )
 
 
-def _needs_lookup(files: Sequence[WikiFile]) -> Iterator[Finding]:
-    """Outside information still marked as needing a lookup, in a page or a day log."""
-    for file in files:
-        if "/" not in file.path:
-            continue
-        for number, line in enumerate(file.lines, start=1):
-            for match in NEEDS_LOOKUP.finditer(line):
-                yield Finding(
-                    file.path,
-                    f"needs lookup: {match['question']}",
-                    number,
-                    kind=CandidateKind.NEEDS_LOOKUP,
-                    pages=() if file.is_day_log else (file.path,),
-                )
-
-
 def _is_date(text: str) -> bool:
     try:
         date.fromisoformat(text)
@@ -905,4 +969,11 @@ def _is_date(text: str) -> bool:
     return len(text) == 10
 
 
-_RULES: tuple[Rule, ...] = (_observations, _pages, _cited_episodes_exist, _retired, _own_tasks)
+_RULES: tuple[Rule, ...] = (
+    _observations,
+    _pages,
+    _markers,
+    _cited_episodes_exist,
+    _retired,
+    _own_tasks,
+)

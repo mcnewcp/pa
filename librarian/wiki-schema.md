@@ -72,6 +72,9 @@ frontmatter, an optional `# <name>` title line, and its type's sections, in orde
 | organization | `## Current state`, `## Open loops`, `## Notes` |
 | topic | `## Current state`, `## Decisions`, `## Open loops`, `## Notes` |
 
+A page of any type may have one more section after its type's, `## External facts`, while it
+holds a line (see External facts below).
+
 ### Frontmatter
 
 ```
@@ -106,6 +109,7 @@ matter has concluded; `dormant` means it has paused and may resume.
 - **Open loops** holds loop lines, open and closed.
 - **Notes** is free-form: anything else worth keeping, such as how a person is related to an
   organization or what makes two people distinct.
+- **External facts**, optional and last, holds question lines: the page's lookups.
 
 Every line in Current state and Notes cites the episodes it rests on.
 
@@ -178,11 +182,35 @@ closed on the day the owner ticked it, whoever owed it:
 Each loop lives on one page: its topic's page, or else the page of its party other than `me`.
 An own task with no topic has no such page, and lives in `own-tasks.md`.
 
-### Needs lookup
+### External facts
 
-`[needs lookup: <public question>]` stands inline where outside information is missing, such as
-`[needs lookup: how long does an untreated redwood pergola usually last?]`. The
-question names nothing private, since it will be looked up on the web.
+A page may end with an External facts section, after its type's sections, on a page of any
+type. It holds the page's lookups: public questions to ask the web about a detail the page
+lacks and L0 doesn't hold, such as when a race starts or what a business is. The section is
+there only while it holds a line: a page that asks nothing has none.
+
+Each line is a question line:
+
+```
+- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]
+```
+
+- The question is all that is sent to the web: nothing else about the page goes with it. It
+  is one line of plain words, 200 characters at most, with no email address, web address, or
+  hostname; no run of 7 or more digits, counted through spaces and punctuation (a date
+  written YYYY-MM-DD is set aside first, so write dates that way); and no link, citation,
+  square, curly, or angle bracket, backtick, or ` · `. Names of people, organizations, and
+  places are allowed.
+- The date after `asked` is the day the question was asked.
+- The line cites the episodes that raise it, one or more.
+
+```
+- [needs lookup: What time does the Harvest 10K in Asheville start on 2027-04-17?] · asked 2027-03-30 [ep:obsidian_1111111111111111]
+- [needs lookup: What kind of business is Summit Roofing in Franklin, Tennessee?] · asked 2027-03-28 [ep:gmail_2222222222222222]
+```
+
+`[needs lookup: ` stands at the start of a question line and nowhere else in the wiki: never
+inside another line, and never in a day log.
 
 ## Own tasks
 
@@ -332,7 +360,7 @@ expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root, in th
 | a page by another name | `^aliases: .*<name>`, ignoring case | `people/ orgs/ topics/` |
 | a slug's timeline (file names are the days) | `\[\[<slug>(\|[^]]*)?\]\]` | `days/` |
 | every line resting on an episode | `\[ep:<episode_id>\]` | everywhere |
-| missing outside information | `\[needs lookup: ` | everywhere |
+| every lookup the wiki is waiting on | `^- \[needs lookup: ` | `people/ orgs/ topics/` |
 
 Start from `index.md` to see every page and its summary: under each type, the active pages
 come first, the most recently updated at the top, then the rest by slug.

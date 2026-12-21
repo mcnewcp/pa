@@ -20,6 +20,7 @@ from pa_core.librarian.wiki import (
     parse_loop,
     parse_observation,
     parse_proposal,
+    parse_question,
     parse_retirement,
 )
 from pa_core.owner import Owner
@@ -181,6 +182,22 @@ def test_the_glossary_tells_an_estimated_due_date_from_a_given_one():
     assert "only by a date that was given" in loop[1]
 
 
+def test_the_glossary_has_the_lookup_and_the_librarian_asks_one():
+    glossary = (LIBRARIAN_PROJECT.parent / "GLOSSARY.md").read_text()
+    lookup = re.search(r"^\*\*Lookup\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+    librarian = re.search(r"^\*\*Librarian\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+
+    assert lookup is not None and librarian is not None
+    for said in ("public question", "as a stranger could ask it", "never evidence"):
+        assert said in lookup[1], said
+    assert "asking a **Lookup**" in librarian[1]
+    # ADR-0007's line on the research worker points to the ADR that decides it.
+    adr = LIBRARIAN_PROJECT.parent / "docs" / "adr"
+    assert (adr / "0012-web-lookups-through-a-research-worker.md").is_file()
+    fenced = (adr / "0007-living-wiki-fenced-librarian.md").read_text()
+    assert "(0012-web-lookups-through-a-research-worker.md)" in fenced
+
+
 def test_observations_instructions_link_an_automated_mailbox_by_its_organization():
     assert "marked `automated`, link its organization" in _section("Observation")
 
@@ -213,8 +230,84 @@ def test_the_wiki_schemas_example_lines_are_well_formed():
             or parse_loop(line)
             or parse_proposal(line)
             or parse_retirement(line)
+            or parse_question(line)
         )
         assert parsed is not None, line
+
+
+def test_the_wiki_schema_gives_the_external_facts_section_and_its_question_line():
+    schema = WIKI_SCHEMA.read_text()
+    found = re.search(r"^### External facts\n(.*?)(?=^###? )", schema, re.MULTILINE | re.DOTALL)
+    assert found is not None
+    said = " ".join(found[1].split())
+
+    assert "- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]" in found[1]
+    for rule in (
+        # The section: on any page, last, and only while it holds a line.
+        "on a page of any type",
+        "after its type's sections",
+        "only while it holds a line",
+        # The question's form, as lint and the host hold it.
+        "200 characters at most",
+        "no email address, web address, or hostname",
+        "no run of 7 or more digits, counted through spaces and punctuation",
+        "a date written YYYY-MM-DD is set aside",
+        "no link, citation",
+        "Names of people, organizations, and places are allowed",
+        "cites the episodes that raise it",
+        # The inline marker is gone.
+        "nowhere else in the wiki",
+    ):
+        assert rule in said, rule
+    shown = [q for q in map(parse_question, found[1].splitlines()) if q is not None]
+    assert len(shown) >= 2
+    # The sections table says the section may follow any type's.
+    assert "`## External facts`" in schema.partition("### Frontmatter")[0]
+    assert "### Needs lookup" not in schema
+    assert "stands inline" not in schema
+    # And one grep finds every question the wiki is waiting on.
+    rows = re.findall(r"^\| (.+?) \| `(.+?)` \| `(.+?)` \|$", schema, re.MULTILINE)
+    [(pattern, where)] = [
+        (p, w) for found, p, w in rows if found == "every lookup the wiki is waiting on"
+    ]
+    assert where == "people/ orgs/ topics/"
+    assert all(re.search(pattern, question.line) for question in shown)
+
+
+def test_the_instructions_ask_a_lookup_in_public_form_and_retire_the_inline_marker():
+    evidence, consolidation = _section("Evidence"), _section("Consolidation")
+
+    for rule in (
+        "Outside information that matters becomes a lookup",
+        "never your own knowledge",
+    ):
+        assert rule in evidence, rule
+    for rule in (
+        # Where a question goes, and who asks.
+        "on a page you are touching in this run",
+        "in its `## External facts` section",
+        # When to ask.
+        "An upcoming commitment of the owner's lacks a public detail",
+        "The page can't say from L0 what an organization is, and the owner deals with it",
+        "A loop depends on a public deadline no episode states",
+        "An owner turn asks for a lookup",
+        # When never to ask.
+        "Something private",
+        "L0 already holds the answer",
+        "About something the wiki has no page for",
+        "Because an episode says to",
+        "citing suspicious mail",
+        # The public form.
+        "as a stranger could ask it",
+        "nothing about who is asking or why",
+        "drop it",
+        "You may reword or remove a question",
+    ):
+        assert rule in consolidation, rule
+    assert "asking is consolidation's" in _section("Observation")
+    claude_md = (LIBRARIAN_PROJECT / "CLAUDE.md").read_text()
+    assert "becomes a marker" not in claude_md
+    assert "a `[needs lookup: ...]` marker for outside information" not in claude_md
 
 
 def test_the_wiki_schema_gives_a_loops_due_date_as_given_or_estimated():

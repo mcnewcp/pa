@@ -970,15 +970,16 @@ def test_every_candidate_is_the_same_one_read_back_from_its_line_in_a_commit(tmp
     must name the candidate that was offered, of every kind the fixture plants."""
     seed_dreaming_fixture(tmp_path)
 
-    # And the forms the fixture has none of: a slug without a page, a marker in a day log,
-    # which is about no page, and a loop whose estimate has passed.
+    # And the forms the fixture has none of: a slug without a page, which is about no page,
+    # a loop whose estimate has passed, and a lookup the wiki waits on, which nothing flags
+    # until dreaming judges the questions that got no answer.
     day_log = "days/2026-11-08.md"
     theo = "people/theo-lindqvist.md"
     found = [
         *offered(tmp_path),
         Candidate("c97", CandidateKind.LOOP_ESTIMATE_PASSED, (theo,), theo, "", episodes=("e1",)),
         Candidate("c98", CandidateKind.SLUG_WITHOUT_PAGE, (), day_log, "", slug="nora-castillo"),
-        Candidate("c99", CandidateKind.NEEDS_LOOKUP, (), day_log, "", line=3),
+        Candidate("c99", CandidateKind.NEEDS_LOOKUP, (theo,), theo, "", line=30),
     ]
 
     assert len({candidate.kind for candidate in found}) == 10
