@@ -8,18 +8,20 @@ templates with `${name}` placeholders; rendering writes a filled-in copy with th
 instance paths.
 
 Given a wiki, the rendered CLAUDE.md gains the section in CLAUDE.wiki.md, which says how to find
-the way with it, the project gains the wiki schema shared with the librarian, and the settings
+the way with it and how to pass on its external facts and take a request for a lookup, the
+project gains the wiki schema shared with the librarian, and the settings
 attach the wiki as an additional directory. Without one, the rendered project is the one the
 assistant ran in before the wiki: L0 and nothing else.
 
 Given a status file, CLAUDE.md gains the section in CLAUDE.status.md, which says to read it and
 scope what the assistant says by it, and the settings attach the file's directory. With a wiki
 too, it gains CLAUDE.wiki-status.md as well: L0 is searched directly past the time the wiki is
-current through, the owner's check-offs included, and the dreaming runs and the action items
-page are reported in counts.
+current through, the owner's check-offs included, and the dreaming runs, the action items
+page and the research step are reported in counts.
 
-No directory of the project is the wiki view or holds its action items page: the assistant
-reads the wiki's loop lines and the check-offs in L0.
+No directory of the project is the wiki view or holds its action items page or its lookups
+page: the assistant reads the wiki's loop lines, its fact lines and the check-offs in L0, and
+never a fact's sources. The project grants no web tool.
 """
 
 from __future__ import annotations
