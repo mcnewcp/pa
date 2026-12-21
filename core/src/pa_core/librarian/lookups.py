@@ -12,14 +12,31 @@ web or email address, no run of 7 or more digits, and nothing of the wiki's stru
 no citation, no bracket, no ` · `. Names of people, organizations, and places are allowed.
 What a question means can't be checked mechanically; the fence on meaning is that it reaches
 only the model endpoint and the search behind it, the caps, and the owner's review.
+
+Asking is bounded by two caps (`QuestionCaps`): the questions a run may ask, and the questions
+that may wait in the wiki at once. A run is told its room, and the questions it adds past it
+are errors its session puts right in the same run (`cap_problems`). A question it rewords in
+its place, or moves unchanged, is the same question, and spends none of the room
+(`new_questions`).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
-from pa_core.librarian.wiki import CITATION, LINK, WEB_ADDRESS
+from pa_core.librarian.wiki import (
+    CITATION,
+    EXTERNAL_FACTS,
+    LINK,
+    WEB_ADDRESS,
+    Question,
+    pages,
+    parse_question,
+)
 
 QUESTION_LIMIT = 200
 """The most characters a question may have: a question can't carry a paragraph out."""
@@ -100,3 +117,127 @@ def _as_word(match: re.Match[str]) -> str:
     except ValueError:
         return match[0]
     return "date"
+
+
+@dataclass(frozen=True)
+class QuestionCaps:
+    """How much the librarian may ask the web, so that a first night doesn't put a question on
+    every page and the wiki never holds more waiting questions than the owner can review."""
+
+    new: int = 5
+    """The most questions one run may ask."""
+    waiting: int = 15
+    """The most questions that may wait in the wiki at once: a run asks none past it."""
+
+    def room(self, waiting_now: int) -> int:
+        """How many questions a run may ask when `waiting_now` are waiting already."""
+        return max(0, min(self.new, self.waiting - waiting_now))
+
+
+QUESTION_CAPS = QuestionCaps()
+"""The caps on asking, unless configured otherwise: 5 new in a run, and 15 waiting."""
+
+
+@dataclass(frozen=True)
+class AskedQuestion:
+    """A question line where it stands in the wiki."""
+
+    path: str
+    """The page's path, relative to the wiki."""
+    line: int
+    """Its line on the page, counting from 1."""
+    question: Question
+
+
+def asked_questions(tree: Path) -> list[AskedQuestion]:
+    """Every well-formed question line in the wiki at `tree`, each a question waiting to be
+    sent, by page and then by line. A malformed one is lint's error, and counts once it is
+    put right."""
+    asked: list[AskedQuestion] = []
+    for page in pages(tree):
+        section = page.section(EXTERNAL_FACTS)
+        for number, line in section.lines if section else ():
+            if (question := parse_question(line)) is not None:
+                asked.append(AskedQuestion(page.path, number, question))
+    return asked
+
+
+def new_questions(
+    as_found: Sequence[AskedQuestion], left: Sequence[AskedQuestion]
+) -> list[AskedQuestion]:
+    """The questions in `left`, the wiki's as a session left them, that it asked: those that
+    weren't among `as_found`, the wiki's as the session found it.
+
+    A question is the same one when its line keeps its question and its asked date, on its
+    page or moved to another (a merge carries a page's lines to the page it keeps). It is the
+    same one, reworded, when it keeps its place and its asked date: it stands on its page where
+    a question asked the same day stood, which is gone from there. Any other question line is
+    new, a reworded one given another asked date or moved to another page included.
+    """
+
+    remaining = list(as_found)
+
+    def unpaired(
+        left: Sequence[AskedQuestion], same: Callable[[AskedQuestion, AskedQuestion], bool]
+    ) -> list[AskedQuestion]:
+        """The questions of `left` that no question still left of `as_found` is the `same`
+        as; each one that is pairs with it, and with nothing else."""
+        rest: list[AskedQuestion] = []
+        for asked in left:
+            was = next((was for was in remaining if same(was, asked)), None)
+            if was is None:
+                rest.append(asked)
+            else:
+                remaining.remove(was)
+        return rest
+
+    # The same line on its page, then moved, then a question reworded in its place.
+    left = unpaired(left, lambda was, now: _line(was) == _line(now) and was.path == now.path)
+    left = unpaired(left, lambda was, now: _line(was) == _line(now))
+    return unpaired(
+        left, lambda was, now: was.path == now.path and was.question.asked == now.question.asked
+    )
+
+
+def _line(asked: AskedQuestion) -> tuple[str, date]:
+    """What a question line is the same one by, wherever it stands: its question and its asked
+    date."""
+    return asked.question.question, asked.question.asked
+
+
+def cap_problems(
+    as_found: Sequence[AskedQuestion], left: Sequence[AskedQuestion], caps: QuestionCaps
+) -> list[tuple[AskedQuestion, str]]:
+    """What a session asked past its room, from the wiki's questions as it found them
+    (`as_found`) to those it left (`left`): the cap that sets the room, with the first new
+    question past it, where the problem is reported; none within the room.
+
+    The room is `caps.room` of the questions waiting as the session found them, as its prompt
+    said. Removing a question makes no room in the same run. A session that asks nothing new
+    passes whatever is waiting: rewording and removing are always allowed, so a cap lowered
+    below what is waiting fails no run that adds nothing.
+    """
+    asked = new_questions(as_found, left)
+    room = caps.room(len(as_found))
+    if len(asked) <= room:
+        return []
+    where = ", ".join(f"{a.path}:{a.line}" for a in asked)
+    keep = (
+        f"keep the {room} the pages need most and remove the others' lines"
+        if room
+        else "remove their lines"
+    )
+    if room == caps.new:
+        problem = (
+            f"this run asks {len(asked)} new questions, more than the {caps.new} a run may ask "
+            f"(the cap on new questions): {keep}; the new ones are at {where}"
+        )
+    else:
+        problem = (
+            f"{len(as_found) + len(asked)} questions would be waiting, more than the "
+            f"{caps.waiting} that may wait at once (the cap on waiting questions): "
+            f"{len(as_found)} were waiting already, so ask at most {room} new ones, and a "
+            f"question removed makes no room until the next run: {keep}; the new ones are at "
+            f"{where}"
+        )
+    return [(asked[room], problem)]

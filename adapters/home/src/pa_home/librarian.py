@@ -125,6 +125,7 @@ def run(
                 now=started.astimezone(time_zone),
                 page_threshold=config.page_threshold,
                 loop_age_days=config.loop_age_days,
+                question_caps=config.question_caps,
             )
     except Exception as error:
         sessions = error.sessions if isinstance(error, LibrarianRunError) else ()
@@ -473,6 +474,7 @@ def replay(
                 window_start=window_start,
                 page_threshold=config.page_threshold,
                 loop_age_days=config.loop_age_days,
+                question_caps=config.question_caps,
                 progress=progress,
             )
 
