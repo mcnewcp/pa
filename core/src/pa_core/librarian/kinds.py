@@ -28,9 +28,12 @@ class CandidateKind(StrEnum):
     DUPLICATE = "duplicate"
     """Two pages that may be one."""
     SLUG_WITHOUT_PAGE = "slug-without-page"
+    FACT_RECHECK = "fact-recheck"
+    """An external fact that may need checking again: a week old with a date near on its page,
+    or half a year old."""
     NEEDS_LOOKUP = "needs-lookup"
-    """A lookup the wiki is still waiting on. Nothing flags one for now: the inline marker it
-    was for is retired, and a question waiting to be sent is no candidate."""
+    """A question that got no answer: its line is marked `no answer`. A question waiting to be
+    sent is no candidate."""
     QUIET = "quiet"
     """An active page no observation has linked for a long time."""
     UNENGAGED = "unengaged"
