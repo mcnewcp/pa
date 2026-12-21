@@ -1,7 +1,9 @@
-"""External facts on pages: lint holds every fact line to the research log (#219).
+"""External facts on pages: lint holds every fact line to the research log, and the host holds
+a session to the fact lines that stood before it (#219).
 
 Through lint's entry point, given the log's answered records (`ExternalFacts`) as it is given
-L0's metadata. Everything here is fictional.
+L0's metadata, and through the host's check of a session, given the wiki before and after it
+(`session.placed_facts`, `session.written_fact_findings`). Everything here is fictional.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from pa_core.action_items import action_items_page
 from pa_core.librarian.lint import LintReport, Thresholds, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Source
+from pa_core.librarian.session import placed_facts, written_fact_findings
 from pa_core.librarian.wiki import read_loops
 from pa_core.owner import Owner
 
@@ -126,16 +129,19 @@ def test_the_fact_line_drops_the_answers_closing_full_stop():
     assert fact is not None and fact.line == FACT
 
 
-def test_one_lookup_may_stand_on_two_pages(tmp_path: Path):
-    # A question asked on two pages is answered once, and recorded on both.
-    other = ROOFER_PAGE.replace("Summit Roofing\n", "Roof repair\n").replace(
+def topic(title: str, page: str = ROOFER_PAGE) -> str:
+    """`page`, an organization's, as a topic's page titled `title`: its fact lines kept."""
+    other = page.replace("Summit Roofing\n", f"{title}\n").replace(
         "type: organization", "type: topic"
     )
-    other = other.replace("domains: []\n", "").replace(
+    return other.replace("domains: []\n", "").replace(
         "## Open loops", "## Decisions\n\n## Open loops"
     )
 
-    report = linted(tmp_path, {PAGE: ROOFER_PAGE, "topics/roof-repair.md": other})
+
+def test_one_lookup_may_stand_on_two_pages(tmp_path: Path):
+    # A question asked on two pages is answered once, and recorded on both.
+    report = linted(tmp_path, {PAGE: ROOFER_PAGE, "topics/roof-repair.md": topic("Roof repair")})
 
     assert errors(report) == []
 
@@ -224,6 +230,99 @@ def test_a_text_that_differs_is_told_what_the_log_says(tmp_path: Path):
     )
 
     assert error.endswith(f"put it back exactly as {FACT!r}, or remove it")
+
+
+# The host's check of a session: it may remove a fact line, and carry one only in a merge
+
+SAME_SLUG = "topics/summit-roofing.md"
+"""A page in another folder by the slug of `PAGE`."""
+
+
+def written(tmp_path: Path, before: dict[str, str], after: dict[str, str]) -> list[str]:
+    """What the host tells a session that left the wiki as `after`, found as `before`, about
+    the fact lines it wrote (`session.written_fact_findings`)."""
+    placed = placed_facts(wiki(tmp_path / "before", before))
+    return [str(finding) for finding in written_fact_findings(placed, wiki(tmp_path, after))]
+
+
+def test_a_page_moved_to_another_folder_keeps_its_fact_lines(tmp_path: Path):
+    assert written(tmp_path, {PAGE: ROOFER_PAGE}, {SAME_SLUG: topic("Summit Roofing")}) == []
+
+
+def test_a_fact_line_copied_to_a_new_page_by_the_same_slug_is_found(tmp_path: Path):
+    # Lint warns of a duplicate candidate, and every word of the copy is the log's.
+    after = {PAGE: ROOFER_PAGE, SAME_SLUG: topic("Summit Roofing")}
+
+    [finding] = written(tmp_path, {PAGE: ROOFER_PAGE}, after)
+
+    assert finding.startswith(f"{SAME_SLUG}:20: a fact line this session wrote, citing W12: ")
+
+
+def merged_into(title: str) -> str:
+    """A topic's page titled `title` that took `PAGE` in a merge: its name as an alias, and its
+    fact line."""
+    return topic(title).replace("aliases: []", "aliases: [Summit Roofing]")
+
+
+def test_a_merge_carries_a_fact_line_to_the_page_that_takes_the_name(tmp_path: Path):
+    after = {PAGE: "", "topics/roof-repair.md": merged_into("Roof repair")}
+
+    assert written(tmp_path, {PAGE: ROOFER_PAGE}, after) == []
+
+
+def test_two_pages_that_take_a_merged_pages_name_share_its_fact_lines(tmp_path: Path):
+    # Lint warns that they share an alias. Only one of them holds the merged page's line.
+    after = {
+        PAGE: "",
+        "topics/roof-quote.md": merged_into("Roof quote"),
+        "topics/roof-repair.md": merged_into("Roof repair"),
+    }
+
+    [finding] = written(tmp_path, {PAGE: ROOFER_PAGE}, after)
+
+    assert finding.startswith(
+        "topics/roof-repair.md:20: a fact line this session wrote, citing W12: "
+    )
+
+
+def test_two_pages_merged_into_a_third_carry_both_their_fact_lines(tmp_path: Path):
+    # One lookup on two pages, since the question was asked on both: the merge keeps both.
+    before = {PAGE: ROOFER_PAGE, "topics/roof-repair.md": topic("Roof repair")}
+    kept = topic("Roofing").replace("aliases: []", "aliases: [Summit Roofing, Roof repair]")
+    after = {PAGE: "", "topics/roof-repair.md": "", "topics/roofing.md": f"{kept}{FACT}\n"}
+
+    assert written(tmp_path, before, after) == []
+
+
+def test_a_merge_carries_no_more_of_a_fact_line_than_its_pages_held(tmp_path: Path):
+    before = {PAGE: ROOFER_PAGE, "topics/roof-repair.md": topic("Roof repair")}
+    kept = topic("Roofing").replace("aliases: []", "aliases: [Summit Roofing, Roof repair]")
+    after = {PAGE: "", "topics/roof-repair.md": "", "topics/roofing.md": f"{kept}{FACT}\n{FACT}\n"}
+
+    [finding] = written(tmp_path, before, after)
+
+    assert finding.startswith("topics/roofing.md:22: a fact line this session wrote, citing W12")
+
+
+def test_a_fact_line_repeated_on_its_page_is_found(tmp_path: Path):
+    [finding] = written(tmp_path, {PAGE: ROOFER_PAGE}, {PAGE: f"{ROOFER_PAGE}{FACT}\n"})
+
+    assert finding.startswith(f"{PAGE}:20: a fact line this session wrote, citing W12: ")
+
+
+def test_a_renamed_page_whose_old_name_has_a_page_again_keeps_one_of_its_fact_lines(
+    tmp_path: Path,
+):
+    # The old name stands again, so the renamed page took nothing in a merge: one of the two
+    # holds the line that stood, and the other wrote it.
+    renamed = ROOFER_PAGE.replace("aliases: []", "aliases: [Summit Roofing]")
+    after = {PAGE: ROOFER_PAGE, "orgs/summit-roofers.md": renamed}
+
+    [finding] = written(tmp_path, {PAGE: ROOFER_PAGE}, after)
+
+    assert finding.startswith(
+        "orgs/summit-roofers.md:19: a fact line this session wrote, citing W12: "
+    )
 
 
 # What an external fact may support: an estimate, which is never overdue

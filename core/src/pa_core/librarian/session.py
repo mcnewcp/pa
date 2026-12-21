@@ -400,13 +400,13 @@ def answered_page_findings(before: TreeState, after: TreeState, *, instead: str)
 
 
 type PlacedFacts = dict[str, Counter[str]]
-"""The lookups each page's fact lines cite, by the page's slug, as many times as it cites each."""
+"""The lookups each page's fact lines cite, by the page's path, as many times as it cites each."""
 
 
 def placed_facts(tree: Path) -> PlacedFacts:
     """Where the fact lines of the wiki at `tree` stand: for each page, the lookups its fact
     lines cite."""
-    return {page.slug: _fact_ids(page) for page in pages(tree)}
+    return {page.path: _fact_ids(page) for page in pages(tree)}
 
 
 def _fact_ids(page: Page) -> Counter[str]:
@@ -427,22 +427,35 @@ def written_fact_findings(before: PlacedFacts, tree: Path) -> list[Finding]:
     page or moved there, is one the session wrote. One lookup may stand on two pages, since
     the host records a question asked on both on both, so where a line stood is the check,
     not its id.
+
+    What stood before is held by slug, not by path, so a page moved to another folder keeps
+    its fact lines; and the pages by one slug draw on it together, so a copy of a page in
+    another folder, by its slug, takes none of them. The pages that take a merged page's name
+    draw on its lines together too, so each of its lines stands on one of them at most. A page
+    that stood before draws first: the copy is told, not the page it copied.
     """
-    findings: list[Finding] = []
-    for page in pages(tree):
-        allowed = Counter(before.get(page.slug, Counter()))
-        for slug in dict.fromkeys(slugify(alias) for alias in page.aliases):
-            if slug != page.slug and slug in before and not _still_a_page(tree, slug):
-                allowed.update(before[slug])
+    held: dict[str, Counter[str]] = {}
+    for path, lookups in before.items():
+        held.setdefault(PurePosixPath(path).stem, Counter()).update(lookups)
+    found = pages(tree)
+    findings: dict[str, list[Finding]] = {page.path: [] for page in found}
+    for page in sorted(found, key=lambda page: page.path not in before):
+        merged = [
+            held[slug]
+            for slug in dict.fromkeys(slugify(alias) for alias in page.aliases)
+            if slug != page.slug and slug in held and not _still_a_page(tree, slug)
+        ]
+        pools = [held.setdefault(page.slug, Counter()), *merged]
         section = page.section(EXTERNAL_FACTS)
         for number, line in section.lines if section else ():
             fact = parse_fact(line)
             if fact is None:
                 continue
-            if allowed[fact.lookup]:
-                allowed[fact.lookup] -= 1
+            drawn = next((pool for pool in pools if pool[fact.lookup] > 0), None)
+            if drawn is not None:
+                drawn[fact.lookup] -= 1
                 continue
-            findings.append(
+            findings[page.path].append(
                 Finding(
                     page.path,
                     f"a fact line this session wrote, citing {fact.lookup}: the host alone "
@@ -453,7 +466,7 @@ def written_fact_findings(before: PlacedFacts, tree: Path) -> list[Finding]:
                     number,
                 )
             )
-    return findings
+    return [finding for page in found for finding in findings[page.path]]
 
 
 def _still_a_page(tree: Path, slug: str) -> bool:

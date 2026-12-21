@@ -266,6 +266,26 @@ def test_a_session_that_moves_a_fact_line_to_another_page_fails(data_root: Path,
     assert committed(data_root) == {KEPT: wiki.kept, OTHER: wiki.other}
 
 
+def test_a_session_that_copies_a_page_to_another_folder_by_its_slug_fails(
+    data_root: Path, wiki: Wiki
+):
+    # The copy, an organization's page by the topic's slug, holds the topic's fact line word for
+    # word; lint only warns of the duplicate.
+    copy = "orgs/wedding-weekend.md"
+    organization = (
+        wiki.other.replace("type: topic", "type: organization")
+        .replace("\n---\n# ", "\ndomains: []\n---\n# ", 1)
+        .replace("## Decisions\n\n", "")
+    )
+
+    assert wiki.next_run(data_root, consolidation=[{"write": copy, "text": organization}]) != 0
+
+    assert committed(data_root) == {KEPT: wiki.kept, OTHER: wiki.other}
+    assert copy not in git(data_root, "ls-tree", "-r", "--name-only", "HEAD").split()
+    _, _, resumed, _ = sessions(data_root, "consolidation")
+    assert f"{copy}:19: a fact line this session wrote, citing W3" in resumed["prompt"]
+
+
 def merged(wiki: Wiki) -> str:
     """The kept page, with the other page's questions and external facts carried over, line
     for line."""
