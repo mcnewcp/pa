@@ -182,6 +182,22 @@ def test_the_glossary_tells_an_estimated_due_date_from_a_given_one():
     assert "only by a date that was given" in loop[1]
 
 
+def test_the_glossary_has_the_lookup_and_the_librarian_asks_one():
+    glossary = (LIBRARIAN_PROJECT.parent / "GLOSSARY.md").read_text()
+    lookup = re.search(r"^\*\*Lookup\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+    librarian = re.search(r"^\*\*Librarian\*\*:\n(.*?)\n_Avoid_: ", glossary, re.M | re.S)
+
+    assert lookup is not None and librarian is not None
+    for said in ("public question", "as a stranger could ask it", "never evidence"):
+        assert said in lookup[1], said
+    assert "asking a **Lookup**" in librarian[1]
+    # ADR-0007's line on the research worker points to the ADR that decides it.
+    adr = LIBRARIAN_PROJECT.parent / "docs" / "adr"
+    assert (adr / "0012-web-lookups-through-a-research-worker.md").is_file()
+    fenced = (adr / "0007-living-wiki-fenced-librarian.md").read_text()
+    assert "(0012-web-lookups-through-a-research-worker.md)" in fenced
+
+
 def test_observations_instructions_link_an_automated_mailbox_by_its_organization():
     assert "marked `automated`, link its organization" in _section("Observation")
 

@@ -54,8 +54,8 @@ In the wiki the owner is always `me`: never linked, never given a page.
 
 ## Observation
 
-Write only day logs. Pages are consolidation's, and so are lookups: asking is
-consolidation's, and lint rejects a question in a day log.
+Write only day logs. Pages are consolidation's, and asking is consolidation's too: lint
+rejects a lookup's question in a day log.
 
 1. Read `wiki-schema.md` and the prompt's episode listing.
 2. For each listed episode, open its envelope and decide whether it is relevant: whether it
