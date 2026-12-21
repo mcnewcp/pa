@@ -32,10 +32,10 @@ DEPLOY = Path(__file__).resolve().parents[1]
 WIZARD = DEPLOY / "setup-wizard.sh"
 VIEW_SH = DEPLOY / "view.sh"
 
-# The view's folder the owner names here, the page the host generates at its root, and the hidden
-# file the probe writes and removes.
+# The view's folder the owner names here, the pages the host generates at its root, and the
+# hidden file the probe writes and removes.
 VIEW = "Almanac"
-PAGE = "action-items.md"
+PAGES = ("action-items.md", "lookups.md")
 PROBE = ".pa-fence-probe"
 
 # What the probe exits with: 0, or 64 plus what went wrong.
@@ -563,8 +563,8 @@ class Devbox:
     def has_moved(self) -> bool:
         """The view is in its folder: vault.env names it and holds nothing back, the wrapper
         expects and finds two-way with conflicts merged, the Sync unit runs, the jobs' units
-        grant the folder and nothing else in the copy, and the wiki and its action items page
-        are published there."""
+        grant the folder and nothing else in the copy, and the wiki, its action items page and
+        its lookups page are published there."""
         vault_env = self.vault_env.read_text().splitlines()
         view = str(self.view.relative_to(self.vault))
         return (
@@ -575,7 +575,7 @@ class Devbox:
             == f"{self.vault} syncs two-way, conflicts merged"
             and self.sync_state() == "active"
             and self.granted_in_the_copy() == [f'ReadWritePaths="-{self.view}"'] * 2
-            and self.published() == sorted([*WIKI, PAGE])
+            and self.published() == sorted([*WIKI, *PAGES])
             and list(self.run_systemd.iterdir()) == []
         )
 
@@ -647,8 +647,8 @@ def test_view_sh_publishes_the_wiki_into_the_views_folder_with_the_instances_con
     result = run_view_sh(devbox, "publish")
 
     assert result.returncode == 0, result.stderr
-    assert devbox.published() == sorted([*WIKI, PAGE])
-    assert result.stdout == f"view publish: wrote {len(WIKI) + 1}, removed 0\n"
+    assert devbox.published() == sorted([*WIKI, *PAGES])
+    assert result.stdout == f"view publish: wrote {len(WIKI) + len(PAGES)}, removed 0\n"
     for kept_out in KEPT_OUT:
         assert kept_out not in result.stdout + result.stderr
 
@@ -2335,7 +2335,7 @@ def test_the_folder_leaves_the_copy_whether_or_not_a_devices_deletion_arrives(
 
     assert back.status == 0, back.said
     assert said in back.said
-    assert f"the {len(WIKI) + 1} files in it" in back.said
+    assert f"the {len(WIKI) + len(PAGES)} files in it" in back.said
     assert "delete the view's folder on the Mac or the phone" in back.said
     assert not devbox.view.exists()
     assert devbox.is_as_it_was()
