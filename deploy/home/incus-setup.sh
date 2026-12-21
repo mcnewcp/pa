@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: incus-setup.sh [--vm assistant|librarian]
+# Usage: incus-setup.sh [--vm assistant|librarian|research]
 #
 # Sets up Incus for a PA VM, by default the assistant's: a btrfs storage pool both VMs share, so
 # snapshots are copy-on-write and cheap, and a bridge of the VM's own with IPv6 off, so the host
@@ -13,7 +13,7 @@
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 take_vm_option "$@"
-((${#ARGS[@]} == 0)) || die "usage: incus-setup.sh [--vm assistant|librarian]"
+((${#ARGS[@]} == 0)) || die "usage: incus-setup.sh [--vm assistant|librarian|research]"
 
 if incus storage show "$PA_POOL" >/dev/null 2>&1; then
   log "storage pool $PA_POOL exists"

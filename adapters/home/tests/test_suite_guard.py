@@ -24,9 +24,9 @@ ROOT_CONFTEST = Path(__file__).parents[3] / "conftest.py"
 
 
 def test_a_worker_session_run_as_bare_claude_reaches_the_guard_not_the_real_one(
-    real_binaries_guard,
+    tmp_path: Path, real_binaries_guard
 ):
-    worker = ClaudeResearchWorker(ResearchConfig(), command=("claude",))
+    worker = ClaudeResearchWorker(ResearchConfig(), command=("claude",), project=tmp_path)
 
     reply = worker.ask("When does the Franklin public library open on Saturdays", date(2026, 3, 2))
 

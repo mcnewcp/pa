@@ -47,23 +47,20 @@ unshare_all() {
   done
 }
 
-# inside DIR PARENT: DIR is PARENT or under it.
-inside() { [[ $1/ == "$2"/* ]]; }
-
 start() {
   (($# == 3)) || usage
   local l0 project wiki git_dir missing address dir path
   for dir in "$@"; do [[ -d $dir ]] || die "$dir isn't a directory"; done
-  l0=$(realpath "$1") project=$(realpath "$2") wiki=$(realpath "$3")
+  l0=$(realpath -- "$1") project=$(realpath -- "$2") wiki=$(realpath -- "$3")
   # The wiki's git directory is beside it (pa_home.config.DataRoot, ReplayTarget).
-  git_dir=$(dirname "$wiki")/wiki.git
+  git_dir=$(realpath -m -- "$(dirname "$wiki")/wiki.git")
 
   # No directory the VM can write may be its sessions' working directory or above it, and
   # nothing git reads may be visible to it.
-  inside "$project" "$wiki" && die "the project ($project) is inside the wiki ($wiki)"
-  inside "$wiki" "$project" && die "the wiki ($wiki) is inside the project ($project)"
+  path_inside "$project" "$wiki" && die "the project ($project) is inside the wiki ($wiki)"
+  path_inside "$wiki" "$project" && die "the wiki ($wiki) is inside the project ($project)"
   for dir in "$l0" "$project" "$wiki"; do
-    inside "$git_dir" "$dir" && die "the wiki's git directory ($git_dir) is inside $dir"
+    path_inside "$git_dir" "$dir" && die "the wiki's git directory ($git_dir) is inside $dir"
   done
   [[ ! -e $wiki/.git ]] || die "$wiki holds a .git"
   missing=$(filesystem_missing_flags "$wiki") || die "can't tell what $wiki is mounted with"

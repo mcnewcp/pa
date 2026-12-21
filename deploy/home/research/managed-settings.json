@@ -1,0 +1,33 @@
+{
+  "permissions": {
+    "allow": ["WebSearch"],
+    "deny": [
+      "Bash", "PowerShell", "Monitor", "WebFetch", "mcp__*",
+      "Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "LSP",
+      "Agent", "Task", "TaskStop", "TaskOutput", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate",
+      "TodoWrite", "ListAgents", "SendMessage", "Skill", "SlashCommand", "ToolSearch", "Workflow",
+      "RemoteTrigger", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "PushNotification",
+      "Artifact", "SendFeedback", "ReportFindings", "EnterWorktree", "ExitWorktree",
+      "EnterPlanMode", "ExitPlanMode", "AskUserQuestion", "BashOutput", "KillShell",
+      "SendUserMessage", "SendUserFile", "FetchInboxMessage", "DesignSync"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  },
+  "allowManagedPermissionRulesOnly": true,
+  "allowManagedHooksOnly": true,
+  "disableAllHooks": true,
+  "allowedMcpServers": [],
+  "allowManagedMcpServersOnly": true,
+  "disableClaudeAiConnectors": true,
+  "disableSkillShellExecution": true,
+  "autoMemoryEnabled": false,
+  "env": {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_AUTOUPDATER": "1",
+    "DISABLE_UPDATES": "1",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+  }
+}

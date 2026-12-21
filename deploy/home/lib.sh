@@ -2,13 +2,15 @@
 # The names are used by the scripts that source this; sudo incus means the binary.
 # shellcheck shell=bash disable=SC2034,SC2032,SC2033
 
-# The devbox runs two VMs: the assistant's (pa-home) and the librarian's (pa-librarian). PA_VM,
-# PA_PROFILE, PA_BRIDGE, PA_ACL and PA_USER name the one a script works on: the assistant's,
-# unless the script takes --vm and is given another (take_vm_option).
+# The devbox runs three VMs: the assistant's (pa-home), the librarian's (pa-librarian), and the
+# research worker's (pa-research), which holds nothing of the store. PA_VM, PA_PROFILE, PA_BRIDGE,
+# PA_ACL and PA_USER name the one a script works on: the assistant's, unless the script takes --vm
+# and is given another (take_vm_option).
 #
-# Both VMs are fenced alike (#91, docs/research/assistant-fences-spike.md): no Tailscale, a bridge
-# of their own with no DNS (its dnsmasq serves DHCP only), and an Incus ACL on the NIC that lets
-# out TCP 443 to the Anthropic API's published inbound range and drops everything else, both ways.
+# Every VM is fenced alike (#91, docs/research/assistant-fences-spike.md): no Tailscale, a bridge
+# with no DNS (its dnsmasq serves DHCP only), the assistant's of its own and the librarian's shared
+# with the research worker, and an Incus ACL on the NIC that lets out TCP 443 to the Anthropic
+# API's published inbound range and drops everything else, both ways.
 # PA_ASSISTANT_VM can name another VM, for a throwaway rebuild beside the live one.
 PA_LIVE_ASSISTANT_VM=pa-home
 PA_ASSISTANT_VM=${PA_ASSISTANT_VM:-$PA_LIVE_ASSISTANT_VM}
@@ -74,6 +76,24 @@ PA_LIB_VM_MANAGED_SETTINGS=/etc/claude-code/managed-settings.json
 # The setup token the librarian's sessions run on (claude setup-token). It stays on the devbox,
 # mode 0600, and reaches each session through stdin, never the VM's disk or a command line.
 PA_LIBRARIAN_TOKEN=$HOME/.config/pa/librarian.token
+# The PA's own configuration on the devbox: its tokens, passwords and settings, never shared.
+PA_CONFIG_DIR=$HOME/.config/pa
+
+# The research worker's VM (spec #184, docs/research/search-only-spike.md): built by the
+# librarian VM's recipe, its own instance on the librarian's bridge behind the librarian's ACL,
+# started for the research step and stopped after it (research-sandbox.sh). Nothing is shared
+# into it but the rendered worker project, read-only, for a step. Its managed settings leave its
+# sessions web search alone.
+PA_RESEARCH_VM=pa-research
+PA_RESEARCH_PROFILE=pa-research
+PA_RESEARCH_USER=research
+# Its Claude Code, pinned apart from the librarian's: every fact of the spike was seen on this
+# release, and the search tool's input differed on a later one. A bump re-runs the worker's check.
+PA_RESEARCH_CLAUDE_VERSION=2.1.304
+# The setup token the worker's sessions run on, as the librarian's reach theirs. The worker
+# shares the librarian's: a second token on the account was refused in the spike, and was never
+# shown to work. Point this at a token of the worker's own once one is.
+PA_RESEARCH_TOKEN=$PA_LIBRARIAN_TOKEN
 
 # Gmail's capture (gmail.sh): the OAuth client from the owner's own Cloud project (a Desktop app
 # client, published "In production" and unverified) and the read-only token `pa gmail auth`
@@ -331,8 +351,17 @@ PA_LIB_VM_PROJECT=/srv/pa/librarian
 PA_LIB_VM_WIKI=/srv/pa/wiki
 PA_LIB_DEVICES=(lib-l0 lib-project lib-wiki)
 
+# Where the research worker's VM sees the rendered worker project (research-sandbox.sh start):
+# read-only, its sessions' working directory, and its only share, added for a step and removed
+# after it.
+PA_RESEARCH_VM_PROJECT=/srv/pa/research
+PA_RESEARCH_DEVICE=research-project
+
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$DEPLOY_DIR/../.." && pwd)
+# The research worker's project, which the research step renders by copying it whole
+# (pa_home.research_project): research-sandbox.sh shares nothing into the worker's VM but a copy.
+PA_RESEARCH_WORKER_PROJECT=$REPO_DIR/research-worker
 # The `pa` the schedules run (capture.sh, nightly.sh): this checkout's venv's (uv sync makes it).
 PA_BIN=${PA_BIN:-$REPO_DIR/.venv/bin/pa}
 # The `pa-eval` diagnose.sh and run-evals.sh run on the devbox (a wiki's history, the release
@@ -351,6 +380,8 @@ PA_DIAGNOSIS_REVISIONS=2
 PA_DIAGNOSIS_NOTES=check-notes.md
 # The librarian VM's managed settings, as the repo has them.
 PA_LIBRARIAN_MANAGED_SETTINGS=$DEPLOY_DIR/librarian/managed-settings.json
+# The research worker VM's managed settings, as the repo has them.
+PA_RESEARCH_MANAGED_SETTINGS=$DEPLOY_DIR/research/managed-settings.json
 # The assistant VM's managed settings and the sandbox's AppArmor profile, as the repo has them.
 PA_ASSISTANT_MANAGED_SETTINGS=$DEPLOY_DIR/managed-settings.json
 PA_BWRAP_PROFILE=$DEPLOY_DIR/apparmor/pa-bwrap
@@ -364,7 +395,7 @@ PA_ACL_FILE=$DEPLOY_DIR/egress-acl.json
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# select_vm assistant|librarian points PA_VM, PA_PROFILE, PA_BRIDGE and PA_USER at that VM, and
+# select_vm assistant|librarian|research points PA_VM, PA_PROFILE, PA_BRIDGE and PA_USER at that VM, and
 # PA_VM_PROFILE_FILE at its Incus profile.
 select_vm() {
   case $1 in
@@ -378,7 +409,13 @@ select_vm() {
       PA_USER=$PA_LIBRARIAN_USER PA_VM_PROFILE_FILE=$DEPLOY_DIR/librarian/profile.yaml
       PA_ACL=$PA_LIBRARIAN_ACL PA_ACL_FILE=$DEPLOY_DIR/librarian/egress-acl.json
       ;;
-    *) die "no VM named $1: --vm takes assistant or librarian" ;;
+    research)
+      # The librarian's bridge and ACL: the same address rule, and no new firewall work.
+      PA_VM=$PA_RESEARCH_VM PA_PROFILE=$PA_RESEARCH_PROFILE PA_BRIDGE=$PA_LIBRARIAN_BRIDGE
+      PA_USER=$PA_RESEARCH_USER PA_VM_PROFILE_FILE=$DEPLOY_DIR/research/profile.yaml
+      PA_ACL=$PA_LIBRARIAN_ACL PA_ACL_FILE=$DEPLOY_DIR/librarian/egress-acl.json
+      ;;
+    *) die "no VM named $1: --vm takes assistant, librarian or research" ;;
   esac
   PA_VM_ROLE=$1
 }
@@ -388,7 +425,7 @@ select_vm() {
 take_vm_option() {
   local vm=assistant
   case ${1:-} in
-    --vm) vm=${2:?--vm takes assistant or librarian}; shift 2 ;;
+    --vm) vm=${2:?--vm takes assistant, librarian or research}; shift 2 ;;
     --vm=*) vm=${1#--vm=}; shift ;;
   esac
   select_vm "$vm"
@@ -611,23 +648,29 @@ store_share_problems() { share_problems "${PA_SHARES[@]}"; }
 # share_problems SHARE... reads a VM as `incus query /1.0/instances/<vm>` prints it, and prints
 # each way its host directories differ from the SHAREs (DEVICE|SOURCE|PATH|READONLY, as in
 # PA_SHARES), one per line: a share that's missing, at another path, or writable when it should
-# be read-only, and any other host directory shared. It prints nothing when they match.
+# be read-only, and any other host directory shared, the SHARE's own a second time included. A
+# SOURCE may hold the separator itself. It prints nothing when they match.
 share_problems() {
   python3 -c '
 import json, sys
 expected = {}
 for share in sys.argv[1:]:
-    _, source, path, readonly = share.split("|")
-    expected[source] = (path, readonly == "true")
-devices = json.load(sys.stdin)["expanded_devices"].values()
+    name, rest = share.split("|", 1)
+    source, path, readonly = rest.rsplit("|", 2)
+    expected[source] = (name, path, readonly == "true")
+devices = json.load(sys.stdin)["expanded_devices"]
+# Each device that shares a host path, by its name: a path shared twice is two of them.
 shared = {
-    d["source"]: d for d in devices if d.get("type") == "disk" and d.get("source", "").startswith("/")
+    name: d
+    for name, d in devices.items()
+    if d.get("type") == "disk" and d.get("source", "").startswith("/")
 }
-for source, (path, readonly) in expected.items():
-    device = shared.pop(source, None)
-    if device is None:
+for source, (name, path, readonly) in expected.items():
+    sharing = [n for n, d in shared.items() if d["source"] == source]
+    if not sharing:
         print(f"{source} isn'"'"'t shared")
         continue
+    device = shared.pop(name if name in sharing else sharing[0])
     at = device.get("path")
     if at != path:
         print(f"{source} is shared at {at}, not {path}")
@@ -636,8 +679,8 @@ for source, (path, readonly) in expected.items():
         print(f"{source} is shared writable")
     if not readonly and is_readonly:
         print(f"{source} is shared read-only")
-for source, device in shared.items():
-    at = device.get("path")
+for device in shared.values():
+    source, at = device["source"], device.get("path")
     print(f"{source} is shared too, at {at}")
 ' "$@"
 }
@@ -891,6 +934,10 @@ research_log_share_problems() {
   shared_into_vms "${logs[@]}"
 }
 
+# path_inside PATH DIRECTORY: PATH is DIRECTORY or under it, both as realpath gives them (absolute,
+# with no trailing slash but /'s own). Every path is inside /.
+path_inside() { [[ $2 == / || $1 == "$2" || $1 == "$2"/* ]]; }
+
 # shared_into_vms PATH... reads every VM as `incus query /1.0/instances?recursion=1` prints them,
 # and prints each VM shared a PATH, a directory in it, or a directory holding it, one per line.
 shared_into_vms() {
@@ -1127,6 +1174,30 @@ claude_code_binary() {
     log "Claude Code $version: the manifest's signature and the binary's checksum check out"
   fi
   printf '%s\n' "$binary"
+}
+
+# install_fenced_claude VERSION SETTINGS installs Claude Code VERSION and the managed settings
+# SETTINGS (the repo's file) in the selected VM, the librarian's or the research worker's, which
+# never reach the download host. The devbox fetches and verifies the release first
+# (claude_code_binary), before the VM is so much as started; then the binary goes to
+# PA_LIB_VM_CLAUDE and the settings to PA_LIB_VM_MANAGED_SETTINGS, both root's, so the VM's user
+# can't replace either. A stopped VM is started for this and stopped after.
+install_fenced_claude() {
+  local version=$1 settings=$2 binary installed
+  binary=$(claude_code_binary "$version")
+
+  vm_running || { incus start "$PA_VM"; _pa_started_vm=1; }
+  trap '[[ ${_pa_started_vm:-} ]] && incus stop "$PA_VM"' EXIT
+  wait_for_agent
+
+  incus file push --quiet --uid 0 --gid 0 --mode 0755 "$binary" "$PA_VM$PA_LIB_VM_CLAUDE"
+  incus exec "$PA_VM" -- mkdir -p "$(dirname "$PA_LIB_VM_MANAGED_SETTINGS")"
+  incus file push --quiet --uid 0 --gid 0 --mode 0644 "$settings" \
+    "$PA_VM$PA_LIB_VM_MANAGED_SETTINGS"
+
+  installed=$(incus exec "$PA_VM" -- runuser -u "$PA_USER" -- "$PA_LIB_VM_CLAUDE" --version)
+  [[ $installed == "$version "* ]] || die "$PA_VM runs Claude Code $installed, not $version"
+  log "$PA_VM runs Claude Code $installed, with the managed settings"
 }
 
 # _claude_code_verified VERSION CACHE BINARY: the manifest in CACHE is signed by Anthropic's key

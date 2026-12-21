@@ -20,6 +20,7 @@ from pa_home.agent import wall_clock
 from pa_home.config import (
     RESEARCH_COMMAND_VAR,
     RESEARCH_QUESTIONS_VAR,
+    RESEARCH_SANDBOX_VAR,
     ConfigError,
     DataRoot,
     LibrarianConfig,
@@ -28,7 +29,7 @@ from pa_home.config import (
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.git_wiki import GitWikiRepository
 from pa_home.research_log import FilesystemResearchLog
-from pa_home.research_worker import ClaudeResearchWorker
+from pa_home.research_worker import research_worker
 
 RESEARCH_ERROR = "research-run.txt"
 """The file, in the data root's `run_errors`, holding the last failed recording's error: it
@@ -51,35 +52,39 @@ def run(
     the data root's lock.
 
     Refused as configuration, before anything is read, when the step would send a question and
-    no command reaches the worker's VM (`ResearchConfig.command`). A recording that fails lint
-    is discarded, and its whole error kept under the data root (`RESEARCH_ERROR`) before it is
-    raised again.
+    no command reaches the worker's VM (`ResearchConfig.command`). With the worker's sandbox,
+    the step runs its sessions there, started before the first and stopped after the last
+    (`pa_home.research_worker.research_worker`). A recording that fails lint is discarded, and
+    its whole error kept under the data root (`RESEARCH_ERROR`) before it is raised again.
     """
     if config.questions_per_night > 0 and config.command is None:
         raise ConfigError(
-            f"{RESEARCH_COMMAND_VAR} isn't set: the research worker runs only through the "
-            "command that reaches its VM, whose managed settings leave it web search alone, "
-            f"never as `claude` on the host. Set it, or set {RESEARCH_QUESTIONS_VAR} to 0 to "
-            "send nothing."
+            f"Neither {RESEARCH_SANDBOX_VAR} nor {RESEARCH_COMMAND_VAR} is set: the research "
+            "worker runs only in its VM, whose managed settings leave it web search alone, "
+            f"never as `claude` on the host. Set {RESEARCH_SANDBOX_VAR} to its sandbox "
+            f"(research-sandbox.sh), or set {RESEARCH_QUESTIONS_VAR} to 0 to send nothing."
         )
     started = now()
     repository = GitWikiRepository.open(data_root.wiki, data_root.wiki_git)
     today = started.astimezone(time_zone)
     try:
-        return run_research(
-            store=FilesystemL0(data_root.l0),
-            owner=owner,
-            repository=repository,
-            # With the cap at 0 there is no command, and the worker is never asked.
-            worker=ClaudeResearchWorker(config, command=config.command or ()),
-            log=FilesystemResearchLog(data_root.research_log),
-            now=today,
-            cap=config.questions_per_night,
-            reuse_days=config.reuse_days,
-            thresholds=librarian.dreaming.thresholds(today.date()),
-        )
+        # With the cap at 0 there may be no command, and the worker is never asked.
+        with research_worker(config) as worker:
+            return run_research(
+                store=FilesystemL0(data_root.l0),
+                owner=owner,
+                repository=repository,
+                worker=worker,
+                log=FilesystemResearchLog(data_root.research_log),
+                now=today,
+                cap=config.questions_per_night,
+                reuse_days=config.reuse_days,
+                thresholds=librarian.dreaming.thresholds(today.date()),
+            )
     except LibrarianRunError as error:
         kept = data_root.run_errors / RESEARCH_ERROR
         kept.parent.mkdir(parents=True, exist_ok=True)
-        write_atomically(kept, f"{started.isoformat()}\n{error}\n".encode(), mode=0o600)
+        # Its notes say what failed after it, such as the worker's sandbox failing to stop.
+        whole = "\n".join([str(error), *getattr(error, "__notes__", ())])
+        write_atomically(kept, f"{started.isoformat()}\n{whole}\n".encode(), mode=0o600)
         raise
