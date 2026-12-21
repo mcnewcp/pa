@@ -73,6 +73,7 @@ from pa_core.envelope import Envelope
 from pa_core.errors import PaError
 from pa_core.l0 import L0Store
 from pa_core.librarian.batch import Batch, Window, episode_day, replay_batch, replay_takes
+from pa_core.librarian.lookups import QUESTION_CAPS, QuestionCaps
 from pa_core.librarian.run import (
     LOOP_AGE_DAYS,
     OCCURRED_TO_FIELD,
@@ -329,6 +330,7 @@ def replay_librarian(
     window_start: datetime | None = None,
     page_threshold: int = PAGE_THRESHOLD,
     loop_age_days: int = LOOP_AGE_DAYS,
+    question_caps: QuestionCaps = QUESTION_CAPS,
     progress: Callable[[RunOutcome], None] = lambda _: None,
 ) -> ReplayOutcome:
     """Replays L0 through the librarian into `repository`, `batch_days` days at a time.
@@ -362,6 +364,7 @@ def replay_librarian(
                 now=window.end.astimezone(time_zone),
                 page_threshold=page_threshold,
                 loop_age_days=loop_age_days,
+                question_caps=question_caps,
                 batch=batch,
             )
         except LibrarianRunError as error:

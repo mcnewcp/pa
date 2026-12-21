@@ -393,6 +393,24 @@ def test_the_instructions_ask_a_lookup_in_public_form_and_retire_the_inline_mark
     assert "a `[needs lookup: ...]` marker for outside information" not in claude_md
 
 
+def test_the_instructions_ask_within_the_room_the_prompt_gives():
+    consolidation = " ".join(_section("Consolidation").split())
+
+    for rule in (
+        # The room is the prompt's to give, and none means none.
+        "Consolidation's prompt says how many new questions you may ask in this run",
+        "the wiki is near its cap of waiting questions",
+        "When it says none, ask none",
+        # What spends it, and what doesn't.
+        "keeps its line's place and its `asked` date, is the same question",
+        "makes no room in the same run",
+        # Past it, lint names the cap and the session puts it right.
+        "names the cap",
+        "in the same run",
+    ):
+        assert rule in consolidation, rule
+
+
 def test_the_wiki_schema_gives_a_loops_due_date_as_given_or_estimated():
     schema = WIKI_SCHEMA.read_text()
     loop_lines = re.search(r"^### Loop lines\n(.*?)(?=^###? )", schema, re.MULTILINE | re.DOTALL)

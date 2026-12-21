@@ -15,6 +15,7 @@ from pa_core.action_items import THRESHOLDS, Thresholds
 from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.librarian.dreaming import DREAMING_SETTINGS, DreamingSettings, ProposalCaps
+from pa_core.librarian.lookups import QUESTION_CAPS, QuestionCaps
 from pa_core.librarian.wiki import GIT_DIR as WIKI_GIT_DIR
 from pa_core.librarian.wiki import TREE as WIKI_TREE
 from pa_core.owner import Owner
@@ -45,6 +46,9 @@ LIBRARIAN_CANDIDATE_CAP_VAR = "PA_LIBRARIAN_CANDIDATE_CAP"
 # Dreaming's proposals: the most a run may add, and the most that may be open at once.
 LIBRARIAN_NEW_PROPOSALS_VAR = "PA_LIBRARIAN_NEW_PROPOSALS"
 LIBRARIAN_OPEN_PROPOSALS_VAR = "PA_LIBRARIAN_OPEN_PROPOSALS"
+# Lookups: the most questions a run may ask, and the most that may wait in the wiki at once.
+LIBRARIAN_NEW_QUESTIONS_VAR = "PA_LIBRARIAN_NEW_QUESTIONS"
+LIBRARIAN_WAITING_QUESTIONS_VAR = "PA_LIBRARIAN_WAITING_QUESTIONS"
 # Dreaming in the nightly job: how many days apart its runs are, and 0 for never.
 LIBRARIAN_DREAMING_INTERVAL_VAR = "PA_LIBRARIAN_DREAMING_INTERVAL_DAYS"
 # The diagnostician: its model and effort, and the caps on each of its sessions.
@@ -217,6 +221,9 @@ class LibrarianConfig:
     """What a dreaming run goes by: the thresholds its candidates are measured against, the
     cap on them, and the caps on its proposals. A librarian run's lint goes by the first two
     of its thresholds (`page_threshold`, `loop_age_days`)."""
+    question_caps: QuestionCaps = QUESTION_CAPS
+    """The most questions a run may ask of the web, and the most that may wait in the wiki at
+    once (`pa_core.librarian.lookups`)."""
     dreaming_interval_days: int = DREAMING_INTERVAL_DAYS
     """How many days apart the nightly job's dreaming runs are; 0 turns the step off. A run by
     hand (`pa librarian dream`) doesn't ask."""
@@ -472,6 +479,12 @@ def load_librarian_config(environ: Mapping[str, str] = os.environ) -> LibrarianC
                 open=_positive_integer(
                     environ, LIBRARIAN_OPEN_PROPOSALS_VAR, unset.proposal_caps.open
                 ),
+            ),
+        ),
+        question_caps=QuestionCaps(
+            new=_positive_integer(environ, LIBRARIAN_NEW_QUESTIONS_VAR, default.question_caps.new),
+            waiting=_positive_integer(
+                environ, LIBRARIAN_WAITING_QUESTIONS_VAR, default.question_caps.waiting
             ),
         ),
         dreaming_interval_days=_whole_number(

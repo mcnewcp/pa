@@ -95,6 +95,25 @@ def test_a_proposal_cap_is_a_whole_number_of_at_least_one(var: str, value: str):
         load_librarian_config({var: value})
 
 
+def test_a_librarian_run_may_ask_five_questions_up_to_fifteen_waiting_unless_configured():
+    caps = load_librarian_config({}).question_caps
+
+    assert (caps.new, caps.waiting) == (5, 15)
+
+    configured = load_librarian_config(
+        {"PA_LIBRARIAN_NEW_QUESTIONS": "2", "PA_LIBRARIAN_WAITING_QUESTIONS": "6"}
+    ).question_caps
+
+    assert (configured.new, configured.waiting) == (2, 6)
+
+
+@pytest.mark.parametrize("var", ["PA_LIBRARIAN_NEW_QUESTIONS", "PA_LIBRARIAN_WAITING_QUESTIONS"])
+@pytest.mark.parametrize("value", ["2.5", "0", "-3", "few"])
+def test_a_question_cap_is_a_whole_number_of_at_least_one(var: str, value: str):
+    with pytest.raises(ConfigError, match=f"{var} must be a whole number"):
+        load_librarian_config({var: value})
+
+
 # The iCloud credential: an Apple ID, and an app-specific password in a file only the owner can
 # read. Neither may appear in an error.
 APPLE_ID = "zq.hush@quackmail.example"
