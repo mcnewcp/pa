@@ -16,9 +16,10 @@ it. What to send and what recording does are the Lookups module's rules
 3. Send each in a fresh worker session (`worker.ResearchWorker`), told the question and the
    day and nothing else. Its record goes into the research log as sent before the session
    starts, and with its outcome after it (`lookups.judged`): whether an answer was found is
-   the host's to say, never the worker's. An answer out of form is asked for once more, in
-   a session and a record of its own (`lookups.asks_again`); a second fails the lookup for
-   the night.
+   the host's to say, never the worker's. An outcome the log can't take is written as a
+   failure instead, so no record the step goes on from stands as sent. An answer out of form
+   is asked for once more, in a session and a record of its own (`lookups.asks_again`); a
+   second fails the lookup for the night.
 4. Record what the log now settles (`lookups.settled`, `lookups.recording`): each answered
    question's lines become its fact line, written from the log alone, dropping the older fact
    lines of the same question; each question with no answer is marked so. A page's `updated`
@@ -161,8 +162,7 @@ def run_research(
                 # says so.
                 log.write(sent)
                 reply = worker.ask(question, now.date())
-                lookup = judged(sent, reply, retrieved=now.date())
-                log.write(lookup)
+                lookup = _logged(log, sent, judged(sent, reply, retrieved=now.date()))
                 lookups.append(lookup)
                 if not asks_again(reply):
                     break
@@ -214,6 +214,31 @@ def run_research(
         from_log=len(sending.settled),
         commit=commit,
     )
+
+
+UNWRITTEN = "its outcome couldn't be written to the research log"
+"""Why a lookup failed whose outcome the log couldn't take."""
+
+
+def _logged(log: ResearchLog, sent: Lookup, lookup: Lookup) -> Lookup:
+    """`lookup`, the outcome of `sent`, as written to `log`. When the log can't take it, the
+    lookup is written as failed, saying why in no words of its own and keeping only what it
+    cost, so that no record is left as sent by a step that went on: a record left as sent is
+    a step that stopped."""
+    try:
+        log.write(lookup)
+    except Exception:
+        lookup = sent.model_copy(
+            update={
+                "outcome": Outcome.FAILED,
+                "failure": UNWRITTEN,
+                "web_search_requests": lookup.web_search_requests,
+                "cost_usd": lookup.cost_usd,
+                "cost_basis": lookup.cost_basis,
+            }
+        )
+        log.write(lookup)
+    return lookup
 
 
 def recording_message(

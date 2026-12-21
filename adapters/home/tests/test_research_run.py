@@ -997,3 +997,31 @@ def test_a_step_killed_mid_session_keeps_what_it_logged_and_the_next_records_and
         fact("North Shore Lodge has free guest parking.", TODAY, "W3"),
     )
     assert lint_errors(data_root) == []
+
+
+def test_a_lookup_whose_outcome_cant_be_logged_ends_the_night_failed_and_the_step_goes_on(
+    data_root: Path,
+):
+    """Whatever keeps a lookup's outcome from being written (here a search query holding a
+    lone surrogate, which no record can store), the lookup ends the night as a failed record
+    saying so in no words of its own, and is tried again the next night like any failure."""
+    asked = ask(data_root, question_line(CHECK_IN), question_line(PARKING, DAY + timedelta(1)))
+    unstorable = answered(query="North Shore Lodge check-in \ud800")
+    parking = answered("North Shore Lodge has free guest parking.")
+    replies(data_root, {CHECK_IN: [unstorable, answered()], PARKING: parking})
+
+    assert research_on(night(0)).counts == {"answered": 1, "no answer": 0, "failed": 1}
+
+    first, second = records(data_root)
+    assert (first.id, first.question, first.outcome) == ("W1", CHECK_IN, Outcome.FAILED)
+    assert first.failure == "its outcome couldn't be written to the research log"
+    assert (first.answer, first.searches) == (None, ())
+    assert (second.question, second.outcome) == (PARKING, Outcome.ANSWERED)
+    assert committed(data_root) == asked.replace(
+        question_line(PARKING, DAY + timedelta(1)),
+        fact("North Shore Lodge has free guest parking.", night(0), "W2"),
+    )
+
+    research_on(night(1))
+
+    assert committed(data_root).splitlines()[-2] == fact(FOUND, night(1), "W3")
