@@ -11,7 +11,10 @@ from pa_core.envelope import Source
 from pa_core.status import (
     AssistantLogin,
     DreamingRun,
+    Failure,
     NightlyStatus,
+    ResearchRun,
+    ResearchStatus,
     SourceStatus,
     Status,
     WikiStatus,
@@ -81,6 +84,86 @@ def test_the_last_dreaming_run_is_saved_under_the_names_the_assistant_reads(tmp_
     assert read_status(path).wiki.last_dreaming == run
 
 
+def test_a_status_written_before_the_research_step_was_recorded_still_loads(tmp_path: Path):
+    """As the nightly job and the publish wrote it before lookups existed (#222)."""
+    path = tmp_path / "status.json"
+    dreamed = {"at": "2026-10-20T08:30:00Z", "succeeded": True, "candidates": 0, "outcomes": {}}
+    wiki = {
+        "current_through": "2026-10-20T08:00:00Z",
+        "last_run": {"at": "2026-10-20T08:00:00Z", "succeeded": True, "cost_usd": 0.88},
+        "last_dreaming": dreamed,
+        "open_proposals": 2,
+    }
+    written = {
+        "version": 1,
+        "updated_at": "2026-10-20T09:00:00Z",
+        "wiki": wiki,
+        "view": {"last_published": "2026-10-20T08:45:00Z"},
+        "backup": {"last_success": "2026-10-20T09:00:00Z"},
+        "nightly": {"running_since": None},
+    }
+    path.write_text(json.dumps(written))
+
+    status = read_status(path)
+
+    assert status.wiki.open_proposals == 2
+    assert status.wiki.questions_waiting is None
+    assert status.research == ResearchStatus()
+    assert status.research.last_run is None and status.research.last_failure is None
+
+
+def test_the_last_research_step_is_saved_under_the_names_the_assistant_reads(tmp_path: Path):
+    path = tmp_path / "status.json"
+    run = ResearchRun(
+        at=AT,
+        succeeded=True,
+        questions_per_night=5,
+        sent=3,
+        sessions=4,
+        answered=1,
+        no_answer=1,
+        failed=1,
+        waiting=2,
+        refused=0,
+        from_log=1,
+        facts=2,
+        cost_usd=0.0504,
+    )
+    failure = Failure(at=AT - timedelta(days=1), reason="the research worker's sandbox failed")
+    status = Status(
+        wiki=WikiStatus(questions_waiting=3),
+        research=ResearchStatus(last_run=run, last_failure=failure),
+    )
+
+    write_status(path, status, at=AT)
+
+    written = json.loads(path.read_text())
+    assert written["wiki"]["questions_waiting"] == 3
+    assert written["research"] == {
+        "last_run": {
+            "at": "2026-10-20T13:15:00Z",
+            "succeeded": True,
+            "reason": None,
+            "questions_per_night": 5,
+            "sent": 3,
+            "sessions": 4,
+            "answered": 1,
+            "no_answer": 1,
+            "failed": 1,
+            "waiting": 2,
+            "refused": 0,
+            "from_log": 1,
+            "facts": 2,
+            "cost_usd": 0.0504,
+        },
+        "last_failure": {
+            "at": "2026-10-19T13:15:00Z",
+            "reason": "the research worker's sandbox failed",
+        },
+    }
+    assert read_status(path).research == status.research
+
+
 def test_a_status_written_before_dreaming_was_recorded_still_loads(tmp_path: Path):
     path = tmp_path / "status.json"
     last_run = {"at": "2026-10-20T08:00:00Z", "succeeded": True, "cost_usd": 0.88, "warnings": 8}
@@ -128,8 +211,18 @@ def test_a_night_whose_three_sessions_each_run_to_their_hours_timeout_holds_stal
     assert not long_night.stale(Source.GMAIL, now=NOW)
 
 
-def test_a_nightly_job_running_longer_than_four_hours_no_longer_holds_staleness_off():
-    stuck = a_status(timedelta(hours=5), nightly_since=NOW - timedelta(hours=4, minutes=1))
+def test_a_night_whose_research_step_runs_every_session_to_its_timeout_holds_staleness_off():
+    """At the defaults the step sends 5 questions, each asked at most twice, in sessions of at
+    most 5 minutes (#222): 50 minutes, after three sessions that each ran their hour."""
+    research = 2 * 5 * timedelta(minutes=5)
+    since = NOW - (3 * timedelta(hours=1) + research + timedelta(minutes=30))
+    long_night = a_status(timedelta(hours=5), nightly_since=since)
+
+    assert not long_night.stale(Source.GMAIL, now=NOW)
+
+
+def test_a_nightly_job_running_longer_than_five_hours_no_longer_holds_staleness_off():
+    stuck = a_status(timedelta(hours=6), nightly_since=NOW - timedelta(hours=5, minutes=1))
 
     assert stuck.stale(Source.GMAIL, now=NOW)
 

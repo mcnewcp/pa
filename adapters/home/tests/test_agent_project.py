@@ -506,7 +506,7 @@ def test_with_a_status_the_rendered_claude_md_says_to_read_it_and_scope_claims_b
     # Say when a source is stale: more than twice its cadence behind, unless the nightly job
     # started within the time `pa status` gives it too.
     bound = f"within the last {NIGHTLY_BOUND // timedelta(hours=1)} hours"
-    assert bound == "within the last 4 hours"
+    assert bound == "within the last 5 hours"
     for value in ("more than twice its cadence behind now", "`nightly.running_since`", bound):
         assert value in claude_md, value
     # A missing status file or watermark means currency is unknown, never fresh.
