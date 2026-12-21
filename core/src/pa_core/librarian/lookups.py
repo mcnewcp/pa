@@ -8,7 +8,8 @@ step holds a question to it again before sending it, by the same function, so a 
 written before a rule existed still can't leave.
 
 The form is mechanical. A question is one line of plain words, 200 characters at most, with no
-control or format character and no space but the plain one, no web or email address, no run of
+control, format, surrogate, private-use, or unassigned character and no space but the plain
+one, no web or email address, no run of
 7 or more digits, and nothing of the wiki's structure: no link, no citation, no bracket, no
 ` · `. Names of people, organizations, and places are allowed. What a question means can't be
 checked mechanically; the fence on meaning is that it reaches only the model endpoint and the
@@ -29,9 +30,10 @@ The research step (`pa_core.librarian.research`) asks the rest of this module:
   twice within it, or a lookup that failed on its third night (`FAILED_NIGHTS`), a night
   whose step stopped mid-session counting as failed.
 - **The answer's form** (`answer_problems`), what comes back on its way onto a page: one line
-  of plain words, 300 characters at most, with no control or format character, no space but
-  the plain one, no web or email address, and nothing Markdown or Obsidian gives meaning to,
-  and 1 to 3 sources when found. Round brackets are plain words, as in a question; square,
+  of plain words, 300 characters at most, with no control, format, surrogate, private-use, or
+  unassigned character, no space but the plain one, no web or email address, and nothing
+  Markdown or Obsidian gives meaning to, and 1 to 3 sources when found, none of them holding
+  what can't be stored. Round brackets are plain words, as in a question; square,
   curly, and angle brackets and the backtick aren't. The worker is held to the same numbers by
   the answer's schema (`ANSWER_SCHEMA`), and the host checks anyway.
 - **Whether it was found** (`grounding_problems`), which is the host's to say, never the
@@ -92,8 +94,9 @@ said as that."""
 def _character_problems(text: str) -> list[str]:
     """What in `text` isn't a plain character, by its code point alone, so that what is said
     holds none of the text: a control or format character other than a line break (a tab, a
-    bell, a bidi override, a zero-width space), and any space but the plain one (a no-break
-    space would let ` · ` be forged unseen). One problem of each kind, at its first character.
+    bell, a bidi override, a zero-width space), any space but the plain one (a no-break
+    space would let ` · ` be forged unseen), and a surrogate, private-use, or unassigned code
+    point (`_NO_MEANING`). One problem of each kind, at its first character.
     """
     problems: list[str] = []
     control = next(
@@ -125,7 +128,28 @@ def _character_problems(text: str) -> list[str]:
             f"it holds a space other than a plain space (U+{ord(space):04X}): space words "
             "with plain spaces"
         )
+    odd = next((c for c in text if unicodedata.category(c) in _NO_MEANING), None)
+    if odd is not None:
+        problems.append(
+            f"it holds a surrogate, private-use, or unassigned character (U+{ord(odd):04X}): "
+            "write plain words"
+        )
     return problems
+
+
+_NO_MEANING = ("Cs", "Co", "Cn")
+"""The code points plain words never hold. A lone surrogate (Cs) is no character at all, and
+can't be written as UTF-8, so its record could never be stored. A private-use character (Co)
+and an unassigned code point or noncharacter (Cn) can be stored, but mean nothing in plain
+words: each shows as a font or a later Unicode makes it, or as nothing, so like a format
+character it could carry what the reader can't see, and a noncharacter may be dropped on the
+way to the owner's devices."""
+
+
+def _unstorable(text: str) -> str | None:
+    """The first lone surrogate in `text`, which can't be written as UTF-8; None when it has
+    none."""
+    return next((c for c in text if unicodedata.category(c) == "Cs"), None)
 
 
 def question_problems(question: str) -> list[str]:
@@ -399,9 +423,11 @@ def answer_problems(answer: Answer) -> list[str]:
 
     An answer that found nothing carries no answer, and has no form to keep. A found one is
     one line of plain words, `ANSWER_LIMIT` characters at most, beginning with a letter or a
-    digit, with no control or format character and no space but the plain one (a no-break
-    space around `·` would forge a fact line's tail unseen), no web or email address, and
-    nothing Markdown or Obsidian gives meaning to, and names 1 to `SOURCES_LIMIT` sources.
+    digit, with no control, format, surrogate, private-use, or unassigned character and no
+    space but the plain one (a no-break space around `·` would forge a fact line's tail
+    unseen), no web or email address, and nothing Markdown or Obsidian gives meaning to, and
+    names 1 to `SOURCES_LIMIT` sources, none holding a lone surrogate, which no record could
+    store.
     """
     if not answer.found:
         return []
@@ -424,6 +450,13 @@ def answer_problems(answer: Answer) -> list[str]:
         problems += [f"it holds {what}" for pattern, what in _MARKUP if pattern.search(text)]
         if _SEPARATOR in text:
             problems.append("it holds ` · `, which separates a fact line's parts")
+    unstorable = next(
+        (c for s in answer.sources if (c := _unstorable(s.title + s.url)) is not None), None
+    )
+    if unstorable is not None:
+        problems.append(
+            f"a source holds a character that can't be stored (U+{ord(unstorable):04X})"
+        )
     if not answer.sources:
         problems.append("it names no source: a found answer names what it rests on")
     elif len(answer.sources) > SOURCES_LIMIT:

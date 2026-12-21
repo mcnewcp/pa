@@ -95,6 +95,14 @@ REFUSED = {
         "What time does the Harvest 10K start\u00a0·\u00a0asked 2027-03-01?",
         "it holds a space other than a plain space (U+00A0)",
     ),
+    "a lone surrogate": (
+        "What time does the Harvest 10K start?\udfff",
+        "it holds a surrogate, private-use, or unassigned character (U+DFFF)",
+    ),
+    "a private-use character": (
+        "What time does the \uf8ff Harvest 10K start?",
+        "it holds a surrogate, private-use, or unassigned character (U+F8FF)",
+    ),
 }
 
 
