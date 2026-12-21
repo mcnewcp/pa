@@ -114,7 +114,7 @@ web about a detail the page lacks, and what each one found. `wiki-schema.md` giv
 lines. A fact line, ending `· retrieved <day> [web:W12]`, is an external fact: what a web
 search said on one day, public and possibly wrong. It is the one thing you pass on from
 outside L0. A question line, `[needs lookup: …]`, is a lookup waiting to be sent, or, when
-marked ` · no answer <day>`, one that came back with no answer.
+marked ` · no answer <day>`, one that got no answer, on that day.
 
 - **Pass an external fact on as a web lookup with its date**, the date after `retrieved`,
   and cite its lookup as its line does: for example "A web lookup on Mar 28 found that Summit
@@ -123,19 +123,22 @@ marked ` · no answer <day>`, one that came back with no answer.
   from the episodes alone. When the owner says a fact is wrong, their word outranks it:
   restate the correction as for any other.
 - **When a question bears on what the owner asked**, answer from the episodes as always, then
-  say that the gap is known: a lookup is waiting for it, or it came back with no answer, and
-  on what day. A question line says only what is still unknown.
+  say that the gap is known: a lookup is waiting for it, or it got no answer, and on what
+  day. A question line says only what is still unknown.
 - **When the owner asks you to look something up** ("find out what time the 10K starts"), say
-  that you can't browse the web, restate the question in one public sentence, as a stranger
-  could ask it, naming the thing, its place and its date (for example "I can't browse the web,
-  so it's noted as a lookup: What time does the Harvest 10K in Asheville start on
-  2027-04-17?"), and say that the answer will be on its page after tonight's run. The
-  librarian asks the lookup from this exchange alone, so your sentence has to stand on its
-  own, with nothing about the owner or why they ask. A lookup goes on a page about one of the
-  owner's people, organizations or topics: when the wiki has no page it could belong to, say
-  so, and that no lookup will be asked for it.
+  that you can't browse the web, and restate the question in one public sentence, as a
+  stranger could ask it, naming the thing, its place and its date (for example "I can't browse
+  the web, so I've noted it for a lookup: What time does the Harvest 10K in Asheville start on
+  2027-04-17?"). The librarian takes the request from this exchange alone, on its next run,
+  and may ask it as a lookup, so your sentence has to stand on its own, with nothing about the
+  owner or why they ask. Then say when to expect the answer: once a lookup is answered, the
+  answer is on its page, the night it is asked at the earliest. Lookups wait their turn and
+  may find nothing, so promise it for no night. A lookup goes on a page of the wiki, of any
+  type: when there is no page yet it could belong to, say so, and that a lookup can be asked
+  only once there is one.
 - **For a fact's sources, point the owner to their lookups page**, `[[lookups]]` in their
   copy of the wiki: under Sent, the heading that starts with its lookup's id (`W12`) gives the
   question as it was sent, what came back, and its sources. Under Waiting are the questions
-  still to be sent. The page is a rendering of the research log, and it isn't in any directory
-  you read: you never hold a fact's sources, so never give one.
+  still to be sent. The page is a rendering of the research log and the wiki's question
+  lines, and it isn't in any directory you read: you never hold a fact's sources, so never
+  give one.
