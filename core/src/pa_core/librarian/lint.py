@@ -270,6 +270,30 @@ def lint(
     return LintReport(errors=tuple(errors), warnings=tuple(warnings), engaged_days=engaged)
 
 
+def external_fact_findings(tree: Path, facts: ExternalFacts) -> tuple[Finding, ...]:
+    """Lint's errors about external facts, and no other: each `[web:…]` in the wiki at `tree`
+    stands at the end of a well-formed fact line in a page's External facts section, and each
+    fact line is `facts`' exactly.
+
+    For a wiki whose other rules were held when it was written, perhaps by another version's
+    lint, such as a cut's: what holds it to the research log it was written from.
+    """
+    files: list[WikiFile] = []
+    for _ in _layout(tree, files):
+        pass
+    found = pages(tree)
+    misplaced = [finding for file in files for finding in _misplaced_web_citations(file)]
+    malformed = [
+        finding
+        for page in found
+        for section in page.sections
+        if section.name == EXTERNAL_FACTS
+        for number, line in section.lines
+        if (finding := _malformed_fact(page.path, number, line)) is not None
+    ]
+    return (*misplaced, *malformed, *_held_to_the_log(found, facts))
+
+
 _NOT_IN_LAYOUT = (
     f"isn't part of the wiki's layout: only {', '.join((INDEX, *ROOT_FILES))}, and Markdown in "
     "days/, people/, orgs/, and topics/"
@@ -490,13 +514,8 @@ def _external_fact(path: str, number: int, line: str) -> Iterator[Finding]:
     if parse_fact(line) is not None:
         return
     question = parse_question(line)
-    if question is None and WEB_CITATION.search(line):
-        yield Finding(
-            path,
-            f"a malformed fact line: expected `{FACT_FORMAT}`, got {line!r}: the host writes a "
-            "fact line from the research log, and no session writes or rewords one; remove it",
-            number,
-        )
+    if question is None and (malformed := _malformed_fact(path, number, line)) is not None:
+        yield malformed
     elif question is None and not NEEDS_LOOKUP.match(line, 2):
         yield Finding(
             path,
@@ -520,6 +539,19 @@ def _external_fact(path: str, number: int, line: str) -> Iterator[Finding]:
             yield Finding(
                 path, f"a question out of form: {problem}; got {question.question!r}", number
             )
+
+
+def _malformed_fact(path: str, number: int, line: str) -> Finding | None:
+    """For a line of a page's External facts section that cites a lookup without being a fact
+    line, what is wrong with it."""
+    if parse_fact(line) is not None or not WEB_CITATION.search(line):
+        return None
+    return Finding(
+        path,
+        f"a malformed fact line: expected `{FACT_FORMAT}`, got {line!r}: the host writes a "
+        "fact line from the research log, and no session writes or rewords one; remove it",
+        number,
+    )
 
 
 def _markers(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
@@ -554,6 +586,10 @@ def _web_citations(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
     External facts section, which `_pages` checks: anywhere else, a day log included, it is an
     error, so web text never reaches the rest of the wiki. The index is the host's, and shows
     a page's summary as it is."""
+    return _misplaced_web_citations(file)
+
+
+def _misplaced_web_citations(file: WikiFile) -> Iterator[Finding]:
     if file.path == INDEX:
         return
     section = _question_lines(file)

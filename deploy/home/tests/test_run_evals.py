@@ -51,6 +51,18 @@ if command.startswith("bash -s"):
 """
 
 
+STAND_IN_PA_EVAL = """\
+import json, os, sys
+with open(os.environ["PA_EVAL_CALLS"], "a") as calls:
+    calls.write(json.dumps(sys.argv[1:]) + "\\n")
+if os.environ.get("PA_EVAL_SAYS"):
+    sys.stderr.write(os.environ["PA_EVAL_SAYS"])
+    sys.exit(1)
+"""
+"""The devbox's `pa-eval`, which run-evals.sh holds a cut's wiki to its research log with:
+it records each call's arguments, and fails, saying `PA_EVAL_SAYS`, when that is set."""
+
+
 @pytest.fixture
 def calls(tmp_path: Path) -> Path:
     directory = tmp_path / "calls"
@@ -75,7 +87,9 @@ def run_evals(
     incus.write_text(f"#!{sys.executable}\n{STAND_IN_INCUS}")
     sudo = bin_dir / "sudo"
     sudo.write_text('#!/bin/bash\nexec "$@"\n')
-    for script in (incus, sudo):
+    pa_eval = bin_dir / "pa-eval"
+    pa_eval.write_text(f"#!{sys.executable}\n{STAND_IN_PA_EVAL}")
+    for script in (incus, sudo, pa_eval):
         script.chmod(script.stat().st_mode | stat.S_IXUSR)
     home = tmp_path / "home"
     (home / ".local" / "share" / "pa-home" / "inbox" / "assistant_chat").mkdir(
@@ -88,6 +102,8 @@ def run_evals(
         "VM_DIRS": str(tmp_path / "vm-dirs"),
         # The run directory comes back here, never into the checkout's evals/runs/.
         "PA_EVAL_RUNS_DIR": str(tmp_path / "runs"),
+        "PA_EVAL_BIN": str(pa_eval),
+        "PA_EVAL_CALLS": str(tmp_path / "pa-eval-calls.jsonl"),
     }
     if runs_dir == DEFAULT:
         del environ["PA_EVAL_RUNS_DIR"]
@@ -104,6 +120,12 @@ def run_evals(
 
 def recorded(calls: Path) -> list[dict]:
     return [json.loads(path.read_text()) for path in sorted(calls.iterdir())]
+
+
+def on_the_devbox(tmp_path: Path) -> list[list[str]]:
+    """The arguments of each call run-evals.sh made to the devbox's `pa-eval`."""
+    path = tmp_path / "pa-eval-calls.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
 def pa_eval_args(call: dict) -> list[str]:
@@ -287,6 +309,73 @@ def test_a_cuts_research_log_stays_on_the_devbox_when_the_cut_is_pushed(
         "./l0/episodes/gmail/2026-10/gmail_0123456789abcdef.json",
         "./wiki/topics/research-log.md",
     ]
+
+
+def test_a_run_over_a_cut_holds_its_wiki_to_its_research_log_on_the_devbox_first(
+    tmp_path: Path, calls: Path, cut: Path, eval_set: Path
+):
+    result = run_evals(tmp_path, calls, *over(cut, eval_set))
+
+    assert result.returncode == 0, result.stderr
+    # The cut's own path on the devbox, where its log is, not the VM's copy.
+    assert on_the_devbox(tmp_path) == [["check-cut-wiki", "--cut", str(cut)]]
+
+
+def test_a_cuts_wiki_not_held_to_its_log_stops_the_run_before_the_vm_is_touched(
+    tmp_path: Path, calls: Path, cut: Path, eval_set: Path, dreamed: Path
+):
+    refused = "pa-eval: the cut's wiki is refused\n"
+    wiki = ["--configuration", "files-plus-wiki", "--wiki", str(dreamed)]
+
+    result = run_evals(tmp_path, calls, *over(cut, eval_set), *wiki, env={"PA_EVAL_SAYS": refused})
+
+    assert result.returncode != 0
+    assert on_the_devbox(tmp_path) == [
+        ["check-cut-wiki", "--cut", str(cut), "--wiki", str(dreamed)]
+    ]
+    assert refused in result.stderr
+    assert "nothing was pushed" in result.stderr
+    assert recorded(calls) == []
+
+
+PA_EVAL = Path(sys.executable).parent / "pa-eval"
+"""This checkout's own `pa-eval`, in place of the stand-in."""
+
+
+def test_a_cut_whose_research_log_is_missing_on_the_devbox_stops_the_run_before_the_vm_is_touched(
+    tmp_path: Path, calls: Path, cut: Path, eval_set: Path
+):
+    # The manifest names a log, the cut doesn't hold it, and its wiki cites a lookup.
+    manifest = {
+        "as_of": "2026-10-26T12:00:00Z",
+        "episodes": 1,
+        "wiki": {"commit": "0" * 40, "librarian_version": None, "cursor": None},
+        "status": False,
+        "research_log": True,
+    }
+    (cut / "cut.json").write_text(json.dumps(manifest) + "\n")
+    (cut / "wiki" / "topics").mkdir(parents=True)
+    (cut / "wiki" / "topics" / "venue.md").write_text(
+        "# Venue\n\n## External facts\n- The inn holds a block for 14 days · retrieved "
+        "2026-10-25 [web:W1]\n"
+    )
+
+    result = run_evals(tmp_path, calls, *over(cut, eval_set), env={"PA_EVAL_BIN": str(PA_EVAL)})
+
+    assert result.returncode != 0
+    assert "names a research log it doesn't hold here, so 1 line of it" in result.stderr
+    assert "nothing was pushed" in result.stderr
+    assert recorded(calls) == []
+
+
+def test_a_run_over_a_corpus_holds_nothing_to_a_research_log(
+    tmp_path: Path, calls: Path, replay: Path
+):
+    options = ["--configuration", "files-plus-wiki", "--wiki", str(replay), "--corpus", "scale"]
+
+    assert run_evals(tmp_path, calls, *options).returncode == 0
+
+    assert on_the_devbox(tmp_path) == []
 
 
 def test_a_cut_already_in_the_vm_is_reused_and_not_pushed_again(
