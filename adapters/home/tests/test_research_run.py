@@ -9,12 +9,14 @@ here is fictional.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import signal
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from email.utils import format_datetime
@@ -25,10 +27,13 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from pa_core.librarian.lint import Finding, LintReport, Thresholds, lint
+from pa_core.librarian.lookups import FAILED_NIGHTS, asked_questions
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research import ResearchOutcome
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Search, Source
 from pa_core.librarian.session import LibrarianRunError
+from pa_core.librarian.wiki import parse_fact, parse_question
+from pa_core.librarian.worker import WorkerFailure, WorkerReply, WorkerSearch
 from pa_core.owner import Owner
 from pa_home import research as research_step
 from pa_home.cli import main
@@ -818,6 +823,8 @@ def test_a_fact_asked_again_and_answered_is_replaced_by_the_new_fact_line(data_r
         question_line(CHECK_IN), fact(FOUND, night(20), "W2")
     )
     assert (outcome.facts, outcome.dropped) == (1, 1)
+    recorded = fields(commits(data_root)[0])
+    assert (recorded["Research-Facts"], recorded["Research-Dropped"]) == ("1", "1")
     assert lint_errors(data_root) == []
 
 
@@ -1025,3 +1032,165 @@ def test_a_lookup_whose_outcome_cant_be_logged_ends_the_night_failed_and_the_ste
     research_on(night(1))
 
     assert committed(data_root).splitlines()[-2] == fact(FOUND, night(1), "W3")
+
+
+# Every lookup settles (#221): played over many nights, each question is answered, marked no
+# answer, or stops being sent, within a bound the rules set, however the worker behaves and
+# whatever day its line says it was asked.
+
+
+class PowerCut(BaseException):
+    """The step dies mid-session, as at a power cut, leaving the session's record as sent."""
+
+
+SEARCHED = (WorkerSearch(query="North Shore Lodge Duluth", links=(LODGE.url,)),)
+BEHAVIOURS: dict[str, WorkerReply | WorkerFailure | PowerCut] = {
+    "answers": WorkerReply(
+        reported={"found": True, "answer": FOUND, "sources": [LODGE.model_dump()]},
+        searches=SEARCHED,
+        web_search_requests=1,
+    ),
+    "finds nothing": WorkerReply(
+        reported={"found": False, "answer": "", "sources": []},
+        searches=SEARCHED,
+        web_search_requests=1,
+    ),
+    "answers out of form": WorkerReply(
+        reported={"found": True, "answer": "The lodge " + "a" * 291, "sources": []},
+        searches=SEARCHED,
+        web_search_requests=1,
+    ),
+    "fails": WorkerFailure("the worker's session could not run or failed"),
+    "crashes": PowerCut(),
+}
+"""What a session gives back, as the worker gives it, or the step dying in it."""
+
+
+class Worker:
+    """The research worker: for each question, one behaviour a session (`BEHAVIOURS`), in
+    turn and round again, counting each question's sessions by night."""
+
+    def __init__(self, behaviours: dict[str, tuple[str, ...]]) -> None:
+        self.behaviours = behaviours
+        self.sessions: Counter[tuple[str, date]] = Counter()
+
+    def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
+        turn = sum(n for (asked, _), n in self.sessions.items() if asked == question)
+        self.sessions[(question, day)] += 1
+        cycle = self.behaviours[question]
+        reply = BEHAVIOURS[cycle[turn % len(cycle)]]
+        if isinstance(reply, PowerCut):
+            raise PowerCut
+        return reply
+
+
+Lines = dict[str, list[tuple[str, int, tuple[str, ...]]]]
+"""By page, each question line: its question, its asked date as nights after the first night
+the step runs (negative before it), and the worker's behaviours for the question."""
+
+SETTLING: dict[str, tuple[Lines, int]] = {
+    # Each case's lines, and its reuse window in days.
+    "fails, asked before the first night": ({PAGE: [(CHECK_IN, -11, ("fails",))]}, 7),
+    "fails, asked on the first night": ({PAGE: [(CHECK_IN, 0, ("fails",))]}, 7),
+    "fails, asked a night after the first": ({PAGE: [(CHECK_IN, 1, ("fails",))]}, 7),
+    "fails, asked two nights after the first": ({PAGE: [(CHECK_IN, 2, ("fails",))]}, 7),
+    "fails, asked a year later": ({PAGE: [(CHECK_IN, 365, ("fails",))]}, 7),
+    "answers out of form": ({PAGE: [(CHECK_IN, -11, ("answers out of form",))]}, 7),
+    "crashes the step": ({PAGE: [(CHECK_IN, -11, ("crashes",))]}, 7),
+    "crashes the step, asked a year later": ({PAGE: [(CHECK_IN, 365, ("crashes",))]}, 7),
+    "crashes the step in the re-ask": (
+        {PAGE: [(CHECK_IN, -11, ("answers out of form", "crashes"))]},
+        7,
+    ),
+    "crashes the step, then fails": ({PAGE: [(CHECK_IN, -11, ("crashes", "fails"))]}, 7),
+    "fails, then answers": ({PAGE: [(CHECK_IN, -11, ("fails", "answers"))]}, 7),
+    "fails, then finds nothing, asked a night after the first": (
+        {PAGE: [(CHECK_IN, 1, ("fails", "finds nothing"))]},
+        1,
+    ),
+    "answers while one asked later crashes the step, the window a day": (
+        {PAGE: [(CHECK_IN, -11, ("answers",)), (PARKING, -10, ("crashes",))]},
+        1,
+    ),
+    "answers while one asked later crashes the step, the window a week": (
+        {PAGE: [(CHECK_IN, -11, ("answers",)), (PARKING, -10, ("crashes",))]},
+        7,
+    ),
+    "crashes the step before one asked later that fails": (
+        {PAGE: [(CHECK_IN, -11, ("crashes",)), (PARKING, -10, ("fails",))]},
+        7,
+    ),
+    "on two pages, asked a year later on one, and fails": (
+        {PAGE: [(CHECK_IN, 365, ("fails",))], SECOND_PAGE: [(CHECK_IN, -2, ("fails",))]},
+        7,
+    ),
+    "on two pages, asked later on one, fails and then answers": (
+        {
+            PAGE: [(CHECK_IN, 2, ("fails", "answers"))],
+            SECOND_PAGE: [(CHECK_IN, -2, ("fails", "answers"))],
+        },
+        1,
+    ),
+}
+
+
+def nights_allowed(asked: int) -> int:
+    """The most nights a question whose earliest line is `asked` nights after the first night
+    is sent on, alone in its case: `FAILED_NIGHTS`, and up to `FAILED_NIGHTS - 1` more when
+    that day comes after the first night and before the question could settle, since the
+    failures before the day it was asked stop counting then."""
+    return FAILED_NIGHTS + (FAILED_NIGHTS - 1 if 0 < asked < FAILED_NIGHTS else 0)
+
+
+@pytest.mark.parametrize("case", SETTLING, ids=list(SETTLING))
+def test_every_question_settles_and_stops_being_sent_within_its_bound(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, case: str
+):
+    """The bound: a question is sent on at most `nights_allowed` nights for each question of
+    its case (one asked earlier that crashes the step holds back the ones after it, and an
+    answer it keeps from being recorded is sent again past a short window), and at most twice
+    a night (a re-ask). Within the sum of its questions' `nights_allowed` nights and one more,
+    every question's lines are settled on every page asking it, as its fact line or marked no
+    answer, and nothing is sent again."""
+    lines, reuse_days = SETTLING[case]
+    ask(data_root, question_line(CHECK_IN))
+    for path, asking in lines.items():
+        text = page(*(question_line(question, night(day)) for question, day, _ in asking))
+        edit(data_root, text.replace("# Kim wedding", f"# {path}"), path)
+    behaviours = {q: cycle for asking in lines.values() for q, _, cycle in asking}
+    earliest = {q: min(d for a in lines.values() for o, d, _ in a if o == q) for q in behaviours}
+    allowed = {q: len(behaviours) * nights_allowed(earliest[q]) for q in behaviours}
+    settles_by = sum(nights_allowed(day) for day in earliest.values())
+    worker = Worker(behaviours)
+    monkeypatch.setattr(research_step, "ClaudeResearchWorker", lambda config, command: worker)
+    monkeypatch.setenv("PA_RESEARCH_REUSE_DAYS", str(reuse_days))
+
+    for n in range(settles_by + 1):
+        with contextlib.suppress(PowerCut):
+            research_on(night(n))
+
+    waiting = [a for a in asked_questions(DataRoot(data_root).wiki) if a.question.no_answer is None]
+    assert waiting == []
+    answered = {r.id: r.question for r in records(data_root) if r.outcome is Outcome.ANSWERED}
+    for path, asking in lines.items():
+        settled: set[str | None] = set()
+        for line in committed(data_root, path).splitlines():
+            if fact := parse_fact(line):
+                settled.add(answered.get(fact.lookup))
+            elif (question := parse_question(line)) and question.no_answer:
+                settled.add(question.question)
+        assert settled == {question for question, _, _ in asking}, path
+    for question in behaviours:
+        by_night = [n for (asked, _), n in worker.sessions.items() if asked == question]
+        assert len(by_night) <= allowed[question], (question, by_night)
+        assert max(by_night) <= 2, (question, by_night)
+    # Nothing is sent once they have settled.
+    sent = worker.sessions.total()
+    for n in range(settles_by + 1, settles_by + 4):
+        research_on(night(n))
+    assert worker.sessions.total() == sent
+    # The recordings kept the wiki to lint, but for the asked dates the case wrote later
+    # than today, and only a step that died left a record as sent.
+    assert [e for e in lint_errors(data_root) if "a day after today" not in e] == []
+    stopped = {r.question for r in records(data_root) if r.outcome is Outcome.SENT}
+    assert all("crashes" in behaviours[question] for question in stopped)
