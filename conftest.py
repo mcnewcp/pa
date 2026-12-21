@@ -1,8 +1,24 @@
-"""Stand-ins shared by every test root: the librarian's sessions' stand-in `claude`.
+"""Stand-ins shared by every test root: the guard that keeps every test from the real `claude`
+and the real `incus`, and the librarian's sessions' stand-in `claude`.
 
-It lives here, above the four test roots (`pyproject.toml`'s `testpaths`), because the tests of
-the home adapter, the eval harness, and the deploy scripts all run librarian sessions through
-it, and test modules can't import each other (`--import-mode=importlib`).
+They live here, above the four test roots (`pyproject.toml`'s `testpaths`), because the tests
+of the home adapter, the eval harness, and the deploy scripts all start sessions and VM
+commands, and test modules can't import each other (`--import-mode=importlib`).
+
+**The guard** (`real_binaries_guard`, autouse) holds for every test but a smoke test (named
+`test_smoke_…`, run only when its own variable asks). A command that defaults to `claude`, or
+a script that calls `incus`, would otherwise start the real one on the devbox: a paid session,
+or a change to a VM. So for each test:
+
+- a stand-in `claude` and `incus` that refuse, loudly, stand first on the PATH;
+- a child started with a PATH of its own (`env={"PATH": "/usr/bin:/bin"}`) has the stand-ins
+  put in it just ahead of the first directory that holds a real one, so a test's own stand-ins
+  ahead of that still run;
+- the real ones named by their paths are refused before they start;
+- a test that reached a refusing stand-in fails, even when the code under it took the refusal
+  as a failed session, unless it says it meant to (`real_binaries_guard.started()`).
+
+The rest of this docstring is the librarian's sessions' stand-in `claude`.
 
 The stand-in plays one session. It appends what it was given to `sessions.jsonl` beside it,
 follows the script for its phase in `script.json` beside it, and prints what
@@ -40,12 +56,145 @@ does (docs/research/search-only-spike.md, appendix F).
 
 from __future__ import annotations
 
+import os
+import shutil
 import stat
 import sys
 import textwrap
+from collections.abc import Iterator, MutableMapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+
+pytest_plugins = ("pytester",)
+
+GUARDED = ("claude", "incus")
+"""What no test starts for real: the CLI that runs a paid session, and the one that runs VMs."""
+
+
+def _real(name: str) -> str | None:
+    """Where the real `name` is, as this process's PATH found it before any test ran."""
+    found = shutil.which(name)
+    return os.path.realpath(found) if found else None
+
+
+_REAL = {name: real for name in GUARDED if (real := _real(name)) is not None}
+
+
+@dataclass
+class RealBinariesGuard:
+    """The guard's state: its stand-ins' directory and log, and the test it holds for."""
+
+    bin: Path
+    log: Path
+    real: dict[str, str] = field(default_factory=lambda: dict(_REAL))
+    """The real ones, by name, as found before any test ran."""
+    active: bool = False
+    _seen: int = 0
+
+    def started(self) -> list[str]:
+        """The names of the guard's stand-ins this test started, in order, since it began or
+        last asked: a test that means to start one says so by asking."""
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        started, self._seen = lines[self._seen :], len(lines)
+        return started
+
+    def guarded_path(self, path: str) -> str:
+        """`path` with the stand-ins' directory just ahead of the first of its directories
+        that holds a real guarded binary; as it is when none of them does."""
+        parts = path.split(os.pathsep)
+        for index, directory in enumerate(parts):
+            if directory == str(self.bin):
+                return path
+            if any(_holds_real(directory, name) for name in self.real):
+                return os.pathsep.join([*parts[:index], str(self.bin), *parts[index:]])
+        return path
+
+
+def _holds_real(directory: str, name: str) -> bool:
+    candidate = Path(directory or ".") / name
+    return os.access(candidate, os.X_OK) and os.path.realpath(candidate) == _REAL.get(name)
+
+
+_GUARD: RealBinariesGuard | None = None
+"""The guard of the session, once it is made; it holds while a test runs."""
+
+
+def _audit(event: str, args: tuple[object, ...]) -> None:
+    """Holds every child a test starts to the guard (`subprocess.Popen` is audited before the
+    child is looked for or given its environment)."""
+    guard = _GUARD
+    if event != "subprocess.Popen" or guard is None or not guard.active:
+        return
+    executable, _argv, _cwd, env = args
+    if isinstance(env, MutableMapping):
+        path = env.get("PATH", env.get(b"PATH"))
+        if isinstance(path, str):
+            env["PATH"] = guard.guarded_path(path)
+        elif isinstance(path, bytes):
+            env[b"PATH"] = os.fsencode(guard.guarded_path(os.fsdecode(path)))
+    if isinstance(executable, (str, bytes, os.PathLike)):
+        named = os.fsdecode(executable)
+        for name, real in guard.real.items():
+            if os.sep in named and os.path.realpath(named) == real:
+                raise RuntimeError(
+                    f"a test started the real {name} ({named}), which the suite never starts: "
+                    "give it a stand-in"
+                )
+
+
+sys.addaudithook(_audit)
+
+_REFUSING = """\
+#!/bin/sh
+name=${0##*/}
+printf '%s\\n' "$name" >> '@LOG@'
+echo "the suite's guard: a test started $name, and would have started the real $name;" \\
+    "give it a stand-in" >&2
+exit 97
+"""
+
+
+@pytest.fixture(scope="session")
+def _real_binaries_guard(tmp_path_factory: pytest.TempPathFactory) -> RealBinariesGuard:
+    global _GUARD
+    directory = tmp_path_factory.mktemp("real-binaries-guard")
+    guard = RealBinariesGuard(bin=directory / "bin", log=directory / "started.log")
+    guard.bin.mkdir()
+    for name in GUARDED:
+        stand_in = guard.bin / name
+        stand_in.write_text(_REFUSING.replace("@LOG@", str(guard.log)))
+        stand_in.chmod(0o755)
+    _GUARD = guard
+    return guard
+
+
+@pytest.fixture(autouse=True)
+def real_binaries_guard(
+    request: pytest.FixtureRequest,
+    _real_binaries_guard: RealBinariesGuard,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[RealBinariesGuard]:
+    """Keeps this test from the real `claude` and `incus` (the module docstring says how), and
+    fails it when it started either of the guard's stand-ins without saying it meant to."""
+    guard = _real_binaries_guard
+    if request.node.name.startswith("test_smoke_"):
+        yield guard
+        return
+    guard.started()
+    monkeypatch.setenv("PATH", f"{guard.bin}{os.pathsep}{os.environ.get('PATH', os.defpath)}")
+    guard.active = True
+    try:
+        yield guard
+    finally:
+        guard.active = False
+    if started := guard.started():
+        pytest.fail(
+            f"this test started {', '.join(started)}, which the suite never starts: the "
+            "guard's stand-in refused it. Give the test a stand-in, or set the command it runs."
+        )
+
 
 _RESEARCH = """\
     def research(argv, prompt):
