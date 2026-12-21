@@ -220,7 +220,7 @@ def test_lint_reports_each_flaw_in_an_external_fact_as_one_error(tmp_path: Path,
 def test_the_rules_for_external_facts_alone_find_what_lint_finds_of_a_lookups_citation(
     tmp_path: Path, flaw: str
 ):
-    files, expected = LINT_ERRORS[flaw]
+    files, _expected = LINT_ERRORS[flaw]
     tree = wiki(tmp_path, files)
 
     found = [str(finding) for finding in external_fact_findings(tree, LOG)]
