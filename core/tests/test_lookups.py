@@ -235,9 +235,9 @@ LINT_ERRORS = {
         f"{TOPIC}:20: malformed question line: expected "
         "`- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]`, got ",
     ),
-    "a line in the section that isn't a question line": (
+    "a line in the section that is neither a question line nor a fact line": (
         {TOPIC: asking(TOPIC_PAGE, "The race starts at 8 [ep:obsidian_1111111111111111].")},
-        f"{TOPIC}:20: malformed question line: expected ",
+        f"{TOPIC}:20: neither a question line nor a fact line: expected ",
     ),
     "a question out of form": (
         {TOPIC: asking(TOPIC_PAGE, RACE.replace("Asheville", "harvest10k.example.org"))},

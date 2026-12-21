@@ -91,6 +91,7 @@ from pa_core.librarian.links import rewrite_alias_links
 from pa_core.librarian.lint import Finding, LintReport, Thresholds, lint
 from pa_core.librarian.lookups import QUESTION_CAPS, QuestionCaps, asked_questions, cap_problems
 from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.retirement import still_retired, update_retired
 from pa_core.librarian.session import (
     Committed,
@@ -109,11 +110,13 @@ from pa_core.librarian.session import (
     findings_text,
     in_pages,
     open_proposals_section,
+    placed_facts,
     remove_merged_pages,
     run_session,
     session_fields,
     tree_state,
     utc,
+    written_fact_findings,
 )
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
@@ -239,6 +242,7 @@ def run_librarian(
     loop_age_days: int = LOOP_AGE_DAYS,
     question_caps: QuestionCaps = QUESTION_CAPS,
     batch: Batch | None = None,
+    facts: ExternalFacts = NO_FACTS,
 ) -> RunOutcome:
     """Runs the librarian over the episodes captured since the last run, and commits.
 
@@ -247,7 +251,8 @@ def run_librarian(
     `now` is what the sessions are told the current time is, and `page_threshold` the distinct
     days a slug must be linked on before it gets a page; `loop_age_days` how long a loop may
     stay open before lint warns about it, and `question_caps` how many questions consolidation
-    may ask (`pa_core.librarian.lookups`). Each session gets the identity table,
+    may ask (`pa_core.librarian.lookups`). `facts` are the research log's answers, which lint
+    holds the wiki's fact lines to: none for a replay. Each session gets the identity table,
     rebuilt from all of L0 for `owner`. With no new episodes it does nothing. Raises
     LibrarianRunError when the run fails, after restoring the wiki.
     """
@@ -263,7 +268,7 @@ def run_librarian(
         sessions: list[tuple[Phase, SessionResult]] = []
         thresholds = Thresholds(now.date(), page_threshold, loop_age_days)
         l0 = L0Metadata.of(store.envelopes())
-        linter = partial(lint, l0=l0, owner=owner, thresholds=thresholds)
+        linter = partial(lint, l0=l0, owner=owner, thresholds=thresholds, facts=facts)
         # Errors the last commit already has (a rule tightened since, or a seeded wiki): a
         # session is judged only on errors it can fix, and consolidation is handed the pages'.
         committed = Committed(linter(tree).errors)
@@ -554,7 +559,7 @@ def _consolidate(
         + ("\n" + check_offs_prompt(check_offs, Phase.CONSOLIDATION) if check_offs else "")
         + ("\n" + errors_prompt(page_errors) if page_errors else "")
     )
-    before, logged = tree_state(tree), day_logs(tree)
+    before, logged, facts_were = tree_state(tree), day_logs(tree), placed_facts(tree)
     # Consolidation may not change day-log lines, nor a proposal but to resolve it, so it can't
     # fix the errors already in them: only those its own work leaves there.
     unfixable = {finding_key(e) for e in report.errors if not in_pages(e)}
@@ -609,10 +614,10 @@ def _consolidate(
     def lint_resolving(tree: Path) -> LintReport:
         """The run's lint of the wiki, and the host's checks of each proposal this session
         resolved, of the answered page, which it may not change, of the loops the batch's
-        check-offs name (`closure_findings`), and of the questions it asked against the caps
-        (`lookups.cap_problems`), as findings of the same kind: the session is resumed to fix
-        any of them. Lint alone sees only the wiki as it is; the caps need it as the session
-        found it too."""
+        check-offs name (`closure_findings`), of the questions it asked against the caps
+        (`lookups.cap_problems`), and of the fact lines, which it may not write, as findings of
+        the same kind: the session is resumed to fix any of them. Lint alone sees only the wiki
+        as it is; the caps and the fact lines need it as the session found it too."""
         found = linter(tree)
         stale = _stale_answers(as_found, tree, earlier_exchanges)
         filed = answered_page_findings(before, tree_state(tree), instead=RESOLVED_IN_PLACE)
@@ -621,7 +626,8 @@ def _consolidate(
             Finding(past.path, problem, past.line)
             for past, problem in cap_problems(asked, asked_questions(tree), question_caps)
         ]
-        return replace(found, errors=(*found.errors, *stale, *filed, *unclosed, *capped))
+        written = written_fact_findings(facts_were, pages(tree))
+        return replace(found, errors=(*found.errors, *stale, *filed, *unclosed, *capped, *written))
 
     result = run_session(
         Phase.CONSOLIDATION,

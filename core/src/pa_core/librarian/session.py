@@ -14,6 +14,8 @@
 - **The open proposals** as a section of a prompt: `open_proposals_section`, which each
   phase ends with what it may do about them.
 - **The answered page**: `answered_page_findings`, what a session that changed it is told.
+- **External facts**: `placed_facts` and `written_fact_findings`, what a session that wrote
+  a fact line is told: the host alone writes one.
 - **The commit message's fields**: the `Field: value` paragraph that ends a run's commit
   message, which `commit_fields` reads back, and the figures written into it.
 """
@@ -23,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
@@ -34,13 +37,16 @@ from pa_core.errors import PaError
 from pa_core.librarian.lint import Finding, LintReport
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
+    EXTERNAL_FACTS,
     OWN_TASKS,
     PAGE_FOLDERS,
     PROPOSALS,
+    Page,
     Proposal,
     folder_files,
     is_page_name,
     pages,
+    parse_fact,
     slugify,
 )
 
@@ -390,6 +396,102 @@ def answered_page_findings(before: TreeState, after: TreeState, *, instead: str)
             "this session changed the answered page, which the host alone writes: put "
             f"`{ANSWERED_PROPOSALS}` back exactly as it was. {instead}",
         )
+    ]
+
+
+type PlacedFacts = dict[str, Counter[str]]
+"""The lookups each page's fact lines cite, by the page's path, as many times as it cites each."""
+
+
+def placed_facts(tree: Path) -> PlacedFacts:
+    """Where the fact lines of the wiki at `tree` stand: for each page, the lookups its fact
+    lines cite."""
+    return {page.path: Counter(lookup for _, lookup in _facts(page)) for page in pages(tree)}
+
+
+def _facts(page: Page) -> list[tuple[int, str]]:
+    """The fact lines of `page`, each as its line number and the lookup it cites."""
+    section = page.section(EXTERNAL_FACTS)
+    lines = section.lines if section else ()
+    return [(number, fact.lookup) for number, line in lines if (fact := parse_fact(line))]
+
+
+def written_fact_findings(before: PlacedFacts, after: Sequence[Page]) -> list[Finding]:
+    """The fact lines a session wrote, between `before` (`placed_facts`, read before the
+    session) and the wiki's pages as it left them, `after` (`wiki.pages`), as findings of the
+    kind lint reports, for a phase to add to its session's lint.
+
+    The host alone writes a fact line, from the research log (lint holds each one's words and
+    date to the log). A session may remove one, and carry one with its page: to the page's new
+    path when it moves the page to another folder, or to the page it merges the page into,
+    which takes the merged page's name as an alias. One lookup may stand on two pages, since
+    the host records a question asked on both on both, so where a line stood is the check, not
+    its id.
+
+    Each fact line after the session stands for one that stood before, one to one: at the same
+    path; or at a path that is no longer a page, by this page's slug (the page moved); or at a
+    path that is no longer a page, by a slug this page takes as an alias, no page holding that
+    slug any more (the page was merged into this one). A page that is still there keeps its
+    lines to itself, and the pages that claim one gone page share its lines. A line that
+    stands for none the session wrote: a copy, or a line moved to a page its own page wasn't
+    moved or merged into. Where lines could stand for one another more ways than one, the
+    pages earlier in the wiki are matched first, so the later ones are told.
+    """
+    paths = {page.path for page in after}
+    slugs = {page.slug for page in after}
+    gone = [path for path in before if path not in paths]
+
+    def sources(page: Page) -> list[str]:
+        """The paths whose fact lines `page` may hold."""
+        names = {slugify(alias) for alias in page.aliases} - slugs
+        return [page.path] * (page.path in before) + [
+            path
+            for path in gone
+            if (slug := PurePosixPath(path).stem) == page.slug or slug in names
+        ]
+
+    held = {
+        (path, lookup): count
+        for path, lookups in before.items()
+        for lookup, count in lookups.items()
+    }
+    taken: dict[tuple[str, str], list[int]] = {}
+    """By a before line's path and lookup, the after lines (their indices in `lines`) that
+    stand for its copies."""
+    lines = [(page, number, lookup) for page in after for number, lookup in _facts(page)]
+    claims = [sources(page) for page, _, _ in lines]
+
+    def match(index: int, seen: set[str]) -> bool:
+        """Whether line `index` can stand for a before line, freeing one another line holds
+        if that line can stand for another instead (an augmenting path)."""
+        lookup = lines[index][2]
+        for path in claims[index]:
+            key = (path, lookup)
+            if path in seen or key not in held:
+                continue
+            seen.add(path)
+            holders = taken.setdefault(key, [])
+            if len(holders) < held[key]:
+                holders.append(index)
+                return True
+            for position, other in enumerate(holders):
+                if match(other, seen):
+                    holders[position] = index
+                    return True
+        return False
+
+    return [
+        Finding(
+            page.path,
+            f"a fact line this session wrote, citing {lookup}: the host alone writes a fact "
+            "line, from the research log, on the page whose question it answers. A session "
+            "may remove one, and carries one to another page only when it moves its page to "
+            "another folder or merges its page into that one. Remove this line, or put it back "
+            "where it stood",
+            number,
+        )
+        for index, (page, number, lookup) in enumerate(lines)
+        if not match(index, set())
     ]
 
 

@@ -10,6 +10,8 @@
 - `lint`: what may be committed to the wiki.
 - `lookups`: the public questions the librarian asks the web, the form a question must
   have to leave the devbox, and the caps on how many a run asks and the wiki holds.
+- `research_log`: the research log's record of each lookup, and the external facts lint
+  holds the wiki's fact lines to.
 - `index`: `index.md`, generated from the pages.
 - `links`: links to an alias rewritten to its page.
 - `session`: what a librarian run and a dreaming run share: the session port, the session and

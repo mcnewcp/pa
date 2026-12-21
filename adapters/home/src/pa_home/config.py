@@ -143,6 +143,12 @@ class DataRoot:
         return self.path / "diagnoses"
 
     @property
+    def research_log(self) -> Path:
+        """The research log: one record per lookup the host sent to the web, with what came
+        back (`pa_home.research_log`). It is real content, and shared with no VM."""
+        return self.path / "research-log"
+
+    @property
     def run_errors(self) -> Path:
         """Where the whole error of the last failed librarian run, and of the last failed
         dreaming run, is kept for the owner (`pa_home.librarian`): it quotes pages, so no

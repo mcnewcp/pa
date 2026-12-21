@@ -106,6 +106,7 @@ from pa_core.librarian.lint import (
     lint,
 )
 from pa_core.librarian.metadata import L0Metadata
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.retirement import update_retired
 from pa_core.librarian.run import (
     CURSOR_FIELD,
@@ -135,11 +136,13 @@ from pa_core.librarian.session import (
     findings_text,
     in_pages,
     open_proposals_section,
+    placed_facts,
     remove_merged_pages,
     run_reporting_session,
     session_fields,
     tree_state,
     utc,
+    written_fact_findings,
 )
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
@@ -330,11 +333,13 @@ def run_dreaming(
     librarian: Librarian,
     now: datetime,
     settings: DreamingSettings = DREAMING_SETTINGS,
+    facts: ExternalFacts = NO_FACTS,
 ) -> DreamingOutcome:
     """Runs dreaming once over the wiki as last committed, and commits what it changed.
 
     `now` is what the session is told the current time is, and what the candidates are
-    measured against, by `settings`. With no candidates it does nothing. Raises
+    measured against, by `settings`. `facts` are the research log's answers, which lint holds
+    the wiki's fact lines to. With no candidates it does nothing. Raises
     LibrarianRunError when the run fails, after restoring the wiki.
     """
     tree = repository.tree
@@ -361,7 +366,7 @@ def run_dreaming(
             # the old layout included, for the next run that has something to commit.
             repository.discard()
             return DreamingOutcome(held_back=waiting)
-        linter = partial(lint, l0=l0, owner=owner, thresholds=thresholds)
+        linter = partial(lint, l0=l0, owner=owner, thresholds=thresholds, facts=facts)
         committed = Committed(linter(tree).errors)
         result, outcomes, suggestion = _dream(
             offered, tree, runner, now, linter, committed, settings.proposal_caps, l0, owner
@@ -472,6 +477,7 @@ def _dream(
     held to `l0`, for `owner` (`_closure_problems`)."""
     before = tree_state(tree)
     was = pages(tree)
+    facts_were = placed_facts(tree)
     loops_were = read_loops(tree)
     as_found = read_proposals(tree)
     retirements = _Retirements(tree, before, now.date())
@@ -556,12 +562,13 @@ def _dream(
         return mine and not committed.had(finding)
 
     def lint_with_answered_page(tree: Path) -> LintReport:
-        """The run's lint of the wiki, and the host's check of the answered page, which the
-        session may not change, as a finding of the same kind: the session is resumed to put
-        the page back."""
+        """The run's lint of the wiki, and the host's checks of the answered page, which the
+        session may not change, and of the fact lines, which it may not write, as findings of
+        the same kind: the session is resumed to put them back."""
         found = linter(tree)
         changed = answered_page_findings(before, tree_state(tree), instead=ONLY_ADDS)
-        return replace(found, errors=(*found.errors, *changed))
+        written = written_fact_findings(facts_were, pages(tree))
+        return replace(found, errors=(*found.errors, *changed, *written))
 
     result, outcomes = run_reporting_session(
         Phase.DREAMING,
