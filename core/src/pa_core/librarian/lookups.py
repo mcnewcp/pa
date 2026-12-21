@@ -8,10 +8,11 @@ step holds a question to it again before sending it, by the same function, so a 
 written before a rule existed still can't leave.
 
 The form is mechanical. A question is one line of plain words, 200 characters at most, with no
-web or email address, no run of 7 or more digits, and nothing of the wiki's structure: no link,
-no citation, no bracket, no ` · `. Names of people, organizations, and places are allowed.
-What a question means can't be checked mechanically; the fence on meaning is that it reaches
-only the model endpoint and the search behind it, the caps, and the owner's review.
+control or format character and no space but the plain one, no web or email address, no run of
+7 or more digits, and nothing of the wiki's structure: no link, no citation, no bracket, no
+` · `. Names of people, organizations, and places are allowed. What a question means can't be
+checked mechanically; the fence on meaning is that it reaches only the model endpoint and the
+search behind it, the caps, and the owner's review.
 
 Asking is bounded by two caps (`QuestionCaps`): the questions a run may ask, and the questions
 that may wait in the wiki at once. A run is told its room, and the questions it adds past it
@@ -24,10 +25,11 @@ The research step (`pa_core.librarian.research`) asks the rest of this module:
 - **What to send** (`questions_to_send`): each question once, by its exact text, held to the
   form again, asked earliest first, up to the night's cap.
 - **The answer's form** (`answer_problems`), what comes back on its way onto a page: one line
-  of plain words, 300 characters at most, with no web or email address and nothing Markdown or
-  Obsidian gives meaning to, and 1 to 3 sources when found. Round brackets are plain words, as
-  in a question; square, curly, and angle brackets and the backtick aren't. The worker is held
-  to the same numbers by the answer's schema (`ANSWER_SCHEMA`), and the host checks anyway.
+  of plain words, 300 characters at most, with no control or format character, no space but
+  the plain one, no web or email address, and nothing Markdown or Obsidian gives meaning to,
+  and 1 to 3 sources when found. Round brackets are plain words, as in a question; square,
+  curly, and angle brackets and the backtick aren't. The worker is held to the same numbers by
+  the answer's schema (`ANSWER_SCHEMA`), and the host checks anyway.
 - **Whether it was found** (`grounding_problems`), which is the host's to say, never the
   worker's: an answer counts only when a search ran in its session and returned links, and
   every source it names is one of those links, exactly (#216).
@@ -38,6 +40,7 @@ The research step (`pa_core.librarian.research`) asks the rest of this module:
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -71,6 +74,49 @@ _BRACKETS = re.compile(r"[\[\]{}<>`]")
 angle brackets, and the backtick. Round brackets are plain words."""
 _SEPARATOR = " · "
 
+_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+"""What `str.splitlines` breaks a line at: a text with one is more than one line, which is
+said as that."""
+
+
+def _character_problems(text: str) -> list[str]:
+    """What in `text` isn't a plain character, by its code point alone, so that what is said
+    holds none of the text: a control or format character other than a line break (a tab, a
+    bell, a bidi override, a zero-width space), and any space but the plain one (a no-break
+    space would let ` · ` be forged unseen). One problem of each kind, at its first character.
+    """
+    problems: list[str] = []
+    control = next(
+        (
+            character
+            for character in text
+            if unicodedata.category(character) in ("Cc", "Cf") and character not in _LINE_BREAKS
+        ),
+        None,
+    )
+    if control is not None:
+        problems.append(
+            f"it holds a control or format character (U+{ord(control):04X}): write plain "
+            "words, with plain spaces"
+        )
+    space = next(
+        (
+            character
+            for character in text
+            if character != " "
+            and character not in _LINE_BREAKS
+            and (character.isspace() or unicodedata.category(character) == "Zs")
+            and unicodedata.category(character) not in ("Cc", "Cf")
+        ),
+        None,
+    )
+    if space is not None:
+        problems.append(
+            f"it holds a space other than a plain space (U+{ord(space):04X}): space words "
+            "with plain spaces"
+        )
+    return problems
+
 
 def question_problems(question: str) -> list[str]:
     """What keeps `question`, a lookup's bare question, from leaving the devbox: each problem
@@ -88,6 +134,7 @@ def question_problems(question: str) -> list[str]:
     problems: list[str] = []
     if "".join(question.splitlines()) != question:
         problems.append("it is more than one line: a question is one line of plain words")
+    problems += _character_problems(question)
     if len(question) > QUESTION_LIMIT:
         problems.append(
             f"it is {len(question)} characters, more than the {QUESTION_LIMIT} a question may "
@@ -342,8 +389,9 @@ def answer_problems(answer: Answer) -> list[str]:
 
     An answer that found nothing carries no answer, and has no form to keep. A found one is
     one line of plain words, `ANSWER_LIMIT` characters at most, beginning with a letter or a
-    digit, with no web or email address and nothing Markdown or Obsidian gives meaning to, and
-    names 1 to `SOURCES_LIMIT` sources.
+    digit, with no control or format character and no space but the plain one (a no-break
+    space around `·` would forge a fact line's tail unseen), no web or email address, and
+    nothing Markdown or Obsidian gives meaning to, and names 1 to `SOURCES_LIMIT` sources.
     """
     if not answer.found:
         return []
@@ -354,6 +402,7 @@ def answer_problems(answer: Answer) -> list[str]:
     else:
         if "".join(text.splitlines()) != text:
             problems.append("it is more than one line: an answer is one line of plain words")
+        problems += _character_problems(text)
         if len(text) > ANSWER_LIMIT:
             problems.append(
                 f"it is {len(text)} characters, more than the {ANSWER_LIMIT} an answer may have"

@@ -86,6 +86,15 @@ REFUSED = {
         "it holds ` · `",
     ),
     "nothing": ("  ", "it is empty"),
+    "a tab": ("What time does\tthe Harvest 10K start?", "it holds a control or format character"),
+    "a bidi override": (
+        "What time does the \u202eK01 tsevraH start?",
+        "it holds a control or format character (U+202E)",
+    ),
+    "a separator spaced with no-break spaces": (
+        "What time does the Harvest 10K start\u00a0·\u00a0asked 2027-03-01?",
+        "it holds a space other than a plain space (U+00A0)",
+    ),
 }
 
 

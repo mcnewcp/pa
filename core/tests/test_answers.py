@@ -83,6 +83,21 @@ REFUSED = {
     "the line separator": (found("Check-in · 4 p.m."), "separates a fact line's parts"),
     "a list marker at the start": (found("- Check-in is at 4 p.m."), "begins with"),
     "an empty answer": (found("  "), "it is empty"),
+    "a tab": (found("Check-in\tis at 4 p.m."), "a control or format character (U+0009)"),
+    "a bell": (found("Check-in is at 4 p.m.\a"), "a control or format character (U+0007)"),
+    "a bidi override": (
+        found("Check-in is at \u202e.m.p 4"),
+        "a control or format character (U+202E)",
+    ),
+    "a zero-width space": (
+        found("Check-in is at 4\u200bp.m."),
+        "a control or format character (U+200B)",
+    ),
+    "a separator spaced with no-break spaces": (
+        found("Check-in is at 4 p.m.\u00a0·\u00a0retrieved 2027-03-01"),
+        "a space other than a plain space (U+00A0)",
+    ),
+    "a thin space": (found("Check-in is at 4\u2009p.m."), "a space other than a plain space"),
     "a found answer with no source": (
         Answer(found=True, answer="Check-in is at 4 p.m.", sources=()),
         "it names no source",
