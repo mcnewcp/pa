@@ -374,8 +374,8 @@ file.
 
 No page is named `index`, `proposals`, `proposals-answered`, `retired`, or `own-tasks`: a
 link by one of those names goes to the file at the wiki's root. No page is named
-`action-items` either: the owner's copy of the wiki has a page of that name, which the host
-writes.
+`action-items` or `lookups` either: the owner's copy of the wiki has a page of each name,
+which the host writes.
 
 ## Searching the wiki
 

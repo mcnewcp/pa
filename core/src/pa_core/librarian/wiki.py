@@ -49,6 +49,10 @@ DAYS = "days"
 ACTION_ITEMS = "action-items.md"
 """The action items page: a file of the wiki view, which the host generates at the root of the
 view's folder (`pa_core.action_items`), and never a file of the wiki. No page takes its name."""
+LOOKUPS = "lookups.md"
+"""The lookups page: a file of the wiki view, which the host generates at the root of the
+view's folder from the research log and the wiki's question lines (`pa_core.lookups_page`),
+and never a file of the wiki. No page takes its name."""
 
 CURRENT_STATE, DECISIONS, OPEN_LOOPS, NOTES = "Current state", "Decisions", "Open loops", "Notes"
 """The sections a page's type gives it (`## <name>`). Current state and Notes are free-form."""
