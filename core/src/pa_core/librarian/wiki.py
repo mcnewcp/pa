@@ -5,6 +5,9 @@ The wiki is `index.md`, four folders of Markdown, `days/` (day logs, `YYYY-MM-DD
 the librarian asks the owner, `proposals-answered.md`, what the owner has answered (spec #182),
 `retired.md`, the slugs whose pages dreaming cleared (spec #140), and `own-tasks.md`, the
 owner's own tasks that belong to no topic (spec #183). Nothing else may exist in it.
+
+A page has its type's sections, and may have one more, last: External facts, which holds its
+lookups, each a question line waiting to be sent to the web (spec #184).
 """
 
 from __future__ import annotations
@@ -47,7 +50,10 @@ ACTION_ITEMS = "action-items.md"
 view's folder (`pa_core.action_items`), and never a file of the wiki. No page takes its name."""
 
 CURRENT_STATE, DECISIONS, OPEN_LOOPS, NOTES = "Current state", "Decisions", "Open loops", "Notes"
-"""The sections a page can have (`## <name>`). Current state and Notes are free-form."""
+"""The sections a page's type gives it (`## <name>`). Current state and Notes are free-form."""
+EXTERNAL_FACTS = "External facts"
+"""The section any page may have last, after its type's, while it holds a line: the page's
+lookups, each a question line (spec #184). No page has to have it."""
 FIELDS = ("type", "aliases", "status", "summary", "updated")
 """The frontmatter every page has."""
 ACTIVE = "active"
@@ -156,8 +162,28 @@ LINK = re.compile(rf"\[\[(?P<slug>{SLUG.pattern})(?:\|(?P<shown>{_SHOWN}))?\]\]"
 keeps the name it was written with)."""
 PLACEHOLDER = re.compile(r"<[^<>\n]+>")
 """A template's `<placeholder>`, which a page or day log written from it replaces."""
-NEEDS_LOOKUP = re.compile(r"\[needs lookup: (?P<question>[^\]]+)\]")
-"""Outside information the librarian couldn't find in L0, marked inline where it's missing."""
+WEB_ADDRESS = re.compile(
+    r"[a-z][a-z0-9+.-]*://\S*"  # anything with a scheme
+    r"|\bwww\.\S+"
+    r"|\bmailto:\S+"
+    r"|\]\(\S*"  # a Markdown link's target
+    r"|[^\s@]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"  # an email address
+    # A bare hostname, with its path if it has one: a dotted name ending in letters.
+    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b(?:/\S*)?",
+    re.IGNORECASE,
+)
+"""A web address or an email address, or anything a reader's app would turn into one: a chat
+client on a phone links a bare hostname and an email address. A slug holds no dot, so no link to
+a page is one. An abbreviation (`e.g.`, `a.m.`, `U.S.`) and a figure (`2.5`) aren't either: a
+hostname's last part is two letters or more. Prose that leaves out the space after a full stop
+is taken for one, which costs its session a resume.
+
+A proposal's text holds none (lint), and neither does a lookup's question (`lookups.py`): one
+check for both, so neither can let through what the other refuses."""
+NEEDS_LOOKUP = re.compile(r"\[needs lookup\b", re.IGNORECASE)
+"""A lookup's marker, `[needs lookup: …]`, well-formed or not. It stands only at the start of a
+question line, in a page's External facts section: the inline marker, written where outside
+information was missing, is retired."""
 
 _OBSERVATION = re.compile(
     rf"- (?P<text>\S.*?) (?P<citations>{CITATION.pattern}(?: {CITATION.pattern})*)"
@@ -363,6 +389,46 @@ def parse_loop(line: str) -> Loop | None:
         closed=closure,
         estimate=estimate,
     )
+
+
+_QUESTION = re.compile(
+    rf"- \[needs lookup: (?P<question>.*?)\] · asked (?P<asked>{_DATE}) (?P<citations>{_CITES})"
+)
+QUESTION_FORMAT = "- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]"
+
+
+@dataclass(frozen=True)
+class Question:
+    """A question line: a lookup the librarian asks the web, on the page that lacks the
+    answer, waiting to be sent. Not a proposal's question, which only the owner can answer."""
+
+    question: str
+    """The question as it will be sent: whether it may leave is `lookups.question_problems`'
+    to say."""
+    asked: date
+    """The day a session asked it."""
+    citations: tuple[str, ...]
+    """The episodes that raise it, one or more."""
+
+    @property
+    def line(self) -> str:
+        """Its line in the wiki, exactly as `parse_question` read it."""
+        cited = " ".join(f"[ep:{episode}]" for episode in self.citations)
+        return f"- [needs lookup: {self.question}] · asked {self.asked.isoformat()} {cited}"
+
+
+def parse_question(line: str) -> Question | None:
+    """The question line `line` is, or None if it isn't one in the schema's format.
+
+    The format is `- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]`, with one or more
+    citations. The question is read whatever it holds, a bracket included, so that lint can
+    say what keeps it from leaving.
+    """
+    match = _QUESTION.fullmatch(line)
+    asked = _date(match["asked"]) if match else None
+    if match is None or asked is None:
+        return None
+    return Question(match["question"], asked, tuple(citations(match["citations"])))
 
 
 def _party(text: str) -> str:

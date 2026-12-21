@@ -11,7 +11,9 @@ A candidate is a question, not a finding: dreaming decides whether it is a probl
 one of three things:
 
 - **A lint warning**: an orphan page, a loop past due or open too long, a duplicate candidate,
-  an engaged slug that reached the page threshold without a page, or a "needs lookup" marker.
+  or an engaged slug that reached the page threshold without a page. The `needs-lookup` kind
+  is flagged by nothing for now: lint no longer warns of the inline marker it was for, which
+  is retired, and a question waiting to be sent is no warning (spec #184).
 - **Something lint has no warning for**, since only dreaming acts on it. These are found
   here, against lint's thresholds:
   - a stale page, which observations have linked on enough days since it was last updated;

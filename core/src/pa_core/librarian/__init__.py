@@ -8,6 +8,8 @@
 - `engagement`: which slugs the owner has had a hand in, from L0's metadata.
 - `kinds`: the kinds of candidate, which lint's warnings and dreaming's candidates share.
 - `lint`: what may be committed to the wiki.
+- `lookups`: the public questions the librarian asks the web, and the form a question must
+  have to leave the devbox.
 - `index`: `index.md`, generated from the pages.
 - `links`: links to an alias rewritten to its page.
 - `session`: what a librarian run and a dreaming run share: the session port, the session and

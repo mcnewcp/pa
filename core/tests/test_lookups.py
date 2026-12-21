@@ -1,0 +1,296 @@
+"""The Lookups module: the question's form, and the question line lint holds to it (#217).
+
+A question is what the librarian asks the web, so its form is what the host lets leave the
+devbox. Through its entry point, `question_problems`: a question in, what's wrong with it out.
+Everything here is fictional.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from pa_core.librarian.lint import LintReport, Thresholds, lint
+from pa_core.librarian.lookups import QUESTION_LIMIT, question_problems
+from pa_core.librarian.metadata import L0Metadata
+from pa_core.owner import Owner
+
+PASSING = {
+    "a name": "What kind of business is Summit Roofing in Franklin, Tennessee?",
+    "a date": "What time does the Harvest 10K in Asheville start on 2027-04-17?",
+    "a year": "When is the 2027 registration deadline for the Asheville youth soccer league?",
+    "two dates, each set aside": "Is the Elm Street library open from 2027-01-02 to 2027-01-09?",
+    "a time and a short number": "Does the 5K start at 7:30 or 8:00, and is bib pickup at gate 12?",
+    "a figure and an abbreviation": "Is the 2.5 mile loop at Cedar Hill Park open before 8 a.m.?",
+    "round brackets": "What is the address of Pinecrest Dental (the Franklin office)?",
+    "200 characters": "What " + "x" * (QUESTION_LIMIT - 6) + "?",
+}
+
+
+@pytest.mark.parametrize("question", PASSING.values(), ids=list(PASSING))
+def test_a_question_in_public_form_passes(question: str):
+    assert question_problems(question) == []
+
+
+REFUSED = {
+    "a second line": (
+        "What time does the Harvest 10K start?\nAnd where is parking?",
+        "it is more than one line",
+    ),
+    "201 characters": (
+        "What " + "x" * (QUESTION_LIMIT - 5) + "?",
+        "it is 201 characters, more than the 200 a question may have",
+    ),
+    "an email address": (
+        "Who answers the race inbox at info@harvest10k.example.org?",
+        "it holds a web or email address (info@harvest10k.example.org)",
+    ),
+    "a URL": (
+        "What does https://harvest10k.example.org/start say about the start?",
+        "it holds a web or email address (https://harvest10k.example.org/start)",
+    ),
+    "a hostname": (
+        "What time does the race on harvest10k.example.org start?",
+        "it holds a web or email address (harvest10k.example.org)",
+    ),
+    "7 digits spread through spaces and punctuation": (
+        "Whose number is 615 55-5.0 on the race flyer?",
+        "it holds 7 digits in a row (615 55-5.0)",
+    ),
+    "a phone number": (
+        "Who has the number (615) 555-0134?",
+        "it holds 10 digits in a row (615) 555-0134)",
+    ),
+    "a wiki link": (
+        "What kind of business is [[summit-roofing]]?",
+        "it holds a wiki link ([[summit-roofing]])",
+    ),
+    "a citation": (
+        "What time does the race start [ep:obsidian_1111111111111111]?",
+        "it holds a citation ([ep:obsidian_1111111111111111])",
+    ),
+    "a bracket": (
+        "What time does the race [the Harvest 10K] start?",
+        "it holds a bracket ([)",
+    ),
+    "the separator": (
+        "What time does the Harvest 10K start · and where?",
+        "it holds ` · `",
+    ),
+    "nothing": ("  ", "it is empty"),
+}
+
+
+@pytest.mark.parametrize("flaw", REFUSED, ids=list(REFUSED))
+def test_a_question_out_of_form_is_refused_with_what_is_wrong(flaw: str):
+    question, expected = REFUSED[flaw]
+
+    problems = question_problems(question)
+
+    assert any(problem.startswith(expected) for problem in problems), problems
+
+
+def test_a_date_sets_aside_only_its_own_digits():
+    # An ISO date is set aside, so the digits around it don't run through it: neither side
+    # reaches 7 on its own.
+    assert question_problems("Is lot 123 open on 2027-04-17 from 9 to 5?") == []
+    # A string shaped like a date that names no real day is digits like any other.
+    assert question_problems("What is order 2027-19-45 about?") != []
+
+
+# The question line and its section, through lint
+
+DAY = date(2027, 3, 30)
+OWNER = Owner(name="Argus McNevans", email_addresses=("argus@example.com",))
+L0 = L0Metadata(
+    episode_ids=frozenset({"obsidian_1111111111111111", "gmail_2222222222222222"}),
+    addresses=frozenset({"office@summitroofing.example.com"}),
+)
+"""The episodes the lines below cite, and the identifiers the pages list."""
+INDEX = "# Index\n"
+
+RACE = (
+    "- [needs lookup: What time does the Harvest 10K in Asheville start on 2027-04-17?] · "
+    "asked 2027-03-30 [ep:obsidian_1111111111111111]"
+)
+"""A question line, as consolidation writes one."""
+ROOFER = (
+    "- [needs lookup: What kind of business is Summit Roofing in Franklin, Tennessee?] · "
+    "asked 2027-03-28 [ep:gmail_2222222222222222] [ep:obsidian_1111111111111111]"
+)
+"""A question line citing two episodes."""
+
+PERSON_PAGE = """\
+---
+type: person
+aliases: []
+status: active
+summary: A friend running the Harvest 10K.
+updated: 2027-03-30
+emails: []
+---
+# Dana Whitfield
+
+## Current state
+Dana is running the Harvest 10K with the owner [ep:obsidian_1111111111111111].
+
+## Open loops
+
+## Notes
+"""
+ORGANIZATION_PAGE = """\
+---
+type: organization
+aliases: []
+status: active
+summary: The roofer the owner wrote to.
+updated: 2027-03-28
+domains: [summitroofing.example.com]
+---
+# Summit Roofing
+
+## Current state
+The owner asked for a quote [ep:gmail_2222222222222222].
+
+## Open loops
+
+## Notes
+"""
+TOPIC_PAGE = """\
+---
+type: topic
+aliases: []
+status: active
+summary: The Harvest 10K in April.
+updated: 2027-03-30
+---
+# Harvest 10K
+
+## Current state
+The owner signed up for the race on 2027-04-17 [ep:obsidian_1111111111111111].
+
+## Decisions
+
+## Open loops
+
+## Notes
+"""
+PAGES = {
+    "people/dana-whitfield.md": PERSON_PAGE,
+    "orgs/summit-roofing.md": ORGANIZATION_PAGE,
+    "topics/harvest-10k.md": TOPIC_PAGE,
+}
+DAY_LOG = "- [[harvest-10k]]: the owner signed up [ep:obsidian_1111111111111111]\n"
+
+
+def asking(page: str, *lines: str) -> str:
+    """`page` with an External facts section holding `lines`, last."""
+    return page + "\n## External facts\n" + "".join(f"{line}\n" for line in lines)
+
+
+def wiki(tmp_path: Path, files: dict[str, str]) -> Path:
+    tree = tmp_path / "wiki"
+    for name, text in {"index.md": INDEX, **files}.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text)
+    return tree
+
+
+def linted(tmp_path: Path, files: dict[str, str]) -> LintReport:
+    thresholds = Thresholds(today=DAY, page_threshold=3, loop_age_days=30)
+    return lint(wiki(tmp_path, files), l0=L0, owner=OWNER, thresholds=thresholds)
+
+
+def errors(report: LintReport) -> list[str]:
+    return [str(finding) for finding in report.errors]
+
+
+@pytest.mark.parametrize("path", PAGES)
+@pytest.mark.parametrize("asks", [False, True], ids=["without the section", "with it"])
+def test_a_page_of_each_type_passes_with_the_section_and_without_it(
+    tmp_path: Path, path: str, asks: bool
+):
+    page = asking(PAGES[path], RACE, ROOFER) if asks else PAGES[path]
+
+    report = linted(tmp_path, {path: page, "days/2027-03-30.md": DAY_LOG})
+
+    assert errors(report) == []
+
+
+def test_a_waiting_question_raises_no_warning(tmp_path: Path):
+    report = linted(
+        tmp_path,
+        {"topics/harvest-10k.md": asking(TOPIC_PAGE, RACE), "days/2027-03-30.md": DAY_LOG},
+    )
+
+    assert report.warnings == ()
+
+
+TOPIC = "topics/harvest-10k.md"
+LINT_ERRORS = {
+    "a malformed question line": (
+        {TOPIC: asking(TOPIC_PAGE, RACE.replace(" · asked", " asked"))},
+        f"{TOPIC}:20: malformed question line: expected "
+        "`- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]`, got ",
+    ),
+    "a line in the section that isn't a question line": (
+        {TOPIC: asking(TOPIC_PAGE, "The race starts at 8 [ep:obsidian_1111111111111111].")},
+        f"{TOPIC}:20: malformed question line: expected ",
+    ),
+    "a question out of form": (
+        {TOPIC: asking(TOPIC_PAGE, RACE.replace("Asheville", "harvest10k.example.org"))},
+        f"{TOPIC}:20: a question out of form: it holds a web or email address "
+        "(harvest10k.example.org): ",
+    ),
+    "a question line citing no episode": (
+        {TOPIC: asking(TOPIC_PAGE, RACE.removesuffix(" [ep:obsidian_1111111111111111]"))},
+        f"{TOPIC}:20: a question line citing no episode: ",
+    ),
+    "an inline marker outside a question line": (
+        {
+            TOPIC: TOPIC_PAGE.replace(
+                "on 2027-04-17 [ep:",
+                "on 2027-04-17, starting at [needs lookup: the race's start time] [ep:",
+            )
+        },
+        f"{TOPIC}:11: a `[needs lookup: …]` outside a question line: ",
+    ),
+    "a question line in another section": (
+        {TOPIC: TOPIC_PAGE.replace("## Notes\n", f"## Notes\n{RACE}\n")},
+        f"{TOPIC}:18: a `[needs lookup: …]` outside a question line: ",
+    ),
+    "an empty section": (
+        {TOPIC: asking(TOPIC_PAGE)},
+        f"{TOPIC}:19: an empty `## External facts` section: ",
+    ),
+    "a section that isn't last": (
+        {TOPIC: TOPIC_PAGE.replace("## Notes\n", f"## External facts\n{RACE}\n\n## Notes\n")},
+        f"{TOPIC}:17: `## External facts` isn't last: ",
+    ),
+    "a question in a day log": (
+        {TOPIC: TOPIC_PAGE, "days/2027-03-30.md": f"{DAY_LOG}{RACE}\n"},
+        "days/2027-03-30.md:2: a question in a day log: ",
+    ),
+    "a marker in an observation": (
+        {
+            TOPIC: TOPIC_PAGE,
+            "days/2027-03-30.md": DAY_LOG.replace(
+                "signed up", "signed up, start [needs lookup: start time]"
+            ),
+        },
+        "days/2027-03-30.md:1: a question in a day log: ",
+    ),
+}
+
+
+@pytest.mark.parametrize("flaw", LINT_ERRORS, ids=list(LINT_ERRORS))
+def test_lint_reports_each_flaw_in_a_question_or_its_section_as_one_error(
+    tmp_path: Path, flaw: str
+):
+    files, expected = LINT_ERRORS[flaw]
+
+    [error] = errors(linted(tmp_path, files))
+
+    assert error.startswith(expected), error
