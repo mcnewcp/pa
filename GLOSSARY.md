@@ -275,7 +275,7 @@ What the assistant is given besides L0's files in an eval run: nothing (files al
 _Avoid_: Mode, variant, arm
 
 **Eval wiki**:
-The wiki a files-plus-wiki run gives the assistant: a replay of a frozen corpus, built once per librarian version and kept in the evals tree with its run log. A dreamed eval wiki is a copy of one, of a cut's wiki, or of a reproduction's starting wiki, that dreaming has run over at the copy's as-of time, so that dreaming's effect is measured against the same wiki without it. Its run log names both the librarian version that built it, where one did, and the one that dreamed it.
+The wiki a files-plus-wiki run gives the assistant: a replay of a frozen corpus, built once per librarian version and kept in the evals tree with its run log. A dreamed eval wiki is a copy of one, of a cut's wiki, or of a reproduction's starting wiki, that dreaming has run over at the copy's as-of time, so that dreaming's effect is measured against the same wiki without it. Its run log names both the librarian version that built it, where one did, and the one that dreamed it. Lookups never run in a replay, so a replayed eval wiki holds no external fact; one that does is refused. A cut's wiki may hold them, held to the cut's research log.
 _Avoid_: Test wiki, fixture wiki
 
 **Cut**:

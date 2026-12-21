@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from pa_core.action_items import action_items_page
-from pa_core.librarian.lint import LintReport, Thresholds, lint
+from pa_core.librarian.lint import LintReport, Thresholds, external_fact_findings, lint
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import ExternalFacts, Lookup, Outcome, Source
 from pa_core.librarian.session import placed_facts, written_fact_findings
@@ -214,6 +214,27 @@ def test_lint_reports_each_flaw_in_an_external_fact_as_one_error(tmp_path: Path,
     [error] = errors(linted(tmp_path, files))
 
     assert error.startswith(expected), error
+
+
+@pytest.mark.parametrize("flaw", LINT_ERRORS, ids=list(LINT_ERRORS))
+def test_the_rules_for_external_facts_alone_find_what_lint_finds_of_a_lookups_citation(
+    tmp_path: Path, flaw: str
+):
+    files, _expected = LINT_ERRORS[flaw]
+    tree = wiki(tmp_path, files)
+
+    found = [str(finding) for finding in external_fact_findings(tree, LOG)]
+
+    # A line that cites no lookup is another rule's: the rules held when a wiki was written.
+    cites_a_lookup = "[web:" in "".join(files.values())
+    assert found == (errors(linted(tmp_path / "again", files)) if cites_a_lookup else [])
+
+
+def test_the_rules_for_external_facts_alone_leave_every_other_rule_out(tmp_path: Path):
+    uncited = ROOFER_PAGE.replace(f"a quote [ep:{EPISODE}]", "a quote")
+
+    assert errors(linted(tmp_path, {PAGE: uncited})) != []
+    assert external_fact_findings(wiki(tmp_path / "again", {PAGE: uncited}), LOG) == ()
 
 
 def test_a_wiki_with_a_fact_line_fails_lint_without_its_log(tmp_path: Path):
