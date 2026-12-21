@@ -1,0 +1,16 @@
+{
+  "session_id": "d81f3a6c-2e95-4b07-a4c3-7f0e9b2d5a61",
+  "message_id": "4a7c0e9d-1f38-4b62-9d5e-8c3b6a2f0e47",
+  "started_at": "2027-02-09T19:42:11.000Z",
+  "ended_at": "2027-02-09T19:42:30.000Z",
+  "turns": [
+    {
+      "role": "owner",
+      "text": "Also, when does the Dalton Street bridge reopen? The detour is driving me nuts."
+    },
+    {
+      "role": "assistant",
+      "text": "I can't look that up on the web myself."
+    }
+  ]
+}
