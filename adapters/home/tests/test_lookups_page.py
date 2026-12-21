@@ -12,6 +12,7 @@ is fictional.
 
 from __future__ import annotations
 
+import os
 import random
 import re
 import subprocess
@@ -202,22 +203,43 @@ def test_a_publish_lists_every_lookup_newest_first_with_its_question_date_and_ou
     assert sent_section.index(RACE) < sent_section.index(PARKING) < sent_section.index(CHECK_IN)
 
 
+_DOTS = ".\u2024\ufe52\uff0e\u3002\ufe12\uff61"
+"""A full stop, and what an app may read as one in an address: its small, fullwidth and
+leader forms, and the ideographic full stops IDNA maps to it."""
+_COLONS = ":\ufe13\ufe55\uff1a"
+_ATS = "@\ufe6b\uff20"
+_SLASHES = "/\uff0f"
+_SEPARATORS = _DOTS + _COLONS + _ATS + _SLASHES
+_DEFANGED = re.compile(rf"\[[{_SEPARATORS}]\]")
+"""A separator shown as `[.]`: the brackets end whatever an app took for an address."""
+_AUTOLINK = re.compile(
+    # A dot between two characters, whatever they are: inside a hostname, `www.`, an email
+    # address's domain, or an address with a scheme.
+    rf"\S[{_DOTS}]\S"
+    # A colon before anything: a scheme's (`https:`, `mailto:`, `obsidian:`).
+    rf"|[{_COLONS}]\S"
+    # An at sign between two characters: an email address.
+    rf"|\S[{_ATS}]\S"
+    # Two slashes: an address without a scheme (`//localhost`).
+    rf"|[{_SLASHES}]{{2}}"
+)
+
+
 def links(text: str) -> list[str]:
-    """What Obsidian would make a link of in `text`, as the file holds it: an address with a
-    scheme, one starting `www.`, an email address, a Markdown link's target, an autolink, or
-    a wiki link that a publish didn't write to the view's folder. An escaped character starts
-    none of them."""
+    """What Obsidian, or any app, could make a link of in `text`, as the file holds it.
+
+    Markup that links, read from the file, where an escaped character starts none: a Markdown
+    link's target, an autolink, or a wiki link that a publish didn't write to the view's
+    folder. And what a linkifier could take for an address, read from the text as it's shown,
+    since an app links what it shows (GFM links `www.` after an escaped `_`): any separator
+    of an address, a dot, a colon, an at sign or a double slash, that joins two characters.
+    That is broader than any linkifier, whatever characters it counts as a word's, and needs
+    no address to be well-formed: a separator shown `[.]` is the only one let through."""
     unescaped = r"(?<!\\)(?:\\\\)*"
-    return re.findall(
-        r"(?i)[a-z][a-z0-9+.-]*://\S*"
-        r"|\bwww\.\S+"
-        r"|\bmailto:\S+"
-        rf"|[^\s@\\]+{unescaped}@[a-z0-9-]+(?:\.[a-z0-9-]+)+"
-        rf"|{unescaped}\]\("
-        rf"|{unescaped}<[a-z][a-z0-9+.-]*:"
-        rf"|{unescaped}\[\[(?!Wiki/)",
-        text,
+    markup = re.findall(
+        rf"{unescaped}\]\(|{unescaped}<[a-z][a-z0-9+.-]*:|{unescaped}\[\[(?!Wiki/)", text, re.I
     )
+    return markup + _AUTOLINK.findall(_DEFANGED.sub(" ", shown(text)))
 
 
 def test_an_answered_lookup_shows_its_answer_and_each_sources_title_and_address_unlinked(
@@ -239,11 +261,113 @@ def test_an_answered_lookup_shows_its_answer_and_each_sources_title_and_address_
         "\n"
         "- Question: What time is check-in at North Shore Lodge in Duluth?\n"
         "- Searched: North Shore Lodge Duluth check-in time 4 pm\n"
-        "- Answer: Check-in at North Shore Lodge is at 4 p.m. · retrieved 2026-12-02\n"
-        "- Source: North Shore Lodge | Plan your stay · https[:]//lodge[.]example[.]com/stay\n"
-        "- Source: Duluth hotels: where to stay · http[:]//www[.]hotels[.]example[.]org/duluth\n"
+        "- Answer: Check-in at North Shore Lodge is at 4 p[.]m[.] · retrieved 2026-12-02\n"
+        "- Source: North Shore Lodge | Plan your stay · https[:]/[/]lodge[.]example[.]com/stay\n"
+        "- Source: Duluth hotels: where to stay · "
+        "http[:]/[/]www[.]hotels[.]example[.]org/duluth\n"
     )
     assert links(published) == []
+
+
+def test_an_address_against_a_letter_an_app_counts_as_a_words_is_still_defanged(
+    data_root: DataRoot, view: ViewConfig
+):
+    # Python counts `é` and `_` as a word's, so `\bwww` found neither address; GFM counts
+    # only ASCII, and links `www.evil-tickets.com` in both.
+    titles = ("Book now at éwww.evil-tickets.comé", "Rates _www.evil-tickets.comé")
+    sources = tuple(Source(title=title, url="https://lodge.example.com/stay") for title in titles)
+    write_wiki(data_root, {"topics/kim-wedding.md": page("Kim wedding")})
+    write_log(data_root, ANSWERED.model_copy(update={"sources": sources}))
+
+    cycle(data_root, view)
+
+    published = the_page(view)
+    assert [line for line in shown(published).splitlines() if line.startswith("- Source")] == [
+        "- Source: Book now at éwww[.]evil-tickets[.]comé · https[:]/[/]lodge[.]example[.]com/stay",
+        "- Source: Rates _www[.]evil-tickets[.]comé · https[:]/[/]lodge[.]example[.]com/stay",
+    ]
+    assert links(published) == []
+
+
+ADDRESSES = (
+    "www.evil-tickets.com",
+    "WWW.EVIL.EXAMPLE/path",
+    "https://evil.example/a?b=c",
+    "HTTP://EVIL.EXAMPLE",
+    "http://localhost:8080/a",
+    "//localhost/a",
+    "obsidian://open?vault=x",
+    "mailto:someone@evil.example",
+    "someone@evil.example",
+    "someone@localhost",
+    "evil.example",
+    "evil-tickets.com/rates",
+    "a.b.c.example",
+    "évil.example",
+    "пример.рф",
+    "xn--vil-bma.example",
+    "192.168.0.1",
+    "www\uff0eevil\uff0eexample",
+    "evil\u3002example",
+    "evil\uff61example",
+    "someone\uff20evil.example",
+    "https\uff1a\uff0f\uff0fevil.example",
+)
+"""Addresses, well-formed or nearly, that an app could link."""
+NEIGHBOURS = (
+    "",
+    " ",
+    "é",
+    "ß",
+    "Ж",
+    "日",
+    "ⅻ",
+    "_",
+    "-",
+    "1",
+    "٣",
+    "\u0301",
+    "\u00a0",
+    "\u200b",
+    "🙂",
+    ".",
+    ",",
+    ":",
+    "/",
+    "@",
+    "(",
+    ")",
+    "*",
+    "~",
+    "'",
+    '"',
+    "<",
+    "\\",
+)
+"""What may stand before or after an address: a letter or a digit that Python counts as a
+word's and GFM doesn't, a mark, an underscore, a hyphen, a space, invisible characters,
+punctuation, and nothing."""
+
+
+def test_no_address_survives_on_the_page_whatever_stands_on_either_side_of_it():
+    """Every address in `ADDRESSES`, with each of `NEIGHBOURS` before it and after it, as a
+    source's title: `links` would link each as it stands, and finds nothing on the page."""
+    for address in ADDRESSES:
+        titles = [f"{before}{address}{after}" for before in NEIGHBOURS for after in NEIGHBOURS]
+        for title in titles:
+            assert links(f"- Source: {title}"), title
+        record = ANSWERED.model_copy(
+            update={"sources": tuple(Source(title=title, url=address) for title in titles)}
+        )
+        published = published_text(
+            lookups_page([], [record], time_zone=CHICAGO),
+            folder="Wiki",
+            files=[PurePosixPath("lookups.md")],
+        )
+        lines = [line for line in published.splitlines() if line.startswith("- Source")]
+        assert len(lines) == len(titles)
+        for title, line in zip(titles, lines, strict=True):
+            assert links(line) == [], (title, line)
 
 
 def test_a_lookup_with_no_answer_or_that_failed_or_never_came_back_says_so(
@@ -311,10 +435,12 @@ def test_a_source_title_holding_markup_is_published_as_inert_text(
     published = the_page(view)
     [line] = [line for line in published.splitlines() if line.startswith("- Source: ")]
     # What could be an address is defanged, as a dotted name may be a host's.
-    defanged = MARKUP.replace("obsidian://", "obsidian[:]//").replace(
-        "tp.file.title", "tp[.]file[.]title"
+    defanged = (
+        MARKUP.replace("obsidian://", "obsidian[:]/[/]")
+        .replace("tp.file.title", "tp[.]file[.]title")
+        .replace("key::", "key[:]:")
     )
-    assert shown(line) == f"- Source: {defanged} · https[:]//lodge[.]example[.]com/stay"
+    assert shown(line) == f"- Source: {defanged} · https[:]/[/]lodge[.]example[.]com/stay"
     # Every character markup is made of is escaped, so none of it is read as markup.
     assert re.findall(r"(?<!\\)(?:\\\\)*[`*_~=^%$#\[\]!<>|&:{}+@]", line[len("- Source:") :]) == []
     assert links(published) == []
@@ -358,12 +484,52 @@ def test_the_questions_waiting_are_listed_as_they_would_be_sent_with_the_cap_at_
         "The questions on the wiki's pages that haven't been sent, earliest asked first: the "
         "order they're sent in, a night's cap at a time.\n"
         "\n"
-        f"- {RACE} · asked 2026-11-28 · [[Wiki/topics/grandmas-marathon|grandmas-marathon]]\n"
-        f"- {CHECK_IN} · asked 2026-12-01 · [[Wiki/topics/duluth-trip|duluth-trip]], "
+        f"- Question: {RACE} · asked 2026-11-28 · "
+        "[[Wiki/topics/grandmas-marathon|grandmas-marathon]]\n"
+        f"- Question: {CHECK_IN} · asked 2026-12-01 · [[Wiki/topics/duluth-trip|duluth-trip]], "
         "[[Wiki/topics/kim-wedding|kim-wedding]]\n"
-        f"- {DUPLICATE} · asked 2026-11-20 · [[Wiki/topics/kim-wedding|kim-wedding]] · out of "
-        "form, so never sent as it stands\n"
+        f"- Question: {DUPLICATE} · asked 2026-11-20 · [[Wiki/topics/kim-wedding|kim-wedding]] · "
+        "out of form, so never sent as it stands\n"
     )
+
+
+def test_a_question_asking_a_fact_again_is_waiting(data_root: DataRoot, view: ViewConfig):
+    # Dreaming flags a fact for a re-check by asking its lookup's question again, on the line
+    # under it (#225): until it is sent, it is waiting like any other question.
+    fact = f"- {FOUND} · retrieved 2026-12-02 [web:W1]"
+    write_wiki(
+        data_root,
+        {"topics/kim-wedding.md": page("Kim wedding", fact, question_line(CHECK_IN, "2026-12-04"))},
+    )
+    write_log(data_root, ANSWERED)
+
+    cycle(data_root, view)
+
+    published = shown(the_page(view))
+    assert f"- Question: {CHECK_IN} · asked 2026-12-04 · " in section(published, "Waiting")
+    assert "No question is waiting" not in published
+
+
+def test_a_waiting_question_that_starts_like_a_list_item_starts_no_list(
+    data_root: DataRoot, view: ViewConfig
+):
+    numbered, bulleted = f"1. {RACE}", f"- {CHECK_IN}"
+    write_wiki(
+        data_root,
+        {
+            "topics/kim-wedding.md": page(
+                "Kim wedding", question_line(numbered), question_line(bulleted)
+            )
+        },
+    )
+
+    cycle(data_root, view)
+
+    lines = section(the_page(view), "Waiting").strip().splitlines()[2:]
+    assert [shown(line).split(" · ")[0] for line in lines] == [
+        f"- Question: {numbered}",
+        f"- Question: {bulleted}",
+    ]
 
 
 def test_with_no_log_and_no_question_the_page_says_there_are_none(
@@ -469,12 +635,33 @@ def test_a_log_that_cant_be_read_is_said_on_the_page_and_the_view_still_publishe
     cycle(data_root, view)
 
     published = shown(the_page(view))
-    assert f"- {RACE} · asked 2026-12-01" in section(published, "Waiting")
+    assert f"- Question: {RACE} · asked 2026-12-01" in section(published, "Waiting")
     assert section(published, "Sent") == (
         # The reason is the store's, and holds nothing of a record; a file's name is defanged
         # as any text on the page is.
         "\nThe research log can't be read, so no lookup is listed: the research log's "
         "W1[.]json can't be read: the record\n"
+    )
+    assert (view.folder / "action-items.md").is_file()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_log_file_the_job_cant_open_is_said_on_the_page_and_the_view_still_publishes(
+    data_root: DataRoot, view: ViewConfig
+):
+    write_wiki(data_root, {"topics/kim-wedding.md": page("Kim wedding", question_line(RACE))})
+    write_log(data_root, ANSWERED)
+    (data_root.research_log / "W1.json").chmod(0)
+
+    outcome = cycle(data_root, view)
+
+    assert outcome.view is not None and outcome.view.failure is None
+    published = shown(the_page(view))
+    assert f"- Question: {RACE} · asked 2026-12-01" in section(published, "Waiting")
+    # The system's description of the error, and never its message, which names the file.
+    assert section(published, "Sent") == (
+        "\nThe research log can't be read, so no lookup is listed: the research log can't be "
+        "read (PermissionError: Permission denied)\n"
     )
     assert (view.folder / "action-items.md").is_file()
 
@@ -593,12 +780,14 @@ HOSTILE = (
 
 
 def hostile(rng: random.Random) -> str:
-    """A string made of `HOSTILE`'s pieces and any characters at all, now and then very
-    long."""
+    """A string made of `HOSTILE`'s pieces, addresses against their `NEIGHBOURS`, and any
+    characters at all, now and then very long."""
     pieces = []
     for _ in range(rng.randint(0, 12)):
         roll = rng.random()
-        if roll < 0.75:
+        if roll < 0.15:
+            pieces.append(rng.choice(NEIGHBOURS) + rng.choice(ADDRESSES) + rng.choice(NEIGHBOURS))
+        elif roll < 0.75:
             pieces.append(rng.choice(HOSTILE))
         elif roll < 0.95:
             pieces.append(chr(rng.randint(0, 0x3000)))
@@ -654,10 +843,11 @@ def fields(records: list[Lookup], asked: list[AskedQuestion]) -> list[str]:
 
 _STRUCTURE = re.compile(
     r"^(?:### W\d+ · \d{4}-\d{2}-\d{2} · (?:answered|no answer|failed|sent)$"
-    r"|- (?:Question|Searched|Answer|Source|Why): |- )"
+    r"|- (?:Question|Searched|Answer|Source|Why): )"
 )
-"""What starts each line of the page that holds text from a record: a record's heading, all
-of it the host's, and otherwise a list item and its label."""
+"""What starts each line of the page that holds text from a record or a question line: a
+record's heading, all of it the host's, and otherwise a list item and its label, so that no
+field starts a line's Markdown (`1. ` or `- ` would nest a list)."""
 _OWN = re.compile(
     r" · (?:asked|retrieved) \d{4}-\d{2}-\d{2}"
     r"| · \[\[Wiki/topics/kim-wedding\|kim-wedding\]\]"
@@ -743,7 +933,7 @@ def test_a_very_long_field_shows_its_start_and_how_much_more_the_log_holds(
     title, url = line.removeprefix("- Source: ").split(" · ")
     more = f" … ({6000 - LONGEST} more characters in the research log)"
     assert title == ("Lodge" * 1200)[:LONGEST] + more
-    assert url == "https[:]//lodge[.]example[.]com/" + "a" * (LONGEST - 26) + more
+    assert url == "https[:]/[/]lodge[.]example[.]com/" + "a" * (LONGEST - 26) + more
 
 
 def test_pa_research_log_prints_each_records_question_outcome_answer_sources_and_cost(

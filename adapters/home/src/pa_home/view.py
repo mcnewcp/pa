@@ -245,14 +245,17 @@ def _publish(
 
 def _lookups_page(data_root: DataRoot, time_zone: tzinfo) -> str:
     """The lookups page: the wiki's question lines, and the research log's records. A log
-    that can't be read is said on the page, which fails no publish: the action items page
-    still reaches the owner."""
+    that can't be read, as the store finds it or as the system does, is said on the page,
+    which fails no publish: the action items page still reaches the owner."""
     try:
         records: tuple[Lookup, ...] | ResearchLogError = FilesystemResearchLog(
             data_root.research_log
         ).records()
     except ResearchLogError as error:
         records = error
+    except OSError as error:
+        # The system's description alone: its message names a file, which is real content.
+        records = ResearchLogError(f"the research log can't be read ({_failure_reason(error)})")
     return lookups_page(asked_questions(data_root.wiki), records, time_zone=time_zone)
 
 

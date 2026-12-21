@@ -19,8 +19,9 @@ It has two sections:
 Everything a record holds but its id, its outcome and its days came from the web, or from a
 model that read it, and so may a question: the page shows each as plain text (`inert`), on a
 line of the page's own, so that none of it becomes a link, an embed, a tag, a heading, HTML,
-or anything else Markdown or Obsidian gives meaning to. An address is shown defanged, as
-`https[:]//example[.]com`, so no app makes a link of it: the page never hands the owner an
+or anything else Markdown or Obsidian gives meaning to. Every separator an address is made of
+is shown defanged unless a space follows it, as `https[:]/[/]example[.]com`, so no app makes a
+link of it, whichever characters it counts as a word's: the page never hands the owner an
 address a search result chose.
 
 The page is a function of the log, the wiki and the time zone alone, with no day of its own,
@@ -34,9 +35,9 @@ from collections.abc import Sequence
 from datetime import tzinfo
 from pathlib import PurePosixPath
 
-from pa_core.librarian.lookups import AskedQuestion, questions_to_send
+from pa_core.librarian.lookups import AskedQuestion, questions_to_send, waiting_questions
 from pa_core.librarian.research_log import Lookup, Outcome, ResearchLogError
-from pa_core.librarian.wiki import LOOKUPS, WEB_ADDRESS
+from pa_core.librarian.wiki import LOOKUPS
 
 PAGE = LOOKUPS
 
@@ -51,16 +52,26 @@ somewhere in a line: emphasis, code, highlights, comments, math, tags, block ids
 embeds, HTML and its entities, tables, Dataview's fields, and Templater's commands. Each is
 escaped, which CommonMark allows for any ASCII punctuation, and which keeps no two of them
 together, so a plugin that reads the raw text finds none either."""
-_DEFANGED = str.maketrans({".": "[.]", ":": "[:]", "@": "[@]"})
-"""What breaks an address so no app finds one: its dots, colons and at signs bracketed."""
+_SEPARATOR = re.compile(
+    "[.\u2024\ufe52\uff0e\u3002\ufe12\uff61:\ufe13\ufe55\uff1a@\ufe6b\uff20](?! )"
+    "|(?<=[/\uff0f])[/\uff0f]"
+)
+"""A separator of an address, in a text whose only space is the plain one: a dot, a colon or
+an at sign with no space after it (the text's end included, since what the page writes next
+may go on from it), and a slash after a slash. A dot is the full stop, every character
+Unicode makes compatible with it, and the ideographic full stops, which IDNA reads as one;
+the same for the others. No address is linked without one of them between two of its
+characters: a scheme's colon, a hostname's dot (`www.`'s too), an email address's at sign,
+or the double slash of an address with no scheme."""
 
 
 def inert(text: str) -> str:
     """`text`, which the web or a model chose, as plain text on one line of the page: what
-    reading view shows is `text` itself, its addresses defanged, with no line break, no
-    control, format or other invisible character (each a space, when it is one, and the
-    replacement character otherwise), and nothing Markdown or Obsidian reads as markup. Past
-    `LONGEST` characters, it shows how many more the log holds; with none, it says so."""
+    reading view shows is `text` itself, with no line break, no control, format or other
+    invisible character (each a space, when it is one, and the replacement character
+    otherwise), nothing Markdown or Obsidian reads as markup, and every separator that could
+    join an address bracketed (`_SEPARATOR`). Past `LONGEST` characters, it shows how many
+    more the log holds; with none, it says so."""
     plain = "".join(
         " " if character.isspace() else character if character.isprintable() else "\ufffd"
         for character in text
@@ -70,7 +81,9 @@ def inert(text: str) -> str:
     if len(plain) > LONGEST:
         more = len(plain) - LONGEST
         plain = f"{plain[:LONGEST]} … ({more} more characters in the research log)"
-    defanged = WEB_ADDRESS.sub(lambda address: address[0].translate(_DEFANGED), plain)
+    # Bracketed, whatever stands around it: an app's linkifier may count only ASCII as a
+    # word's characters, or any letter, so a rule that looks for whole addresses misses some.
+    defanged = _SEPARATOR.sub(lambda separator: f"[{separator[0]}]", plain)
     return _SPECIAL.sub(lambda special: f"\\{special[0]}", defanged)
 
 
@@ -109,10 +122,11 @@ _SENT = (
 
 
 def _waiting(asked: Sequence[AskedQuestion]) -> list[str]:
-    """The Waiting section's lines: each question waiting, with the day it was first asked
-    and the pages that ask it, in the order the research step sends them, then those out of
-    form."""
-    waiting = [line for line in asked if line.question.no_answer is None]
+    """The Waiting section's lines: each question waiting (`waiting_questions`, a re-check
+    of a fact included), with the day it was first asked and the pages that ask it, in the
+    order the research step sends them, then those out of form. Each line starts with the
+    host's own label, so no question starts its Markdown."""
+    waiting = waiting_questions(asked)
     if not waiting:
         return ["No question is waiting."]
     sending = questions_to_send(waiting, len(waiting))
@@ -123,7 +137,7 @@ def _waiting(asked: Sequence[AskedQuestion]) -> list[str]:
         slugs = dict.fromkeys(PurePosixPath(line.path).stem for line in mine)
         on = ", ".join(f"[[{slug}]]" for slug in slugs)
         refused = _REFUSED if question in sending.refused else ""
-        lines.append(f"- {inert(question)} · asked {first} · {on}{refused}")
+        lines.append(f"- Question: {inert(question)} · asked {first} · {on}{refused}")
     return lines
 
 
