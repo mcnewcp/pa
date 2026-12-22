@@ -15,6 +15,7 @@ from pa_core.errors import PaError
 from pa_core.ingest import ingest
 from pa_core.inspection import FORMATS, format_for, inspect_structure
 from pa_core.librarian.replay import BATCH_DAYS, RUN_LOG, ReplayError
+from pa_core.librarian.research_log import ResearchLogError
 from pa_core.librarian.run import (
     RunOutcome,
 )
@@ -22,12 +23,13 @@ from pa_core.librarian.session import (
     LibrarianRunError,
 )
 from pa_core.renormalize import renormalize
-from pa_core.status import CheckOffCounts, DreamingRun, Failure, read_status
-from pa_home import librarian
+from pa_core.status import CheckOffCounts, DreamingRun, Failure, Status, read_status
+from pa_home import librarian, research, research_log
 from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
 from pa_home.backup import back_up
 from pa_home.capture import CycleOutcome, capture_cycle
+from pa_home.capture import failure_reason as job_failure_reason
 from pa_home.collectors import Collector
 from pa_home.collectors.calendar import BackfillCount, CalendarCollector, count_for_backfill
 from pa_home.collectors.calendar_server import CalDavServer, CalendarServer
@@ -39,6 +41,7 @@ from pa_home.config import (
     GMAIL_CLIENT_VAR,
     GMAIL_TOKEN_VAR,
     LIBRARIAN_DREAMING_INTERVAL_VAR,
+    RESEARCH_QUESTIONS_VAR,
     VAULT_VIEW_VAR,
     CaptureConfig,
     ConfigError,
@@ -50,6 +53,7 @@ from pa_home.config import (
     load_icloud_credentials,
     load_librarian_config,
     load_owner,
+    load_research_config,
     load_time_zone,
     require_outside_repository,
 )
@@ -59,6 +63,7 @@ from pa_home.gmail_api import DEFAULT_AUTH_PORT, GoogleGmailClient, authorize
 from pa_home.librarian_project import render_librarian_project
 from pa_home.lock import LockHeld, data_root_lock, skipped
 from pa_home.nightly import nightly_job
+from pa_home.research_project import render_research_project
 from pa_home.view import PublishOutcome, publish_view
 
 
@@ -167,7 +172,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Run the nightly job under the data root's lock: a capture cycle with "
         "reconciliation, then the librarian run, then a dreaming run when one is due "
         f"(every {LIBRARIAN_DREAMING_INTERVAL_VAR} days, {DREAMING_INTERVAL_DAYS} unless set; "
-        "0 for never), then the "
+        "0 for never), then the research step (up to "
+        f"{RESEARCH_QUESTIONS_VAR} questions sent, 0 for none, whatever the librarian run "
+        "did), then the "
         "backup, each recorded in the status, publishing the wiki view after each step that "
         "changes the wiki. A step that fails doesn't stop the next. Skips if another job holds "
         "the lock.",
@@ -175,8 +182,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser(
         "status",
         help="Print how current the PA is: each source's watermark, cadence, and failures, and "
-        "the last ingest, librarian run, dreaming run, and backup, with how many proposals "
-        "are open and when the wiki view was last published. Prints no content.",
+        "the last ingest, librarian run, dreaming run, research step, and backup, with how "
+        "many proposals are open, how many questions wait and whether lookups are off, and "
+        "when the wiki view was last published. Prints no content.",
     )
     view = commands.add_parser("view", help="Manage the wiki view in the owner's vault.")
     view_commands = view.add_subparsers(dest="view_command", required=True)
@@ -260,6 +268,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         required=True,
         help="Where the sessions see the wiki (an absolute path, as the session sees it).",
     )
+    research_project = commands.add_parser(
+        "research-project",
+        help="Manage the research worker's project, which the worker's sessions run in.",
+    )
+    research_project_commands = research_project.add_subparsers(
+        dest="research_project_command", required=True
+    )
+    render_research = research_project_commands.add_parser(
+        "render",
+        help="Write a copy of the research worker's project, the same for either instance, "
+        "such as for a read-only share into the worker's VM.",
+    )
+    render_research.add_argument("target", type=Path, help="New or empty directory to render into.")
     librarian_parser = commands.add_parser("librarian", help="Keep the wiki over L0.")
     librarian_commands = librarian_parser.add_subparsers(dest="librarian_command", required=True)
     librarian_commands.add_parser(
@@ -375,6 +396,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Count the episodes captured up to this time (ISO 8601; the owner's time zone if "
         "it has no offset) as in the wiki, else all of L0: the reseed's capture time.",
     )
+    research_parser = commands.add_parser(
+        "research", help="Ask the web the wiki's waiting questions, and record what it found."
+    )
+    research_commands = research_parser.add_subparsers(dest="research_command", required=True)
+    research_commands.add_parser(
+        "run",
+        help="Send the questions waiting on the wiki's pages to the research worker, oldest "
+        f"first, up to the night's cap ({RESEARCH_QUESTIONS_VAR}, 0 for none), each in a "
+        "fresh session told the question and today's date alone; keep every lookup in the "
+        "research log; and record each answer on its page as a fact line, in one commit; "
+        "then record the step in the status and publish the wiki view, when one is named. "
+        "Prints counts only. Refused while another job holds the data root's lock.",
+    )
+    research_commands.add_parser(
+        "log",
+        help="Print the research log: every lookup in the order it was sent, with its "
+        "question, searches, outcome, answer, sources, and cost. It prints real content, so "
+        "it is the owner's command, never a development session's.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -385,6 +425,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "librarian-project":
             _render_librarian_project(args.target, l0=args.l0, wiki=args.wiki)
+            return 0
+        if args.command == "research-project":
+            target = args.target.expanduser().resolve()
+            render_research_project(target)
+            print(f"rendered the research worker's project into {target}")
             return 0
         if args.command == "inspect":
             return _inspect(args.paths, args.fmt)
@@ -457,10 +502,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _count_candidates(data_root)
             else:
                 _dream(data_root)
+        elif args.command == "research" and args.research_command == "log":
+            _print_research_log(data_root)
+        elif args.command == "research":
+            _research(data_root)
         elif args.command == "librarian":
             _run_librarian(data_root)
     except PaError as error:
         print(f"pa: {error}", file=sys.stderr)
+        # What failed after it, such as the research worker's sandbox failing to stop: a note,
+        # printed like the error, holds no content either.
+        for note in getattr(error, "__notes__", ()):
+            print(f"pa: {note}", file=sys.stderr)
         return 1
     return 0
 
@@ -649,6 +702,15 @@ def _nightly(data_root: DataRoot) -> int:
         print(f"pa: nightly: dreaming: {outcome.dreaming_failure}", file=sys.stderr)
     if outcome.view_after_dreaming is not None:
         _report_publish(outcome.view_after_dreaming, "nightly: dreaming: view")
+    if outcome.research is not None:
+        # As the step recorded itself.
+        run = read_status(data_root.status).research.last_run
+        if run is not None:
+            print(f"nightly: research: {research.report(run)}")
+    if outcome.research_failure is not None:
+        print(f"pa: nightly: research: {outcome.research_failure}", file=sys.stderr)
+    if outcome.view_after_research is not None:
+        _report_publish(outcome.view_after_research, "nightly: research: view")
     if outcome.snapshot is not None:
         print(f"nightly: backup: took snapshot {outcome.snapshot[:8]}")
     if outcome.backup_failure is not None:
@@ -762,6 +824,15 @@ def _print_status(data_root: DataRoot) -> None:
     print(f"dreaming: last run {'never' if dreamed is None else _dreamed(dreamed, moment)}")
     waiting = status.wiki.open_proposals
     print(f"proposals: {'not counted yet' if waiting is None else f'{waiting} open'}")
+    looked_up = status.research.last_run
+    if looked_up is None:
+        last_step = "never"
+    else:
+        outcome = research.report(looked_up)
+        done = f"succeeded, {outcome}" if looked_up.succeeded else outcome
+        last_step = f"{moment(looked_up.at)} {done}"
+    print(f"research: last run {last_step}; last failure {failure(status.research.last_failure)}")
+    print(f"lookups: {_lookups(status)}")
     print(
         f"view: last published {moment(status.view.last_published)}; "
         f"last failure {failure(status.view.last_failure)}"
@@ -791,6 +862,22 @@ def _print_status(data_root: DataRoot) -> None:
             f"assistant login: {ends} (checked {moment(login.checked_at)})"
             f"{again if status.login_ending(now=now) else ''}"
         )
+
+
+def _lookups(status: Status) -> str:
+    """What `pa status` says of lookups: whether they are off, as the last research step ran,
+    and how many questions wait on the wiki's pages."""
+    waiting = status.wiki.questions_waiting
+    run = status.research.last_run
+    cap = None if run is None else run.questions_per_night
+    if waiting is None and cap is None:
+        return "not counted yet"
+    counted = "questions not counted yet" if waiting is None else f"{waiting} questions waiting"
+    if cap is None:
+        return counted
+    if cap == 0:
+        return f"off ({RESEARCH_QUESTIONS_VAR} is 0); {counted}"
+    return f"up to {cap} questions a night; {counted}"
 
 
 def _check_off_counts(counts: CheckOffCounts) -> str:
@@ -898,6 +985,77 @@ def _dream(data_root: DataRoot) -> None:
     except LibrarianRunError as error:
         raise _failed_run(error, data_root.run_errors / librarian.DREAMING_ERROR) from None
     print(f"librarian dream: {librarian.dreaming_report(outcome)}")
+
+
+def _print_research_log(data_root: DataRoot) -> None:
+    """Print the research log for the owner: real content, the owner's alone. A log the system
+    can't read is an error like the store's own, said by the system's description alone."""
+    try:
+        records = research_log.FilesystemResearchLog(data_root.research_log).records()
+    except OSError as error:
+        raise ResearchLogError(
+            f"the research log can't be read ({job_failure_reason(error)})"
+        ) from None
+    print(research_log.printed(records, time_zone=load_time_zone()), end="")
+
+
+def _research(data_root: DataRoot) -> None:
+    """Run the research step over the data root's wiki, and print what it did: counts and
+    ids, never a question, an answer, or a source. Refused, not skipped, while another job
+    holds the lock: a lookup by hand is asked for now. The view is published after the step,
+    however it went, as the nightly job publishes it."""
+    owner, time_zone = load_owner(), load_time_zone()
+    librarian_config, config = load_librarian_config(), load_research_config()
+    view = load_capture_config().view
+    publish = None
+    try:
+        with data_root_lock(data_root):
+            try:
+                outcome = research.run(
+                    data_root,
+                    owner=owner,
+                    time_zone=time_zone,
+                    librarian=librarian_config,
+                    config=config,
+                )
+            finally:
+                if view is not None:
+                    # A failed publish is recorded and returned, never raised.
+                    publish = publish_view(
+                        data_root, view, time_zone=time_zone, now=lambda: datetime.now(UTC)
+                    )
+    except LibrarianRunError as error:
+        _report_research_publish(publish)
+        failed = _failed_run(error, data_root.run_errors / research.RESEARCH_ERROR)
+        # The run's error quotes content, but its notes don't (pa_home.research_worker).
+        for note in getattr(error, "__notes__", ()):
+            failed.add_note(note)
+        raise failed from None
+    except BaseException:
+        _report_research_publish(publish)
+        raise
+    refused = f"; {outcome.refused} out of form, never sent" if outcome.refused else ""
+    if config.questions_per_night == 0:
+        print(
+            f"research: lookups are off ({RESEARCH_QUESTIONS_VAR} is 0); "
+            f"{outcome.waiting} questions waiting{refused}"
+        )
+    else:
+        counts = ", ".join(f"{count} {name}" for name, count in outcome.counts.items())
+        committed = (
+            "nothing to commit" if outcome.commit is None else f"committed {outcome.commit[:8]}"
+        )
+        print(
+            f"research: sent {len(outcome.lookups)} ({counts}); {outcome.waiting} "
+            f"waiting{refused}; {outcome.from_log} settled from the log; {outcome.facts} fact "
+            f"lines recorded, {outcome.marked} marked no answer; {committed}"
+        )
+    _report_research_publish(publish)
+
+
+def _report_research_publish(publish: PublishOutcome | None) -> None:
+    if publish is not None:
+        _report_publish(publish, "research run: view")
 
 
 def _count_candidates(data_root: DataRoot) -> None:

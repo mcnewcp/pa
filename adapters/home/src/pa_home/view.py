@@ -10,13 +10,18 @@ and the pages.
 - A published file differs from the wiki's in two ways (`pa_home.view_text`): its links carry
   the folder's path, and its text is inert. Both follow from the wiki and the folder's name
   alone, so a second publish still writes nothing. The wiki's own files stay as they are.
-- It adds one file of its own at the folder's root, the action items page
+- It adds two files of its own at the folder's root. One is the action items page
   (`pa_core.action_items`), generated from the wiki's loop lines for the day of the publish in
   the owner's time zone. The page is published as every file is, and the ids it holds are kept
   in the host's state (`DataRoot.published_items`). The wiki never holds it.
-- The page shows the owner's marks on its items: each item's latest check-off in L0, and the
-  carry-over, which is whatever the page in the folder holds that L0 doesn't yet (`_kept`). So
-  a mark made on a device is never written over, whenever it arrives.
+- The other is the lookups page (`pa_core.lookups_page`): every question the research step
+  sent to the web, with what came back, and the questions waiting, generated from the
+  research log and the wiki's question lines. It has no day of its own, so it is written only
+  when one of them changes. Its text from the web is made inert by the page itself, since a
+  publish's own pass leaves an address or a tag as it is.
+- The action items page shows the owner's marks on its items: each item's latest check-off
+  in L0, and the carry-over, which is whatever the page in the folder holds that L0 doesn't
+  yet (`_kept`). So a mark made on a device is never written over, whenever it arrives.
 - A tick holds its item's box while its check-off waits for the librarian, and no longer. Once
   a run has read it and the loop is open all the same, the tick is spent: the item is published
   open again, with its note, and the record names it for the check-off collector.
@@ -53,6 +58,8 @@ from pa_core.action_items import (
 from pa_core.catalog import open_catalog
 from pa_core.envelope import Kind, Source
 from pa_core.errors import PaError
+from pa_core.librarian.lookups import asked_questions
+from pa_core.librarian.research_log import Lookup, ResearchLogError
 from pa_core.librarian.wiki import (
     DAYS,
     FOLDERS,
@@ -63,11 +70,14 @@ from pa_core.librarian.wiki import (
     is_page_name,
     read_loops,
 )
+from pa_core.lookups_page import PAGE as LOOKUPS_PAGE
+from pa_core.lookups_page import lookups_page
 from pa_core.normalizers.check_off import read_check_off
 from pa_core.selection import latest_versions
 from pa_core.status import ActionItemCounts, Failure, read_status, write_status
 from pa_home.config import DataRoot, ViewConfig
 from pa_home.filesystem_l0 import FilesystemL0
+from pa_home.research_log import FilesystemResearchLog
 from pa_home.view_text import published_text
 
 STAGING = ".pa-publish"
@@ -107,7 +117,7 @@ def publish_view(
     status = read_status(data_root.status)
     try:
         day = started.astimezone(time_zone).date()
-        done = _publish(data_root, view, day, status.wiki.current_through)
+        done = _publish(data_root, view, day, status.wiki.current_through, time_zone)
     except Exception as error:
         done = PublishOutcome(failure=_failure_reason(error))
     check_offs = status.check_offs
@@ -167,7 +177,11 @@ def _wiki_files(tree: Path) -> dict[PurePosixPath, bytes]:
 
 
 def _publish(
-    data_root: DataRoot, view: ViewConfig, day: date, current_through: datetime | None
+    data_root: DataRoot,
+    view: ViewConfig,
+    day: date,
+    current_through: datetime | None,
+    time_zone: tzinfo,
 ) -> PublishOutcome:
     """Publish the data root's wiki into `view`, with the action items page for `day`. The
     wiki is current through `current_through`: a check-off captured since then waits for the
@@ -199,6 +213,7 @@ def _publish(
     page = action_items_page(loops, day=day, thresholds=view.thresholds, before=before)
     name = PurePosixPath(PAGE)
     files[name] = page.text.encode()
+    files[PurePosixPath(LOOKUPS_PAGE)] = _lookups_page(data_root, time_zone).encode()
     published = _published(files, view.path)
     # Each item's latest check-off, wherever its loop has grown since the owner marked it.
     latest: dict[str, tuple[datetime, CheckOff]] = {}
@@ -226,6 +241,22 @@ def _publish(
     if spent != off_already:
         write_published_items(data_root.published_items, replace(page.published, spent=spent))
     return replace(done, items=page.counts, waiting=len(waiting))
+
+
+def _lookups_page(data_root: DataRoot, time_zone: tzinfo) -> str:
+    """The lookups page: the wiki's question lines, and the research log's records. A log
+    that can't be read, as the store finds it or as the system does, is said on the page,
+    which fails no publish: the action items page still reaches the owner."""
+    try:
+        records: tuple[Lookup, ...] | ResearchLogError = FilesystemResearchLog(
+            data_root.research_log
+        ).records()
+    except ResearchLogError as error:
+        records = error
+    except OSError as error:
+        # The system's description alone: its message names a file, which is real content.
+        records = ResearchLogError(f"the research log can't be read ({_failure_reason(error)})")
+    return lookups_page(asked_questions(data_root.wiki), records, time_zone=time_zone)
 
 
 def _check_offs(data_root: DataRoot) -> list[tuple[datetime, CheckOff]]:

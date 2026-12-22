@@ -43,7 +43,7 @@ One pass of every collector, then ingest, then publishing each watermark whose p
 _Avoid_: Sync, poll, run
 
 **Nightly job**:
-The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, and the backup, in that order, recording each in the status. It publishes the wiki view again after the librarian and after dreaming.
+The overnight job that holds the data root's lock throughout while it records when the assistant's Claude login ends and steps the assistant's VM clock to the devbox's if it has drifted, then runs a capture cycle with reconciliation, the librarian, dreaming on the nights it is due, the research step, and the backup, in that order, recording each in the status. The research step sends the questions waiting on the wiki's pages as committed to the research worker, up to the night's cap, whatever the librarian run did; at a cap of 0 lookups are off and it sends nothing. A step that fails doesn't stop the next, so a search outage never costs a backup. It publishes the wiki view again after the librarian, after dreaming, and after the research step.
 _Avoid_: Cron, batch, nightly run
 
 **Raw payload**:
@@ -139,11 +139,27 @@ _Avoid_: Opinion, view
 ## Memory
 
 **Librarian**:
-The process that keeps the wiki current, and the wiki's only writer. Each run observes new episodes into day logs and then consolidates them into pages; dreaming is its periodic review of the whole wiki.
+The process that keeps the wiki current, and the wiki's only writer. Each run observes new episodes into day logs and then consolidates them into pages, asking a **Lookup** where a page it touches lacks a public detail that L0 doesn't hold; dreaming is its periodic review of the whole wiki. It never writes a public detail from its own knowledge.
 _Avoid_: Extractor, indexer, pipeline
 
+**Lookup**:
+A public question the **Librarian** asks the web about a detail one of the owner's pages lacks, with what came back. It is written on that page, as a stranger could ask it and citing the episodes that raise it, and the host checks its form before it leaves the devbox. What comes back is never evidence.
+_Avoid_: Search, query, research request, needs-lookup marker
+
+**External fact**:
+What a **Lookup** found, on the page that asked it, with the day it was retrieved: a line the host writes from the **Research log**, citing only that lookup, and that no session writes or rewords. It is what a web search said on one day, public and possibly wrong, and never evidence about the owner's world: it may support an estimated due date on a loop of its page, and nothing else.
+_Avoid_: Web fact, search result, lookup answer, research finding
+
+**Research log**:
+The host's record of every **Lookup** it sent to the web: the question as sent, when, the outcome, the answer and its sources, what was searched, and the cost. Each answer has an id of its own, never reused, and a record is never changed once it has its outcome. It is real content, kept under the data root beside L0 and backed up with it, and shared with no VM.
+_Avoid_: Lookup history, search log, research cache
+
+**Research worker**:
+A headless session whose only tool is web search, in a VM of its own that holds nothing of the store. The host gives it one **Lookup**'s question and today's date, in a fresh session that keeps nothing afterwards, and it gives back an answer in a fixed form: found or not, one or two plain sentences, and its sources. Whether the answer counts is the host's to say, never the worker's.
+_Avoid_: Searcher, research agent, web agent
+
 **Wiki**:
-L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from.
+L1: the Markdown pages and day logs the librarian keeps over L0, recording who's who, where each topic stands, decisions, and open loops. It is a map into L0, never evidence itself; every line cites the episode it came from or, for an **External fact**, its **Lookup**.
 _Avoid_: Knowledge base, memory, vault, notes
 
 **Wiki view**:
@@ -179,11 +195,11 @@ Rebuilding a wiki from scratch by running L0 through the librarian a week of occ
 _Avoid_: Rebuild run, backfill
 
 **Dreaming**:
-The librarian's weekly review of the whole wiki, a step of the nightly job and one commit of its own. It judges each candidate against a re-read of L0 and gives it one outcome: applied (L0 settles it, so the wiki is fixed), proposed (it needs the owner's knowledge), or dismissed (it isn't a problem). It takes a page out of the wiki in two ways only: merging two pages a duplicate candidate names, and retiring one. It closes a loop another party owes the owner only on an episode that party is in, or on one of the owner's own daily notes, exchanges, or check-offs. It is held to what it changed: a lint error the wiki already had is left for the next librarian run.
+The librarian's weekly review of the whole wiki, a step of the nightly job and one commit of its own. It judges each candidate against a re-read of L0 and gives it one outcome: applied (L0 settles it, so the wiki is fixed), proposed (it needs the owner's knowledge), or dismissed (it isn't a problem). It takes a page out of the wiki in two ways only: merging two pages a duplicate candidate names, and retiring one. It closes a loop another party owes the owner only on an episode that party is in, or on one of the owner's own daily notes, exchanges, or check-offs. It is held to what it changed: a lint error the wiki already had is left for the next librarian run. It looks after the External facts sections too: a question that got no answer it rewords, answers from an episode that now does, or removes, and when a date coming up on its page depends on an external fact, it asks the fact's question again, by a question line under the fact, which the research step answers that night; a fact half a year old it removes, asks again, or keeps. It asks, like consolidation, only within the run's room, and only on a page of a candidate it settles.
 _Avoid_: Consolidation, cleanup
 
 **Candidate**:
-Something in the wiki that may be wrong, flagged mechanically by the host for dreaming to judge: a duplicate page, an orphan page, a loop past due or long open. One kind is something the wiki may lack: a daily note whose latest version has more unticked checkboxes than loops cite the note, so a task there may have no loop. A candidate is a question, not a finding; dreaming decides whether it is a problem. It is the same candidate from run to run by its kind, its pages, and for a loop the episode its line cites, or for a daily note the episode of its latest version: a dismissed one isn't offered again until one of its pages changes or 30 days pass, and a proposed one waits for the owner's answer.
+Something in the wiki that may be wrong, flagged mechanically by the host for dreaming to judge: a duplicate page, an orphan page, a loop past due or long open, a question marked no answer, an external fact a week old with a date within two weeks on its page (a loop due, or a day log linking the page), or one half a year old. One kind is something the wiki may lack: a daily note whose latest version has more unticked checkboxes than loops cite the note, so a task there may have no loop. A candidate is a question, not a finding; dreaming decides whether it is a problem. It is the same candidate from run to run by its kind, its pages, and for a loop the episode its line cites, for a lookup's candidate by its page and its question, or for a daily note the episode of its latest version: a dismissed one isn't offered again until one of its pages changes or 30 days pass, and a proposed one waits for the owner's answer.
 _Avoid_: Issue, defect, finding, warning
 
 **Proposal**:
@@ -259,11 +275,11 @@ What the assistant is given besides L0's files in an eval run: nothing (files al
 _Avoid_: Mode, variant, arm
 
 **Eval wiki**:
-The wiki a files-plus-wiki run gives the assistant: a replay of a frozen corpus, built once per librarian version and kept in the evals tree with its run log. A dreamed eval wiki is a copy of one, of a cut's wiki, or of a reproduction's starting wiki, that dreaming has run over at the copy's as-of time, so that dreaming's effect is measured against the same wiki without it. Its run log names both the librarian version that built it, where one did, and the one that dreamed it.
+The wiki a files-plus-wiki run gives the assistant: a replay of a frozen corpus, built once per librarian version and kept in the evals tree with its run log. A dreamed eval wiki is a copy of one, of a cut's wiki, or of a reproduction's starting wiki, that dreaming has run over at the copy's as-of time, so that dreaming's effect is measured against the same wiki without it. Its run log names both the librarian version that built it, where one did, and the one that dreamed it. Lookups never run in a replay, so a replayed eval wiki holds no external fact; one that does is refused. A cut's wiki may hold them, held to the cut's research log.
 _Avoid_: Test wiki, fixture wiki
 
 **Cut**:
-A frozen copy of the store, taken now, that a real-data eval set is asked against: every episode captured by then, the live wiki at its last commit, and the status file. It lives under the data root, never in the repository, so the set's answers never change as L0 grows.
+A frozen copy of the store, taken now, that a real-data eval set is asked against: every episode captured by then, the live wiki at its last commit, the status file, and the **Research log**'s records sent by then, which its wiki's fact lines are held to. It lives under the data root, never in the repository, so the set's answers never change as L0 grows.
 _Avoid_: Snapshot (that's a backup's), frozen corpus (that's synthetic)
 
 **Verdict**:

@@ -970,18 +970,23 @@ def test_every_candidate_is_the_same_one_read_back_from_its_line_in_a_commit(tmp
     must name the candidate that was offered, of every kind the fixture plants."""
     seed_dreaming_fixture(tmp_path)
 
-    # And the forms the fixture has none of: a slug without a page, a marker in a day log,
-    # which is about no page, and a loop whose estimate has passed.
+    # And the forms the fixture has none of: a slug without a page, which is about no page,
+    # a loop whose estimate has passed, and the lookups' candidates, each by its page and its
+    # question, which holds spaces and commas: two questions on one page are two candidates.
     day_log = "days/2026-11-08.md"
     theo = "people/theo-lindqvist.md"
+    hours = "What are the opening hours of the Northgate Library in Duluth, Minnesota?"
+    sale = "When is the Northgate Library book sale in Duluth on 2026-12-05?"
     found = [
         *offered(tmp_path),
-        Candidate("c97", CandidateKind.LOOP_ESTIMATE_PASSED, (theo,), theo, "", episodes=("e1",)),
-        Candidate("c98", CandidateKind.SLUG_WITHOUT_PAGE, (), day_log, "", slug="nora-castillo"),
-        Candidate("c99", CandidateKind.NEEDS_LOOKUP, (), day_log, "", line=3),
+        Candidate("c96", CandidateKind.LOOP_ESTIMATE_PASSED, (theo,), theo, "", episodes=("e1",)),
+        Candidate("c97", CandidateKind.SLUG_WITHOUT_PAGE, (), day_log, "", slug="nora-castillo"),
+        Candidate("c98", CandidateKind.NEEDS_LOOKUP, (theo,), theo, "", line=30, question=hours),
+        Candidate("c99", CandidateKind.NEEDS_LOOKUP, (theo,), theo, "", line=31, question=sale),
+        Candidate("c100", CandidateKind.FACT_RECHECK, (theo,), theo, "", line=32, question=hours),
     ]
 
-    assert len({candidate.kind for candidate in found}) == 10
+    assert len({candidate.kind for candidate in found}) == 11
     assert len({candidate.identity for candidate in found}) == len(found)
     for candidate in found:
         read_back = Identity.parse(str(candidate.kind), candidate.subject)

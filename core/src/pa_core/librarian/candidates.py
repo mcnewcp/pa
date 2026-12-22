@@ -11,7 +11,9 @@ A candidate is a question, not a finding: dreaming decides whether it is a probl
 one of three things:
 
 - **A lint warning**: an orphan page, a loop past due or open too long, a duplicate candidate,
-  an engaged slug that reached the page threshold without a page, or a "needs lookup" marker.
+  an engaged slug that reached the page threshold without a page, or a question that got no
+  answer (`needs-lookup`): its line is marked ` · no answer`. A question waiting to be sent
+  is no warning (spec #184).
 - **Something lint has no warning for**, since only dreaming acts on it. These are found
   here, against lint's thresholds:
   - a stale page, which observations have linked on enough days since it was last updated;
@@ -23,6 +25,10 @@ one of three things:
   - a loop nothing places in time (`_unplaced_loops`): an open loop whose estimated due date
     has passed, which is never past due by it, and an undated one, with neither a due date
     nor an estimate. Dreaming estimates an undated loop or leaves it, and never proposes it.
+  - an external fact to check again (`_rechecks`): one a week old, by the day it was
+    retrieved, with a date within two weeks on its page (an open loop due or estimated then,
+    or a day log then linking the page), and one half a year old whatever its page holds.
+    Dreaming judges whether the date depends on the fact, and asks again only when it does.
 - **Something the wiki lacks**, found by measuring it against L0:
   - a daily note's tasks: a daily note whose latest version has more unticked checkboxes than
     the wiki has loops citing the note, in any version (`_note_tasks`). The owner writes a
@@ -37,7 +43,10 @@ only so many (`CANDIDATE_CAP`, unless configured) and the rest wait for the next
    first, and a page left behind is the failure that costs a wrong answer.
 2. Statuses that disagree with their loops, ahead of the loops themselves: settling one often
    closes the loop.
-3. Lint's warnings, in lint's order.
+3. Lint's warnings, in lint's order, with an external fact to check again between a slug
+   without a page and a question that got no answer. A fact to check again has a date it must
+   beat, and the research step answers its question the same night; a question that got no
+   answer costs only its line while it waits, and is never sent as it stands.
 4. Quiet pages. Whether one may be marked dormant or inactive depends on its loops, which are
    judged before it, and leaving one for the next run costs only the index's order.
 5. Unengaged pages. Whether one may be retired depends on its loops and on whether it is
@@ -55,14 +64,17 @@ and that nothing places in time is flagged twice, and offered as aging: whether 
 is asked before when it is due. It is offered to be placed once the first question is held
 back.
 
-Days after the run's own date never count. Day logs exist for them wherever a calendar event
-is booked ahead, and what hasn't happened yet has left no page behind.
+Days after the run's own date never count, but for a fact to check again. Day logs exist for
+them wherever a calendar event is booked ahead, and what hasn't happened yet has left no page
+behind; a fact to check again is checked before such a day.
 
 Dreaming remembers what it has judged, so each run is spent on what's new. The memory is the
 dreaming runs' own commits (`DreamingHistory`, which `pa_core.librarian.dreaming` reads back
 from the wiki's history), and a candidate is the same one from run to run by its identity:
-its kind, its pages, and for a loop the episodes its line cites; a daily note's is its kind
-and its latest version's episode, so a note the owner has changed since is a new candidate.
+its kind, its pages, and for a loop the episodes its line cites, or for a lookup's candidate
+its question, so that dismissing one question doesn't hold back another on the same page; a
+daily note's is its kind and its latest version's episode, so a note the owner has changed
+since is a new candidate.
 Two things hold one back:
 
 - **It was dismissed**, until one of its pages changes or `DISMISSAL_DAYS` pass. Not when it
@@ -77,6 +89,7 @@ together.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -88,6 +101,7 @@ from pa_core.librarian.engagement import engaged_days
 from pa_core.librarian.kinds import CandidateKind
 from pa_core.librarian.lint import Finding, Thresholds, lint
 from pa_core.librarian.metadata import DailyNote, L0Metadata
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.wiki import (
     DAYS,
     ORGANIZATION,
@@ -102,6 +116,8 @@ from pa_core.librarian.wiki import (
     loop_lines,
     open_proposals,
     pages,
+    parse_fact,
+    parse_question,
 )
 from pa_core.owner import Owner
 
@@ -139,14 +155,19 @@ class Candidate:
     earlier_versions: tuple[str, ...] = ()
     """For a daily note, the episodes of the versions its latest supersedes, oldest first: a
     loop opened from one of them cites it still."""
+    question: str | None = None
+    """For a lookup's candidate, its question: which of its page's lookups it is. For a
+    question that got no answer, the question its line asks; for an external fact, the
+    question its lookup was sent as, which asking again asks in the same words."""
 
     @property
     def subject(self) -> str:
-        """What it's about, in a line: its pages (with a loop's episodes), or its note's
-        episode, or its slug, or the file it's in."""
+        """What it's about, in a line: its pages (with a loop's episodes, or a lookup's
+        question), or its note's episode, or its slug, or the file it's in."""
         if self.pages:
             cited = "".join(f" [ep:{episode}]" for episode in self.episodes)
-            return ", ".join(self.pages) + cited
+            asked = f" {QUESTION_SUBJECT.format(self.question)}" if self.question else ""
+            return ", ".join(self.pages) + cited + asked
         if self.note:
             return f"[ep:{self.note}]"
         return f"[[{self.slug}]]" if self.slug else self.path
@@ -157,7 +178,9 @@ class Candidate:
         episodes its line cites (or its note's latest version, or its slug, or its file). Its
         id is only its place in one run."""
         if self.pages:
-            return Identity(str(self.kind), frozenset(self.pages), frozenset(self.episodes))
+            return Identity(
+                str(self.kind), frozenset(self.pages), frozenset(self.episodes), self.question
+            )
         if self.note:
             return Identity(str(self.kind), episodes=frozenset({self.note}))
         if self.slug:
@@ -185,6 +208,8 @@ class Candidate:
             listed["note"] = self.note
         if self.earlier_versions:
             listed["earlier_versions"] = list(self.earlier_versions)
+        if self.question is not None:
+            listed["question"] = self.question
         return listed
 
 
@@ -203,6 +228,8 @@ class Identity:
     episodes: frozenset[str] = frozenset()
     """For a loop, the episodes its line cites as opening it. For a daily note, which is
     about no page, the episode of its latest version."""
+    question: str | None = None
+    """For a lookup's candidate, its question, so that two on one page are two candidates."""
     slug: str | None = None
     """For a slug without a page, the slug."""
     file: str | None = None
@@ -212,8 +239,14 @@ class Identity:
     def parse(cls, kind: str, subject: str) -> Identity:
         """The identity of the candidate a dreaming commit lists with `kind` and `subject`: the
         subject's parts, which are its pages (the own-tasks file among them, for a loop in
-        it) and a loop's citations, or its slug as a link, or a daily note's citation alone,
-        or its file. No part holds a space or a comma."""
+        it) and a loop's citations or a lookup's question, or its slug as a link, or a daily
+        note's citation alone, or its file. No part but the question holds a space or a
+        comma, and the question, in its brackets (`QUESTION_SUBJECT`), holds no bracket: lint
+        refuses one in a question (`lookups.question_problems`)."""
+        asked = _ASKED_SUBJECT.search(subject)
+        question = asked["question"] if asked else None
+        if asked:
+            subject = subject[: asked.start()] + subject[asked.end() :]
         parts = subject.replace(",", " ").split()
         found = {
             part for part in parts if part.partition("/")[0] in PAGE_FOLDERS or part == OWN_TASKS
@@ -222,12 +255,17 @@ class Identity:
         linked = [slug for part in parts for slug in links(part)]
         rest = [part for part in parts if part not in found and not citations(part)]
         if found:
-            return cls(kind, frozenset(found), frozenset(cited))
+            return cls(kind, frozenset(found), frozenset(cited), question)
         if linked:
             return cls(kind, slug=linked[0])
         if cited:
             return cls(kind, episodes=frozenset(cited))
         return cls(kind, file=" ".join(rest) or None)
+
+
+QUESTION_SUBJECT = "[question: {}]"
+"""How a lookup's candidate gives its question in its subject."""
+_ASKED_SUBJECT = re.compile(r" ?\[question: (?P<question>[^\]]*)\]")
 
 
 class OutcomeName(StrEnum):
@@ -313,9 +351,11 @@ def candidates(
     thresholds: Thresholds,
     history: DreamingHistory = NO_HISTORY,
     cap: int = CANDIDATE_CAP,
+    facts: ExternalFacts = NO_FACTS,
 ) -> Offer:
     """The candidates to offer a dreaming run over the wiki at `tree`: what is flagged in it,
-    measured against `l0`'s metadata and `thresholds` for `owner`, in the order of `ORDER`,
+    measured against `l0`'s metadata, `thresholds`, and the research log's `facts` for
+    `owner`, in the order of `ORDER`,
     less what `history` holds back, and no more than `cap` of them. The rest wait for the next
     run, which this run's outcomes make room for. The `Offer` holds those it leaves out too.
 
@@ -335,6 +375,7 @@ def candidates(
         *_stale(found, linked, thresholds),
         *_status_mismatches(found),
         *(_of_warning(warning) for warning in report.warnings),
+        *_rechecks(found, linked_days(tree), thresholds, facts),
         *_quiet(found, linked, thresholds),
         *_unengaged(found, report.engaged_days),
         *_unplaced_loops(loops, thresholds.today),
@@ -381,6 +422,7 @@ ORDER: tuple[tuple[CandidateKind, ...], ...] = (
     (CandidateKind.LOOP_PAST_DUE, CandidateKind.LOOP_AGING),
     (CandidateKind.DUPLICATE,),
     (CandidateKind.SLUG_WITHOUT_PAGE,),
+    (CandidateKind.FACT_RECHECK,),
     (CandidateKind.NEEDS_LOOKUP,),
     (CandidateKind.QUIET,),
     (CandidateKind.UNENGAGED,),
@@ -475,12 +517,65 @@ def _of_warning(warning: Finding) -> Candidate:
         line=warning.line,
         episodes=warning.episodes,
         slug=warning.slug,
+        question=warning.question,
     )
 
 
 def _linked_days(tree: Path, today: date) -> dict[str, list[date]]:
     """For each slug, the days up to `today` that an observation links it on, in order."""
     return {slug: [day for day in days if day <= today] for slug, days in linked_days(tree).items()}
+
+
+def _rechecks(
+    pages: Sequence[Page],
+    linked: Mapping[str, Sequence[date]],
+    thresholds: Thresholds,
+    facts: ExternalFacts,
+) -> Iterator[Candidate]:
+    """An external fact that may need checking again: one at least `fact_recheck_days` old, by
+    the day it was retrieved, on a page with a date within `fact_near_days` of today (an open
+    loop due or estimated then, or a day log then that links the page, `linked` counting days
+    after today); and one at least `fact_old_days` old, whatever its page holds.
+
+    A fact is asked again in the words its lookup was sent in, which the research log alone
+    holds (`facts`): one the log doesn't know isn't flagged, and nor is one whose page already
+    asks its question again, waiting or marked."""
+    today = thresholds.today
+    near = today + timedelta(days=thresholds.fact_near_days)
+    for page in pages:
+        lines = page.external_facts
+        if not lines:
+            continue
+        asking = {q.question for _, line in lines if (q := parse_question(line))}
+        due = [
+            (loop.placed_by, "~" if loop.due is None else "")
+            for loop in page.loops
+            if loop.is_open and loop.placed_by is not None and today <= loop.placed_by <= near
+        ]
+        logged = [day for day in linked.get(page.slug, ()) if today <= day <= near]
+        for number, line in lines:
+            fact = parse_fact(line)
+            question = facts.question(fact.lookup) if fact else None
+            if fact is None or question is None or question in asking:
+                continue
+            age = (today - fact.retrieved).days
+            said = f"an external fact retrieved {fact.retrieved}, {_count(age, 'day')} ago"
+            if age >= thresholds.fact_recheck_days and due:
+                day, about = min(due)
+                said += f", on a page with a loop due {about}{day}"
+            elif age >= thresholds.fact_recheck_days and logged:
+                said += f", on a page the day log of {logged[0]} links"
+            elif age < thresholds.fact_old_days:
+                continue
+            yield Candidate(
+                id=_UNNUMBERED,
+                kind=CandidateKind.FACT_RECHECK,
+                pages=(page.path,),
+                path=page.path,
+                message=said,
+                line=number,
+                question=question,
+            )
 
 
 def _stale(

@@ -870,6 +870,7 @@ def test_a_check_off_writes_nothing_in_the_vault_copy_outside_the_views_folder(
     assert sorted(path.name for path in view.folder.iterdir()) == [
         "action-items.md",
         "index.md",
+        "lookups.md",
         "orgs",
         "people",
         "topics",

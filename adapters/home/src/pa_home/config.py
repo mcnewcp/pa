@@ -15,6 +15,7 @@ from pa_core.action_items import THRESHOLDS, Thresholds
 from pa_core.envelope import Source
 from pa_core.errors import PaError
 from pa_core.librarian.dreaming import DREAMING_SETTINGS, DreamingSettings, ProposalCaps
+from pa_core.librarian.lookups import QUESTION_CAPS, QUESTIONS_PER_NIGHT, REUSE_DAYS, QuestionCaps
 from pa_core.librarian.wiki import GIT_DIR as WIKI_GIT_DIR
 from pa_core.librarian.wiki import TREE as WIKI_TREE
 from pa_core.owner import Owner
@@ -42,9 +43,17 @@ LIBRARIAN_STALE_LATER_DAYS_VAR = "PA_LIBRARIAN_STALE_LATER_DAYS"
 LIBRARIAN_QUIET_DAYS_VAR = "PA_LIBRARIAN_QUIET_DAYS"
 # Dreaming's candidates: the most a run is offered.
 LIBRARIAN_CANDIDATE_CAP_VAR = "PA_LIBRARIAN_CANDIDATE_CAP"
+# Dreaming's external facts to check again: how old one is before a near date flags it, how near
+# that date is, and how old one is before it is flagged whatever its page holds.
+LIBRARIAN_FACT_RECHECK_DAYS_VAR = "PA_LIBRARIAN_FACT_RECHECK_DAYS"
+LIBRARIAN_FACT_NEAR_DAYS_VAR = "PA_LIBRARIAN_FACT_NEAR_DAYS"
+LIBRARIAN_FACT_OLD_DAYS_VAR = "PA_LIBRARIAN_FACT_OLD_DAYS"
 # Dreaming's proposals: the most a run may add, and the most that may be open at once.
 LIBRARIAN_NEW_PROPOSALS_VAR = "PA_LIBRARIAN_NEW_PROPOSALS"
 LIBRARIAN_OPEN_PROPOSALS_VAR = "PA_LIBRARIAN_OPEN_PROPOSALS"
+# Lookups: the most questions a run may ask, and the most that may wait in the wiki at once.
+LIBRARIAN_NEW_QUESTIONS_VAR = "PA_LIBRARIAN_NEW_QUESTIONS"
+LIBRARIAN_WAITING_QUESTIONS_VAR = "PA_LIBRARIAN_WAITING_QUESTIONS"
 # Dreaming in the nightly job: how many days apart its runs are, and 0 for never.
 LIBRARIAN_DREAMING_INTERVAL_VAR = "PA_LIBRARIAN_DREAMING_INTERVAL_DAYS"
 # The diagnostician: its model and effort, and the caps on each of its sessions.
@@ -52,6 +61,17 @@ DIAGNOSTICIAN_MODEL_VAR = "PA_DIAGNOSTICIAN_MODEL"
 DIAGNOSTICIAN_EFFORT_VAR = "PA_DIAGNOSTICIAN_EFFORT"
 DIAGNOSTICIAN_MAX_TURNS_VAR = "PA_DIAGNOSTICIAN_MAX_TURNS"
 DIAGNOSTICIAN_TIMEOUT_VAR = "PA_DIAGNOSTICIAN_TIMEOUT_SECONDS"
+# The research step: how many questions it sends a night (0 for none), the research worker's
+# model and effort, the caps on each of its sessions, the sandbox its sessions run in (the
+# worker's VM), and the command that runs `claude` there.
+RESEARCH_QUESTIONS_VAR = "PA_RESEARCH_QUESTIONS_PER_NIGHT"
+RESEARCH_MODEL_VAR = "PA_RESEARCH_MODEL"
+RESEARCH_EFFORT_VAR = "PA_RESEARCH_EFFORT"
+RESEARCH_MAX_TURNS_VAR = "PA_RESEARCH_MAX_TURNS"
+RESEARCH_TIMEOUT_VAR = "PA_RESEARCH_TIMEOUT_SECONDS"
+RESEARCH_COMMAND_VAR = "PA_RESEARCH_COMMAND"
+RESEARCH_SANDBOX_VAR = "PA_RESEARCH_SANDBOX"
+RESEARCH_REUSE_VAR = "PA_RESEARCH_REUSE_DAYS"
 # Backup is configured with restic's own variables, so an off-box repository's credentials
 # (also restic's own variables) need no translation.
 BACKUP_REPOSITORY_VARS = ("RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE")
@@ -139,6 +159,12 @@ class DataRoot:
         return self.path / "diagnoses"
 
     @property
+    def research_log(self) -> Path:
+        """The research log: one record per lookup the host sent to the web, with what came
+        back (`pa_home.research_log`). It is real content, and shared with no VM."""
+        return self.path / "research-log"
+
+    @property
     def run_errors(self) -> Path:
         """Where the whole error of the last failed librarian run, and of the last failed
         dreaming run, is kept for the owner (`pa_home.librarian`): it quotes pages, so no
@@ -211,6 +237,9 @@ class LibrarianConfig:
     """What a dreaming run goes by: the thresholds its candidates are measured against, the
     cap on them, and the caps on its proposals. A librarian run's lint goes by the first two
     of its thresholds (`page_threshold`, `loop_age_days`)."""
+    question_caps: QuestionCaps = QUESTION_CAPS
+    """The most questions a run may ask of the web, and the most that may wait in the wiki at
+    once (`pa_core.librarian.lookups`)."""
     dreaming_interval_days: int = DREAMING_INTERVAL_DAYS
     """How many days apart the nightly job's dreaming runs are; 0 turns the step off. A run by
     hand (`pa librarian dream`) doesn't ask."""
@@ -236,6 +265,39 @@ class DiagnosticianConfig:
     """The most turns the session may take, each time it is started or resumed."""
     timeout_seconds: float = 3600
     """The longest the session may run, each time it is started or resumed."""
+
+
+RESEARCH_MODEL = "claude-haiku-5-5"
+"""The model the research worker's sessions run on, unless configured: it searched before 9 of
+10 answers in the spike, at under a quarter of Sonnet's cost (#216)."""
+
+
+@dataclass(frozen=True)
+class ResearchConfig:
+    """How the research step runs: how much it sends, and how the worker's sessions run."""
+
+    questions_per_night: int = QUESTIONS_PER_NIGHT
+    """The most questions the step sends a night; 0 sends none and records nothing. The
+    deployment sets it."""
+    model: str = RESEARCH_MODEL
+    effort: str | None = None
+    """The worker's effort; None runs it at the CLI's default, as the spike did."""
+    max_turns: int = 8
+    """The most turns one session may take: a search, the answer, and the end take 3."""
+    timeout_seconds: float = 300
+    """The longest one session may run."""
+    command: tuple[str, ...] | None = None
+    """What runs `claude` for a worker's session: a command that reaches the worker's VM,
+    whose managed settings leave it web search alone. None runs no session at all: on the host,
+    a session would have whatever tools the host's settings give it."""
+    sandbox: tuple[str, ...] | None = None
+    """The sandbox the worker's sessions run in, the worker's VM (research-sandbox.sh): started
+    before the step's first question and stopped after its last
+    (`pa_home.research_worker.research_worker`). None when there is none."""
+    reuse_days: int = REUSE_DAYS
+    """How many days an outcome in the research log stands for its question: within them the
+    question is never sent again, and the log's outcome is recorded (`pa_core.librarian.lookups`).
+    """
 
 
 @dataclass(frozen=True)
@@ -456,6 +518,15 @@ def load_librarian_config(environ: Mapping[str, str] = os.environ) -> LibrarianC
                 environ, LIBRARIAN_STALE_LATER_DAYS_VAR, unset.stale_later_days
             ),
             quiet_days=_positive_integer(environ, LIBRARIAN_QUIET_DAYS_VAR, unset.quiet_days),
+            fact_recheck_days=_positive_integer(
+                environ, LIBRARIAN_FACT_RECHECK_DAYS_VAR, unset.fact_recheck_days
+            ),
+            fact_near_days=_positive_integer(
+                environ, LIBRARIAN_FACT_NEAR_DAYS_VAR, unset.fact_near_days
+            ),
+            fact_old_days=_positive_integer(
+                environ, LIBRARIAN_FACT_OLD_DAYS_VAR, unset.fact_old_days
+            ),
             candidate_cap=_positive_integer(
                 environ, LIBRARIAN_CANDIDATE_CAP_VAR, unset.candidate_cap
             ),
@@ -466,6 +537,12 @@ def load_librarian_config(environ: Mapping[str, str] = os.environ) -> LibrarianC
                 open=_positive_integer(
                     environ, LIBRARIAN_OPEN_PROPOSALS_VAR, unset.proposal_caps.open
                 ),
+            ),
+        ),
+        question_caps=QuestionCaps(
+            new=_positive_integer(environ, LIBRARIAN_NEW_QUESTIONS_VAR, default.question_caps.new),
+            waiting=_positive_integer(
+                environ, LIBRARIAN_WAITING_QUESTIONS_VAR, default.question_caps.waiting
             ),
         ),
         dreaming_interval_days=_whole_number(
@@ -483,6 +560,37 @@ def load_diagnostician_config(environ: Mapping[str, str] = os.environ) -> Diagno
         effort=environ.get(DIAGNOSTICIAN_EFFORT_VAR, "").strip() or default.effort,
         max_turns=_positive_integer(environ, DIAGNOSTICIAN_MAX_TURNS_VAR, default.max_turns),
         timeout_seconds=_positive(environ, DIAGNOSTICIAN_TIMEOUT_VAR, default.timeout_seconds),
+    )
+
+
+def load_research_config(environ: Mapping[str, str] = os.environ) -> ResearchConfig:
+    """The research step's configuration: 5 questions a night, each on Haiku 5.5 at its
+    default effort, in at most 8 turns and 5 minutes, and a log's outcome used for 7 days,
+    unless configured otherwise. No command runs the worker's sessions unless one is
+    configured, or a sandbox: with a sandbox, sessions run `claude` through it
+    (`<sandbox> claude`) unless a command is configured too.
+    """
+    default = ResearchConfig()
+    command = environ.get(RESEARCH_COMMAND_VAR, "").strip()
+    sandbox = environ.get(RESEARCH_SANDBOX_VAR, "").strip()
+    sandbox_command = tuple(shlex.split(sandbox)) if sandbox else None
+    if command:
+        session_command: tuple[str, ...] | None = tuple(shlex.split(command))
+    elif sandbox_command:
+        session_command = (*sandbox_command, "claude")
+    else:
+        session_command = None
+    return ResearchConfig(
+        questions_per_night=_whole_number(
+            environ, RESEARCH_QUESTIONS_VAR, default.questions_per_night
+        ),
+        model=environ.get(RESEARCH_MODEL_VAR, "").strip() or default.model,
+        effort=environ.get(RESEARCH_EFFORT_VAR, "").strip() or default.effort,
+        max_turns=_positive_integer(environ, RESEARCH_MAX_TURNS_VAR, default.max_turns),
+        timeout_seconds=_positive(environ, RESEARCH_TIMEOUT_VAR, default.timeout_seconds),
+        command=session_command,
+        sandbox=sandbox_command,
+        reuse_days=_positive_integer(environ, RESEARCH_REUSE_VAR, default.reuse_days),
     )
 
 

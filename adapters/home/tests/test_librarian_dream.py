@@ -553,17 +553,6 @@ KINDS = {
         },
         {"PA_LIBRARIAN_PAGE_THRESHOLD": "2"},
     ),
-    "a needs-lookup marker": (
-        _edit(PERSON, "Getting married on Oct 24", "[needs lookup: Lodge check-in time] Oct 24"),
-        {
-            "kind": "needs-lookup",
-            "pages": [PERSON],
-            "path": PERSON,
-            "line": 12,
-            "message": "needs lookup: Lodge check-in time",
-        },
-        {},
-    ),
 }
 
 

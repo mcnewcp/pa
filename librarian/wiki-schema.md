@@ -72,6 +72,9 @@ frontmatter, an optional `# <name>` title line, and its type's sections, in orde
 | organization | `## Current state`, `## Open loops`, `## Notes` |
 | topic | `## Current state`, `## Decisions`, `## Open loops`, `## Notes` |
 
+A page of any type may have one more section after its type's, `## External facts`, while it
+holds a line (see External facts below).
+
 ### Frontmatter
 
 ```
@@ -106,6 +109,8 @@ matter has concluded; `dormant` means it has paused and may resume.
 - **Open loops** holds loop lines, open and closed.
 - **Notes** is free-form: anything else worth keeping, such as how a person is related to an
   organization or what makes two people distinct.
+- **External facts**, optional and last, holds question lines and fact lines: the page's
+  lookups, and what they found.
 
 Every line in Current state and Notes cites the episodes it rests on.
 
@@ -150,7 +155,9 @@ Something owed by one party to another:
 - `due ~` is an estimated due date: the librarian's reading of when the thing will need
   doing, written when no date was given. It is a reading, not a deadline, so no loop is
   overdue by an estimate. It cites nothing of its own, unless the owner gave the horizon in
-  chat ("that one is long term"), when the chat's citation joins the line's.
+  chat ("that one is long term"), when the chat's citation joins the line's. An estimate may
+  rest on an external fact on the same page, such as a public deadline a lookup found (see
+  External facts); a given date never does.
 - A loop has a given date, an estimate, or neither, never both. A loop with neither is one
   the episodes gave nothing to place by. A given date replaces an estimate.
 - `<what>` holds no ` · `.
@@ -178,11 +185,76 @@ closed on the day the owner ticked it, whoever owed it:
 Each loop lives on one page: its topic's page, or else the page of its party other than `me`.
 An own task with no topic has no such page, and lives in `own-tasks.md`.
 
-### Needs lookup
+### External facts
 
-`[needs lookup: <public question>]` stands inline where outside information is missing, such as
-`[needs lookup: how long does an untreated redwood pergola usually last?]`. The
-question names nothing private, since it will be looked up on the web.
+A page may end with an External facts section, after its type's sections, on a page of any
+type. It holds the page's lookups: public questions to ask the web about a detail the page
+lacks and L0 doesn't hold, such as when a race starts or what a business is, and what each
+one found. The section is there only while it holds a line: a page that asks nothing and was
+told nothing has none.
+
+Each line is a question line or a fact line. A question line is a lookup waiting to be sent:
+
+```
+- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]
+```
+
+- The question is all that is sent to the web: nothing else about the page goes with it. It
+  is one line of plain words, 200 characters at most, with no email address, web address, or
+  hostname; no run of 7 or more digits, counted through spaces and punctuation (a date
+  written YYYY-MM-DD is set aside first, so write dates that way); and no link, citation,
+  square, curly, or angle bracket, backtick, or ` · `. Names of people, organizations, and
+  places are allowed.
+- The date after `asked` is the day the question was asked, never a day after the run's.
+- The line cites the episodes that raise it, one or more.
+
+```
+- [needs lookup: What time does the Harvest 10K in Asheville start on 2027-04-17?] · asked 2027-03-30 [ep:obsidian_1111111111111111]
+- [needs lookup: What kind of business is Summit Roofing in Franklin, Tennessee?] · asked 2027-03-28 [ep:gmail_2222222222222222]
+```
+
+When a lookup finds nothing, or fails on three nights, the host marks its question line with
+the day, and the question isn't sent again as it stands:
+
+```
+- [needs lookup: <question>] · asked YYYY-MM-DD · no answer YYYY-MM-DD [ep:<id>]
+- [needs lookup: Is the Elm Street pool in Franklin open in winter?] · asked 2027-03-28 · no answer 2027-03-31 [ep:gmail_2222222222222222]
+```
+
+A session never writes or removes ` · no answer`: it may reword the question, which asks it
+anew, or remove its line. Lint warns of a marked line, and dreaming judges it.
+
+`[needs lookup: ` stands at the start of a question line and nowhere else in the wiki: never
+inside another line, and never in a day log.
+
+A fact line is what a lookup found, an **external fact**. The host writes it in place of the
+question's line, from the research log, where it keeps every lookup:
+
+```
+- <answer> · retrieved YYYY-MM-DD [web:W<number>]
+```
+
+- The answer is what a web search said on one day, as the host validated it: plain words,
+  public, and possibly wrong. Its sources stay in the research log and never come into the
+  wiki.
+- The date after `retrieved` is the day the answer came back.
+- The line cites only its lookup, `[web:W<number>]`: the research log's id for that one
+  answer, never used for another. One lookup may stand on two pages, when both asked it.
+- Lint holds every fact line to the research log: its lookup is there, with that answer and
+  that date. A fact line is never written or reworded by a session: one may be removed, or
+  carried line for line in a merge, and nothing else.
+- A fact is asked again by a question line on the line under it, asking its lookup's question
+  in the same words, asked that day. Its next answer replaces the fact line; when the lookup
+  finds nothing, the question line is marked and the fact stays.
+
+```
+- Summit Roofing is a residential roofing contractor based in Franklin, Tennessee · retrieved 2027-03-28 [web:W12]
+```
+
+`[web:` stands at the end of a fact line in a page's External facts section and nowhere else
+in the wiki: never in another section, never on a loop or any other line, and never in a
+day log. An external fact supports nothing outside its section but an estimated due date on a
+loop of the same page.
 
 ## Own tasks
 
@@ -305,8 +377,8 @@ file.
 
 No page is named `index`, `proposals`, `proposals-answered`, `retired`, or `own-tasks`: a
 link by one of those names goes to the file at the wiki's root. No page is named
-`action-items` either: the owner's copy of the wiki has a page of that name, which the host
-writes.
+`action-items` or `lookups` either: the owner's copy of the wiki has a page of each name,
+which the host writes.
 
 ## Searching the wiki
 
@@ -332,7 +404,9 @@ expressions (`grep -E`, `rg`, or the Grep tool), run from the wiki's root, in th
 | a page by another name | `^aliases: .*<name>`, ignoring case | `people/ orgs/ topics/` |
 | a slug's timeline (file names are the days) | `\[\[<slug>(\|[^]]*)?\]\]` | `days/` |
 | every line resting on an episode | `\[ep:<episode_id>\]` | everywhere |
-| missing outside information | `\[needs lookup: ` | everywhere |
+| every lookup the wiki is waiting on | `^- \[needs lookup: ` | `people/ orgs/ topics/` |
+| every question that got no answer | `^- \[needs lookup: .* · no answer ` | `people/ orgs/ topics/` |
+| every external fact, and the lookup it came from | `· retrieved [0-9-]{10} \[web:W[0-9]+\]$` | `people/ orgs/ topics/` |
 
 Start from `index.md` to see every page and its summary: under each type, the active pages
 come first, the most recently updated at the top, then the rest by slug.

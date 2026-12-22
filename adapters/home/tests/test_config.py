@@ -8,6 +8,7 @@ from pa_home.config import (
     ConfigError,
     DataRoot,
     DiagnosticianConfig,
+    ResearchConfig,
     load_capture_config,
     load_diagnostician_config,
     load_icloud_calendars,
@@ -15,6 +16,7 @@ from pa_home.config import (
     load_librarian_config,
     load_owner,
     load_released_directory,
+    load_research_config,
 )
 
 
@@ -91,6 +93,48 @@ def test_a_dreaming_run_may_add_five_proposals_up_to_fifteen_open_unless_configu
 @pytest.mark.parametrize("var", ["PA_LIBRARIAN_NEW_PROPOSALS", "PA_LIBRARIAN_OPEN_PROPOSALS"])
 @pytest.mark.parametrize("value", ["2.5", "0", "few"])
 def test_a_proposal_cap_is_a_whole_number_of_at_least_one(var: str, value: str):
+    with pytest.raises(ConfigError, match=f"{var} must be a whole number"):
+        load_librarian_config({var: value})
+
+
+def test_a_librarian_run_may_ask_five_questions_up_to_fifteen_waiting_unless_configured():
+    caps = load_librarian_config({}).question_caps
+
+    assert (caps.new, caps.waiting) == (5, 15)
+
+    configured = load_librarian_config(
+        {"PA_LIBRARIAN_NEW_QUESTIONS": "2", "PA_LIBRARIAN_WAITING_QUESTIONS": "6"}
+    ).question_caps
+
+    assert (configured.new, configured.waiting) == (2, 6)
+
+
+@pytest.mark.parametrize("var", ["PA_LIBRARIAN_NEW_QUESTIONS", "PA_LIBRARIAN_WAITING_QUESTIONS"])
+@pytest.mark.parametrize("value", ["2.5", "0", "-3", "few"])
+def test_a_question_cap_is_a_whole_number_of_at_least_one(var: str, value: str):
+    with pytest.raises(ConfigError, match=f"{var} must be a whole number"):
+        load_librarian_config({var: value})
+
+
+FACT_THRESHOLDS = (
+    "PA_LIBRARIAN_FACT_RECHECK_DAYS",
+    "PA_LIBRARIAN_FACT_NEAR_DAYS",
+    "PA_LIBRARIAN_FACT_OLD_DAYS",
+)
+
+
+def test_a_fact_is_checked_again_a_week_old_near_a_date_two_weeks_off_or_at_180_days():
+    def thresholds(environ: dict[str, str]) -> tuple[int, int, int]:
+        dreaming = load_librarian_config(environ).dreaming
+        return dreaming.fact_recheck_days, dreaming.fact_near_days, dreaming.fact_old_days
+
+    assert thresholds({}) == (7, 14, 180)
+    assert thresholds(dict(zip(FACT_THRESHOLDS, ("10", "21", "365"), strict=True))) == (10, 21, 365)
+
+
+@pytest.mark.parametrize("var", FACT_THRESHOLDS)
+@pytest.mark.parametrize("value", ["2.5", "0", "-3", "weekly"])
+def test_a_fact_threshold_is_a_whole_number_of_at_least_one(var: str, value: str):
     with pytest.raises(ConfigError, match=f"{var} must be a whole number"):
         load_librarian_config({var: value})
 
@@ -228,3 +272,58 @@ def test_the_diagnosticians_model_effort_turn_limit_and_timeout_are_configuratio
 def test_a_diagnosticians_turn_limit_or_timeout_that_isnt_one_is_refused(var: str, value: str):
     with pytest.raises(ConfigError, match=f"{var} must be a "):
         load_diagnostician_config({var: value})
+
+
+def test_the_research_steps_cap_and_the_workers_session_are_configuration():
+    configured = load_research_config(
+        {
+            "PA_RESEARCH_QUESTIONS_PER_NIGHT": "2",
+            "PA_RESEARCH_MODEL": " claude-sonnet-5-5 ",
+            "PA_RESEARCH_EFFORT": "low",
+            "PA_RESEARCH_MAX_TURNS": "6",
+            "PA_RESEARCH_TIMEOUT_SECONDS": "120",
+            "PA_RESEARCH_COMMAND": "/opt/pa/research-sandbox.sh claude",
+            "PA_RESEARCH_REUSE_DAYS": "3",
+        }
+    )
+
+    assert configured == ResearchConfig(
+        questions_per_night=2,
+        model="claude-sonnet-5-5",
+        effort="low",
+        max_turns=6,
+        timeout_seconds=120,
+        command=("/opt/pa/research-sandbox.sh", "claude"),
+        reuse_days=3,
+    )
+    # Unconfigured: 5 a night, on Haiku at its default effort, in 8 turns and 5 minutes, and
+    # an answer in the log used for 7 days.
+    assert load_research_config({}) == ResearchConfig(
+        questions_per_night=5,
+        model="claude-haiku-5-5",
+        effort=None,
+        max_turns=8,
+        timeout_seconds=300,
+        command=None,
+        reuse_days=7,
+    )
+    # 0 turns lookups off.
+    assert load_research_config({"PA_RESEARCH_QUESTIONS_PER_NIGHT": "0"}).questions_per_night == 0
+
+
+@pytest.mark.parametrize(
+    "var, value",
+    [
+        ("PA_RESEARCH_QUESTIONS_PER_NIGHT", "-1"),
+        ("PA_RESEARCH_QUESTIONS_PER_NIGHT", "five"),
+        ("PA_RESEARCH_MAX_TURNS", "0"),
+        ("PA_RESEARCH_MAX_TURNS", "2.5"),
+        ("PA_RESEARCH_TIMEOUT_SECONDS", "0"),
+        ("PA_RESEARCH_TIMEOUT_SECONDS", "five minutes"),
+        ("PA_RESEARCH_REUSE_DAYS", "0"),
+        ("PA_RESEARCH_REUSE_DAYS", "a week"),
+    ],
+)
+def test_a_research_cap_turn_limit_or_timeout_that_isnt_one_is_refused(var: str, value: str):
+    with pytest.raises(ConfigError, match=f"{var} must be a "):
+        load_research_config({var: value})

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import shutil
 import stat
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,21 +17,24 @@ from pa_core.catalog import open_catalog
 from pa_core.envelope import Source
 from pa_core.ingest import ingest
 from pa_core.librarian.replay import DreamingLogEntry, append_to_run_log
+from pa_core.librarian.research_log import Lookup, Outcome
+from pa_core.librarian.research_log import Source as Retrieved
 from pa_core.normalizers.check_off import encode_check_off, read_check_off
 from pa_core.status import SourceStatus, Status, write_status
 from pa_evals.agent import AgentAnswer, AgentRequest, ScriptedAgent
 from pa_evals.cli import main
 from pa_evals.configurations import FILES_PLUS_WIKI
 from pa_evals.eval_set import EvalSet, EvalSetError, load_eval_set
-from pa_evals.eval_wiki import EvalWikiError, cut_wiki, dreamed_cut_wiki
+from pa_evals.eval_wiki import HELD_TO_THE_CUTS_LOG, EvalWikiError, cut_wiki, dreamed_cut_wiki
 from pa_evals.harness import run_eval
-from pa_evals.judge import ScriptedJudge
-from pa_evals.results import RunResults
+from pa_evals.judge import ScriptedJudge, Verdict
+from pa_evals.results import QuestionResult, RunResults
 from pa_evals.run_cli import DEFAULT_RUNS_DIR, WORKSPACE
 from pa_home.config import DataRoot
-from pa_home.cut import Cut, take_cut
+from pa_home.cut import Cut, load_cut, take_cut
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.git_wiki import GitWikiRepository
+from pa_home.research_log import FilesystemResearchLog
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CORPUS = FIXTURES / "corpus"
@@ -53,10 +57,12 @@ def make_cut(
     wiki: bool = True,
     status: bool = True,
     more: dict[str, bytes] | None = None,
+    pages: dict[str, str] | None = None,
 ) -> Cut:
     """A cut of a data root holding the fixture corpus, captured the day before the set's
-    as-of time, its wiki (the eval wiki's tree, committed by a run), and a status file. The
-    data root also holds `more`, payloads by their path in the inbox."""
+    as-of time, its wiki (the eval wiki's tree with `pages` written over it, committed by a
+    run), and a status file. The data root also holds `more`, payloads by their path in the
+    inbox."""
     shutil.copytree(CORPUS, data_root.inbox)
     for name, payload in (more or {}).items():
         (data_root.inbox / name).parent.mkdir(exist_ok=True)
@@ -75,6 +81,8 @@ def make_cut(
     if wiki:
         repository = GitWikiRepository.open(data_root.wiki, data_root.wiki_git)
         shutil.copytree(EVAL_WIKI / "wiki", data_root.wiki, dirs_exist_ok=True)
+        for name, text in (pages or {}).items():
+            (data_root.wiki / name).write_text(text)
         repository.commit(f"Observe a batch\n\nLibrarian-Version: {LIBRARIAN_VERSION}\n")
     if status:
         sources = {Source.GMAIL: SourceStatus(watermark=captured, cadence=timedelta(hours=1))}
@@ -224,6 +232,220 @@ def test_files_plus_wiki_over_a_cut_gives_the_agent_the_cuts_wiki(eval_set, cut)
     assert wikis == [files_under(cut.wiki)]
     assert results.wiki is not None
     assert results.wiki.librarian_version == LIBRARIAN_VERSION
+
+
+# A cut's wiki with external facts (#224): held to the research log the cut carries
+
+PAGE = "topics/daves-wedding.md"
+
+
+def lookup(eval_set: EvalSet, number: int, answer: str) -> Lookup:
+    """The `number`th lookup, sent and answered the day before the cut was taken."""
+    sent_at = eval_set.as_of - timedelta(days=1)
+    return Lookup(
+        id=f"W{number}",
+        question="How long does the Lakeview Inn hold a wedding block?",
+        sent_at=sent_at,
+        outcome=Outcome.ANSWERED,
+        answer=answer,
+        retrieved=sent_at.date(),
+        sources=(Retrieved(title="Groups", url="https://lakeview.example.com/groups"),),
+    )
+
+
+BLOCK_HELD = "The Lakeview Inn holds a wedding block until 14 days before the date"
+
+
+def make_cut_with_facts(
+    data_root: DataRoot, eval_set: EvalSet, *lines: str, logged: Sequence[Lookup] | None = None
+) -> Cut:
+    """A cut whose wiki's page ends in an External facts section of `lines`, and whose data root's
+    research log holds `logged` (by default, the one lookup W1 answered as `BLOCK_HELD`)."""
+    log = FilesystemResearchLog(data_root.research_log)
+    for record in [lookup(eval_set, 1, BLOCK_HELD)] if logged is None else logged:
+        log.write(record)
+    page = (EVAL_WIKI / "wiki" / PAGE).read_text().rstrip()
+    facts = "\n".join(lines)
+    return make_cut(data_root, eval_set, pages={PAGE: f"{page}\n\n## External facts\n{facts}\n"})
+
+
+def fact_line(eval_set: EvalSet, number: int = 1, answer: str = BLOCK_HELD) -> str:
+    fact = lookup(eval_set, number, answer).fact
+    assert fact is not None
+    return fact.line
+
+
+def test_a_cuts_wiki_with_an_external_fact_is_accepted_and_scored(tmp_path, eval_set):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    wikis: list[str] = []
+
+    class LookingAgent:
+        def answer(self, request: AgentRequest) -> AgentAnswer:
+            assert request.wiki is not None
+            wikis.append((request.wiki / PAGE).read_text())
+            return AgentAnswer(f"Oct 9 [ep:{DEADLINE_EMAIL}].")
+
+    verdict = Verdict(correct=True, reasoning="Right date.", relevant_citations=[DEADLINE_EMAIL])
+
+    results = run_eval(
+        cut,
+        eval_set.only("hotel-block-deadline"),
+        LookingAgent(),
+        ScriptedJudge({"hotel-block-deadline": verdict}),
+        configuration=FILES_PLUS_WIKI,
+        wiki=cut_wiki(cut),
+    )
+
+    [page] = wikis
+    assert page.endswith(f"## External facts\n{fact_line(eval_set)}\n")
+    [question] = results.questions
+    assert question.status == "scored"
+    assert question.correct is True
+    assert (question.evidence_recall, question.citation_validity) == (1.0, 1.0)
+
+
+NOT_THE_LOGS = {
+    "a fact line whose text isn't the log's": lambda eval_set: fact_line(
+        eval_set, answer=BLOCK_HELD.replace("14", "21")
+    ),
+    "a fact line citing a lookup the log doesn't hold": lambda eval_set: fact_line(eval_set, 2),
+    "a [web:…] outside a fact line": lambda eval_set: (
+        f"{fact_line(eval_set)}\n\n## Notes\n- The inn's rule, per [web:W1]"
+    ),
+}
+"""External facts in a cut's wiki that the cut's log doesn't give as they stand."""
+
+
+@pytest.mark.parametrize("line", NOT_THE_LOGS.values(), ids=list(NOT_THE_LOGS))
+def test_a_cuts_wiki_whose_external_facts_arent_its_logs_is_refused(tmp_path, eval_set, line):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, line(eval_set))
+
+    with pytest.raises(EvalWikiError) as refused:
+        cut_wiki(cut)
+
+    assert str(refused.value) == (
+        f"the cut {cut.name}'s wiki is refused: a cut's wiki is held to the research log the cut "
+        "carries, and 1 line of it citing a lookup isn't a fact line that log gives as it stands"
+    )
+
+
+def test_a_refusal_counts_each_line_once_however_much_is_wrong_with_it(tmp_path, eval_set):
+    redated = fact_line(eval_set, answer="The inn holds no blocks").replace("2026-", "2025-")
+    cut = make_cut_with_facts(
+        DataRoot(tmp_path / "pa-data"), eval_set, redated, fact_line(eval_set, 3)
+    )
+
+    with pytest.raises(EvalWikiError, match="and 2 lines of it citing a lookup aren't a fact"):
+        cut_wiki(cut)
+
+
+def test_a_cuts_wiki_with_a_fact_line_and_no_log_is_refused(tmp_path, eval_set):
+    cut = make_cut_with_facts(
+        DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set), logged=()
+    )
+
+    assert not cut.manifest.research_log
+    with pytest.raises(EvalWikiError, match="1 line of it citing a lookup isn't"):
+        cut_wiki(cut)
+
+
+def test_a_dreamed_copy_of_a_cuts_wiki_is_held_to_the_cuts_log(tmp_path, eval_set):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    copy = dreamed_copy(cut, tmp_path / "pa-data" / "replays" / "dreamed")
+
+    assert dreamed_cut_wiki(cut, copy).tree == copy / "wiki"
+
+    page = copy / "wiki" / PAGE
+    page.write_text(page.read_text().replace(BLOCK_HELD, "The Lakeview Inn holds no blocks"))
+    with pytest.raises(EvalWikiError, match="1 line of it citing a lookup isn't a fact line"):
+        dreamed_cut_wiki(cut, copy)
+
+
+def test_a_vms_copy_of_a_cut_whose_log_was_left_behind_takes_its_wiki_as_the_devbox_held_it(
+    tmp_path, eval_set
+):
+    taken = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    # As push_cut pushes it: everything but the research log.
+    pushed = tmp_path / "vm" / taken.name
+    shutil.copytree(taken.path, pushed, ignore=shutil.ignore_patterns("research-log"))
+    cut = load_cut(pushed)
+    agent = ScriptedAgent({"hotel-block-deadline": f"Oct 9 [ep:{DEADLINE_EMAIL}]."})
+
+    results = run_eval(
+        cut,
+        eval_set.only("hotel-block-deadline"),
+        agent,
+        ScriptedJudge({}),
+        configuration=FILES_PLUS_WIKI,
+        wiki=cut_wiki(cut, log_checked_elsewhere=True),
+    )
+
+    assert [question.evidence_recall for question in results.questions] == [1.0]
+
+
+def test_a_cut_whose_log_is_missing_is_refused_unless_the_caller_says_it_was_held_there(
+    tmp_path, eval_set
+):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    copy = dreamed_copy(cut, tmp_path / "pa-data" / "replays" / "dreamed")
+    assert cut.research_log is not None
+    shutil.rmtree(cut.research_log)
+
+    for held in (lambda: cut_wiki(cut), lambda: dreamed_cut_wiki(cut, copy)):
+        with pytest.raises(EvalWikiError, match="names a research log it doesn't hold here"):
+            held()
+
+
+def scored_over_a_cut_with_facts(cut: Cut, eval_set: EvalSet, answer: str) -> QuestionResult:
+    """What the hotel-block question scores, answered with `answer`, by a judge that would take
+    any citation for relevant: the made-up one, and the lookup's."""
+    relevant = [DEADLINE_EMAIL, "gmail_0000000000000000", "W1", "web:W1"]
+    verdict = Verdict(correct=True, reasoning="Right date.", relevant_citations=relevant)
+    judge = ScriptedJudge({"hotel-block-deadline": verdict})
+    [result] = run_eval(
+        cut,
+        eval_set.only("hotel-block-deadline"),
+        ScriptedAgent({"hotel-block-deadline": answer}),
+        judge,
+        configuration=FILES_PLUS_WIKI,
+        wiki=cut_wiki(cut),
+    ).questions
+    # The judge is shown the cited episodes in L0, and nothing for the lookup.
+    [request] = judge.requests
+    shown = [episode for episode in result.cited if episode not in result.unknown_citations]
+    assert [episode.episode_id for episode in request.cited_episodes] == shown
+    return result
+
+
+@pytest.mark.parametrize(
+    "cited",
+    [f"[ep:{DEADLINE_EMAIL}]", f"[ep:{DEADLINE_EMAIL}] [ep:gmail_0000000000000000]"],
+    ids=["a valid citation", "a valid and a made-up one"],
+)
+def test_a_web_citation_beside_episode_citations_leaves_citation_validity_as_it_was(
+    tmp_path, eval_set, cited
+):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+
+    without = scored_over_a_cut_with_facts(cut, eval_set, f"Oct 9 {cited}.")
+    beside = scored_over_a_cut_with_facts(
+        cut, eval_set, f"Oct 9 {cited}; a web lookup found the inn's rule [web:W1]."
+    )
+
+    scored = ("cited", "unknown_citations", "evidence_recall", "citation_validity")
+    assert [getattr(beside, name) for name in scored] == [getattr(without, name) for name in scored]
+    assert DEADLINE_EMAIL in beside.cited and "W1" not in beside.cited
+
+
+def test_an_answer_citing_only_a_lookup_is_scored_as_one_citing_no_episode(tmp_path, eval_set):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+
+    result = scored_over_a_cut_with_facts(
+        cut, eval_set, "A web lookup on Oct 5 found the inn holds blocks for 14 days [web:W1]."
+    )
+
+    assert (result.cited, result.unknown_citations) == ([], [])
+    assert (result.evidence_recall, result.citation_validity) == (0.0, None)
 
 
 def test_a_cut_without_a_wiki_has_no_wiki_to_give(tmp_path, eval_set):
@@ -494,6 +716,27 @@ def test_pa_eval_run_files_plus_wiki_over_a_cut_asks_with_the_cuts_wiki(cut, scr
     assert results.wiki.librarian_version == LIBRARIAN_VERSION
 
 
+@pytest.mark.parametrize("dreamed", [False, True], ids=["the cut's wiki", "a dreamed copy"])
+def test_pa_eval_run_over_a_vms_copy_of_a_cut_asks_with_the_wiki_the_devbox_held(
+    tmp_path, eval_set, scripts, private, dreamed
+):
+    taken = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    # As push_cut pushes it: everything but the research log.
+    pushed = private / "vm" / taken.name
+    shutil.copytree(taken.path, pushed, ignore=shutil.ignore_patterns("research-log"))
+    cut = load_cut(pushed)
+    runs = private / "runs"
+    wiki = ["--configuration", "files-plus-wiki"]
+    if dreamed:
+        wiki += ["--wiki", str(dreamed_copy(cut, private / "dreamed"))]
+
+    assert pa_eval_run_over(cut, private / "set.json", runs, scripts, *wiki) == 0
+
+    [run_dir] = runs.iterdir()
+    results = RunResults.model_validate_json((run_dir / "results.json").read_text())
+    assert results.wiki is not None
+
+
 def test_pa_eval_run_over_a_cut_asks_with_a_dreamed_copy_of_its_wiki_when_given_one(
     cut, scripts, private
 ):
@@ -625,3 +868,77 @@ def test_the_guard_sees_through_a_link_into_the_repository(cut, scripts, private
     assert pa_eval_run_over(cut, private / "set.json", link / "runs", scripts) == 1
 
     assert "is inside the repository" in capsys.readouterr().err
+
+
+# On the devbox, before run-evals.sh pushes a cut into the VM without its log (#224)
+
+
+def test_pa_eval_check_cut_wiki_holds_the_cuts_wiki_to_its_log_and_says_how_many_lines(
+    tmp_path, eval_set, capsys
+):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+
+    assert main(["check-cut-wiki", "--cut", str(cut.path)]) == 0
+
+    assert capsys.readouterr().out == (
+        f"held to the cut's research log: the cut {cut.name}'s wiki, 1 line citing a lookup\n"
+    )
+
+
+def test_pa_eval_check_cut_wiki_holds_a_dreamed_copy_given_for_it(tmp_path, eval_set, capsys):
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, fact_line(eval_set))
+    copy = dreamed_copy(cut, tmp_path / "pa-data" / "replays" / "dreamed")
+    page = copy / "wiki" / PAGE
+    page.write_text(page.read_text().replace(BLOCK_HELD, "The Lakeview Inn holds no blocks"))
+
+    assert main(["check-cut-wiki", "--cut", str(cut.path), "--wiki", str(copy)]) == 1
+
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err == (
+        f"pa-eval: the cut {cut.name}'s wiki is refused: a cut's wiki is held to the research "
+        "log the cut carries, and 1 line of it citing a lookup isn't a fact line that log gives "
+        "as it stands\n"
+    )
+
+
+@pytest.mark.parametrize("copy", [False, True], ids=["the cut's wiki", "a dreamed copy"])
+def test_pa_eval_check_cut_wiki_refuses_a_cut_whose_research_log_is_missing(
+    tmp_path, eval_set, capsys, copy
+):
+    # A fact line the log doesn't give: with no log to hold it to, it must not pass.
+    wrong = fact_line(eval_set, answer=BLOCK_HELD.replace("14", "21"))
+    cut = make_cut_with_facts(DataRoot(tmp_path / "pa-data"), eval_set, wrong)
+    dreamed = ["--wiki", str(dreamed_copy(cut, tmp_path / "pa-data" / "replays" / "d"))]
+    assert cut.research_log is not None
+    shutil.rmtree(cut.research_log)
+
+    assert main(["check-cut-wiki", "--cut", str(cut.path), *(dreamed if copy else [])]) == 1
+
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err == (
+        f"pa-eval: the cut {cut.name}'s wiki is refused: {HELD_TO_THE_CUTS_LOG}, and the cut "
+        "names a research log it doesn't hold here, so 1 line of it citing a lookup can't be "
+        "held to it\n"
+    )
+
+
+def test_pa_eval_check_cut_wiki_over_a_cut_without_a_wiki_has_nothing_to_hold(
+    tmp_path, eval_set, capsys
+):
+    cut = make_cut(DataRoot(tmp_path / "pa-data"), eval_set, wiki=False)
+
+    assert main(["check-cut-wiki", "--cut", str(cut.path)]) == 0
+
+    assert capsys.readouterr().out == f"the cut {cut.name} holds no wiki: nothing to hold\n"
+
+
+@pytest.mark.parametrize("option", ["--cut", "--wiki"])
+def test_pa_eval_check_cut_wiki_refuses_paths_inside_the_repository(cut, capsys, option, tmp_path):
+    paths = {"--cut": cut.path, "--wiki": dreamed_copy(cut, tmp_path / "dreamed")}
+    paths[option] = INSIDE
+
+    assert main(["check-cut-wiki", *(part for o, p in paths.items() for part in (o, str(p)))]) == 1
+
+    assert f"{option} ({INSIDE}) is inside the repository" in capsys.readouterr().err

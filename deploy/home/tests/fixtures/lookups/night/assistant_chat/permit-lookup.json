@@ -1,0 +1,16 @@
+{
+  "session_id": "6c2d9e41-0b7a-4f3e-9a58-2e1f7c4d8b90",
+  "message_id": "b3e8f1a2-5c64-4d17-8e9b-0a6f2c7d4e15",
+  "started_at": "2027-02-09T19:10:05.000Z",
+  "ended_at": "2027-02-09T19:10:24.000Z",
+  "turns": [
+    {
+      "role": "owner",
+      "text": "Can you find out whether Hollin Bay needs a permit to replace kitchen cabinets? I want to know before we order them."
+    },
+    {
+      "role": "assistant",
+      "text": "I can't look things up on the web myself, but I've noted the question."
+    }
+  ]
+}

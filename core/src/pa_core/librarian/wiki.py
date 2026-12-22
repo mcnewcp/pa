@@ -5,6 +5,10 @@ The wiki is `index.md`, four folders of Markdown, `days/` (day logs, `YYYY-MM-DD
 the librarian asks the owner, `proposals-answered.md`, what the owner has answered (spec #182),
 `retired.md`, the slugs whose pages dreaming cleared (spec #140), and `own-tasks.md`, the
 owner's own tasks that belong to no topic (spec #183). Nothing else may exist in it.
+
+A page has its type's sections, and may have one more, last: External facts, which holds its
+lookups, each a question line waiting to be sent to the web or a fact line the host wrote from
+what came back (spec #184).
 """
 
 from __future__ import annotations
@@ -45,9 +49,16 @@ DAYS = "days"
 ACTION_ITEMS = "action-items.md"
 """The action items page: a file of the wiki view, which the host generates at the root of the
 view's folder (`pa_core.action_items`), and never a file of the wiki. No page takes its name."""
+LOOKUPS = "lookups.md"
+"""The lookups page: a file of the wiki view, which the host generates at the root of the
+view's folder from the research log and the wiki's question lines (`pa_core.lookups_page`),
+and never a file of the wiki. No page takes its name."""
 
 CURRENT_STATE, DECISIONS, OPEN_LOOPS, NOTES = "Current state", "Decisions", "Open loops", "Notes"
-"""The sections a page can have (`## <name>`). Current state and Notes are free-form."""
+"""The sections a page's type gives it (`## <name>`). Current state and Notes are free-form."""
+EXTERNAL_FACTS = "External facts"
+"""The section any page may have last, after its type's, while it holds a line: the page's
+lookups, each a question line or a fact line (spec #184). No page has to have it."""
 FIELDS = ("type", "aliases", "status", "summary", "updated")
 """The frontmatter every page has."""
 ACTIVE = "active"
@@ -156,8 +167,37 @@ LINK = re.compile(rf"\[\[(?P<slug>{SLUG.pattern})(?:\|(?P<shown>{_SHOWN}))?\]\]"
 keeps the name it was written with)."""
 PLACEHOLDER = re.compile(r"<[^<>\n]+>")
 """A template's `<placeholder>`, which a page or day log written from it replaces."""
-NEEDS_LOOKUP = re.compile(r"\[needs lookup: (?P<question>[^\]]+)\]")
-"""Outside information the librarian couldn't find in L0, marked inline where it's missing."""
+WEB_ADDRESS = re.compile(
+    r"[a-z][a-z0-9+.-]*://\S*"  # anything with a scheme
+    r"|www\.\S+"
+    r"|mailto:\S+"
+    r"|\]\(\S*"  # a Markdown link's target
+    r"|[^\s@]+@[\w-]+(?:\.[\w-]+)+"  # an email address
+    # A bare hostname, with its path if it has one: a dotted name ending in letters. It starts
+    # where its run of word characters does, which finds no more than starting anywhere would.
+    r"|(?<![\w-])[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}(?:/\S*)?",
+    re.IGNORECASE,
+)
+"""A web address or an email address, or anything a reader's app would turn into one: a chat
+client on a phone links a bare hostname and an email address. A slug holds no dot, so no link to
+a page is one. An abbreviation (`e.g.`, `a.m.`, `U.S.`) and a figure (`2.5`) aren't either: a
+hostname's last part is two letters or more. Prose that leaves out the space after a full stop
+is taken for one, which costs its session a resume.
+
+Nothing around an address hides it: no part looks for a word's edge, since an app's linkifier
+may count only ASCII as a word's characters (GFM links `www.` after `é` or `_`), or any letter.
+A hostname's labels are any word characters, so one in another script or against an
+underscore, a digit, or a letter past ASCII is one too, as `snake_case.py` and `naïve.js` are.
+A last part is taken by the two letters or more it starts with, whatever follows, so a name
+whose last part runs on into a digit or an underscore is refused too (`file.tar2`,
+`model.gpt4`), and so is `www.` inside a word (`awww.ok`).
+
+A proposal's text holds none (lint), and neither does a lookup's question (`lookups.py`): one
+check for both, so neither can let through what the other refuses."""
+NEEDS_LOOKUP = re.compile(r"\[needs lookup\b", re.IGNORECASE)
+"""A question line's token, `[needs lookup: …]`, well-formed or not. It stands only at the
+start of a question line, in a page's External facts section: the inline form, written where
+outside information was missing, is retired."""
 
 _OBSERVATION = re.compile(
     rf"- (?P<text>\S.*?) (?P<citations>{CITATION.pattern}(?: {CITATION.pattern})*)"
@@ -365,6 +405,103 @@ def parse_loop(line: str) -> Loop | None:
     )
 
 
+_QUESTION = re.compile(
+    rf"- \[needs lookup: (?P<question>.*?)\] · asked (?P<asked>{_DATE})"
+    rf"(?: · no answer (?P<no_answer>{_DATE}))? (?P<citations>{_CITES})"
+)
+QUESTION_FORMAT = "- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]"
+NO_ANSWER_FORMAT = (
+    "- [needs lookup: <question>] · asked YYYY-MM-DD · no answer YYYY-MM-DD [ep:<id>]"
+)
+"""A question line the host marked: its lookup found nothing, and it isn't sent again as it
+stands."""
+
+
+@dataclass(frozen=True)
+class Question:
+    """A question line: a lookup the librarian asks the web, on the page that lacks the
+    answer, waiting to be sent. Not a proposal's question, which only the owner can answer."""
+
+    question: str
+    """The question as it will be sent: whether it may leave is `lookups.question_problems`'
+    to say."""
+    asked: date
+    """The day a session asked it."""
+    citations: tuple[str, ...]
+    """The episodes that raise it, one or more."""
+    no_answer: date | None = None
+    """The day the host marked it as having got no answer, when it did: it isn't sent again as
+    it stands (`NO_ANSWER_FORMAT`)."""
+
+    @property
+    def line(self) -> str:
+        """Its line in the wiki, exactly as `parse_question` read it."""
+        cited = " ".join(f"[ep:{episode}]" for episode in self.citations)
+        marked = f" · no answer {self.no_answer.isoformat()}" if self.no_answer else ""
+        return f"- [needs lookup: {self.question}] · asked {self.asked.isoformat()}{marked} {cited}"
+
+
+def parse_question(line: str) -> Question | None:
+    """The question line `line` is, or None if it isn't one in the schema's format.
+
+    The format is `- [needs lookup: <question>] · asked YYYY-MM-DD [ep:<id>]`, with one or more
+    citations, and ` · no answer YYYY-MM-DD` before them on a line the host marked. The
+    question is read whatever it holds, a bracket included, so that lint can say what keeps it
+    from leaving.
+    """
+    match = _QUESTION.fullmatch(line)
+    asked = _date(match["asked"]) if match else None
+    if match is None or asked is None:
+        return None
+    no_answer = None
+    if match["no_answer"] is not None and (no_answer := _date(match["no_answer"])) is None:
+        return None
+    return Question(match["question"], asked, tuple(citations(match["citations"])), no_answer)
+
+
+LOOKUP_ID = re.compile(r"W[1-9][0-9]*")
+"""A lookup's id in the research log, `W<number>`: given once, in order, and never again."""
+WEB_CITATION = re.compile(r"\[web:", re.IGNORECASE)
+"""A citation of a lookup, `[web:W<number>]`, well-formed or not. It stands only at the end of
+a fact line, in a page's External facts section."""
+_FACT = re.compile(
+    rf"- (?P<answer>\S.*?) · retrieved (?P<retrieved>{_DATE}) "
+    rf"\[web:(?P<lookup>{LOOKUP_ID.pattern})\]"
+)
+FACT_FORMAT = "- <answer> · retrieved YYYY-MM-DD [web:W<number>]"
+
+
+@dataclass(frozen=True)
+class Fact:
+    """A fact line: what one lookup found, on the page that asked it, as the host writes it
+    from the research log. It cites only its lookup, and no session writes or rewords one."""
+
+    answer: str
+    """What the lookup found, as the fact line says it."""
+    retrieved: date
+    """The day the answer was retrieved."""
+    lookup: str
+    """The lookup's id in the research log, `W<number>`."""
+
+    @property
+    def line(self) -> str:
+        """Its line in the wiki, exactly as `parse_fact` read it."""
+        return f"- {self.answer} · retrieved {self.retrieved.isoformat()} [web:{self.lookup}]"
+
+
+def parse_fact(line: str) -> Fact | None:
+    """The fact line `line` is, or None if it isn't one in the schema's format.
+
+    The format is `- <answer> · retrieved YYYY-MM-DD [web:W<number>]`: one citation, of the
+    lookup, and nothing after it.
+    """
+    match = _FACT.fullmatch(line)
+    retrieved = _date(match["retrieved"]) if match else None
+    if match is None or retrieved is None:
+        return None
+    return Fact(match["answer"], retrieved, match["lookup"])
+
+
 def _party(text: str) -> str:
     """`me`, or the slug a party's link goes to."""
     link = LINK.fullmatch(text)
@@ -498,6 +635,18 @@ class Page:
 
     def section(self, name: str) -> Section | None:
         return next((s for s in self.sections if s.name == name), None)
+
+    @property
+    def external_facts(self) -> tuple[tuple[int, str], ...]:
+        """The non-blank lines of its External facts section, its question lines and fact
+        lines, each with its number on the page, in order. A page has one such section at
+        most, as lint holds it; one that has more has every one's lines here."""
+        return tuple(
+            numbered
+            for section in self.sections
+            if section.name == EXTERNAL_FACTS
+            for numbered in section.lines
+        )
 
     @property
     def decisions(self) -> list[Decision]:

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
@@ -52,7 +51,9 @@ from pa_core.librarian.dreaming import (
     last_dreaming_at,
     run_dreaming,
 )
+from pa_core.librarian.lookups import asked_questions, waiting_count
 from pa_core.librarian.replay import BATCH_DAYS, ReplayOutcome, ReplayTarget, replay_librarian
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.run import (
     Librarian,
     RunOutcome,
@@ -83,6 +84,8 @@ from pa_home.librarian_project import (
     project_files,
     render_librarian_project,
 )
+from pa_home.research_log import FilesystemResearchLog
+from pa_home.sandbox import sandbox_command
 
 
 class ReplayTargetError(PaError):
@@ -125,6 +128,8 @@ def run(
                 now=started.astimezone(time_zone),
                 page_threshold=config.page_threshold,
                 loop_age_days=config.loop_age_days,
+                question_caps=config.question_caps,
+                facts=external_facts(data_root),
             )
     except Exception as error:
         sessions = error.sessions if isinstance(error, LibrarianRunError) else ()
@@ -178,6 +183,8 @@ def dream(
                 librarian=_librarian(config, files),
                 now=started.astimezone(time_zone),
                 settings=config.dreaming,
+                facts=external_facts(data_root),
+                question_caps=config.question_caps,
             )
     except Exception as error:
         sessions = error.sessions if isinstance(error, LibrarianRunError) else ()
@@ -200,6 +207,12 @@ def dream(
     return outcome
 
 
+def external_facts(data_root: DataRoot) -> ExternalFacts:
+    """What the data root's research log says each fact line in its wiki is: what lint holds
+    the wiki's fact lines to."""
+    return ExternalFacts.of(FilesystemResearchLog(data_root.research_log).records())
+
+
 def count_candidates(
     data_root: DataRoot,
     *,
@@ -217,6 +230,7 @@ def count_candidates(
         repository=GitWikiRepository.open(data_root.wiki, data_root.wiki_git),
         now=now().astimezone(time_zone),
         settings=config.dreaming,
+        facts=external_facts(data_root),
     )
 
 
@@ -294,8 +308,9 @@ def dream_copy(
     - a replay target's wiki, with its run log beside it, replayed over `corpus`: directories
       of raw payloads, ingested into a throwaway data root as a replay ingests them. Its as-of
       time is the end of the replay's last run.
-    - `cut`'s wiki. It is dreamed over the cut's L0, at the cut's as-of time, and gets a run
-      log with its first run.
+    - `cut`'s wiki. It is dreamed over the cut's L0, at the cut's as-of time, with its fact
+      lines held to the cut's research log, and gets a run log with its first run. The copy
+      takes the cut's L0 and log by reference: neither is copied beside it.
     - a wiki no librarian built, over `corpus`. It is dreamed over the corpus, ingested the
       same way, as of `as_of`, the time given for it, and gets a run log with its first run
       too. Nothing here tells such a copy from any other wiki: the caller answers for what
@@ -335,6 +350,7 @@ def dream_copy(
         )
     else:
         source = replayed_source(layout.run_log)
+    facts = cut.facts() if cut else NO_FACTS
     with nullcontext(cut.l0) if cut else _l0(None, corpus, owner, time_zone, source.as_of) as l0:
         repository = GitWikiRepository.open(layout.tree, layout.git_dir)
         files = project_files(project)
@@ -349,6 +365,8 @@ def dream_copy(
                 run_log=layout.run_log,
                 source=source,
                 settings=config.dreaming,
+                facts=facts,
+                question_caps=config.question_caps,
             )
 
 
@@ -370,7 +388,8 @@ def _record(
 ) -> None:
     """Writes into the status's part for the wiki the `run` that just ended (a librarian run
     as its `last_run`, a dreaming run as its `last_dreaming`), with what the wiki as last
-    committed says: the time it is current through and how many proposals are open. Everything
+    committed says: the time it is current through, how many proposals are open, and how many
+    questions wait. Everything
     else there stands, so a librarian run keeps the last dreaming run's record, and a dreaming
     run the librarian run's."""
     cursor = last_cursor(repository)
@@ -379,6 +398,7 @@ def _record(
         update={
             "current_through": None if cursor is None else cursor.captured_at,
             "open_proposals": len(open_proposals(repository.tree)),
+            "questions_waiting": waiting_count(asked_questions(repository.tree)),
             "last_run" if isinstance(run, LibrarianRun) else "last_dreaming": run,
         }
     )
@@ -473,6 +493,7 @@ def replay(
                 window_start=window_start,
                 page_threshold=config.page_threshold,
                 loop_age_days=config.loop_age_days,
+                question_caps=config.question_caps,
                 progress=progress,
             )
 
@@ -613,23 +634,10 @@ def _sandbox(
 
 
 def _sandbox_command(sandbox: Sequence[str], *args: str) -> str:
-    command = [*sandbox, *args]
-    try:
-        # Its progress goes to stderr, which is the owner's terminal; only its answer is read,
-        # and it reads nothing.
-        completed = subprocess.run(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=False
-        )
-    except OSError as error:
-        raise LibrarianSandboxError(
-            f"Could not run the librarian's sandbox {command[0]!r}: {error}"
-        ) from error
-    if completed.returncode != 0:
-        raise LibrarianSandboxError(
-            f"The librarian's sandbox failed to {args[0]} (exit {completed.returncode}): "
-            f"{' '.join(command)}"
-        )
-    return completed.stdout
+    # Only its answer is read.
+    return sandbox_command(
+        sandbox, *args, whose="the librarian's", error=LibrarianSandboxError, answers=True
+    )
 
 
 def _seen(printed: str) -> _Seen:

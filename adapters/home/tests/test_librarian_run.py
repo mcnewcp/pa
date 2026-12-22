@@ -1694,11 +1694,6 @@ WARNINGS = {
         "`wedding` is linked on 3 days, reaching the page threshold of 3, but has no page",
         {},
     ),
-    "a needs-lookup marker": (
-        _edit(TOPIC, "The block closes on Oct 9", "[needs lookup: Lodge check-in time] Oct 9"),
-        f"{TOPIC}:23: needs lookup: Lodge check-in time",
-        {},
-    ),
 }
 
 

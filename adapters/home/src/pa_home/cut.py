@@ -7,11 +7,17 @@ in `cuts/<as-of, UTC, as 20261026T120000Z>/`, laid out as a data root is:
     l0/raw/...            those episodes' raw payloads, hard-linked from L0
     wiki/                 the live wiki at its last commit, if it has one
     status/status.json    a copy of the status file, if there is one
+    research-log/         the research log's records sent by the as-of time, if there is a log
     cut.json              the manifest (`CutManifest`)
 
 L0's files are written once and never changed, so hard links share them safely; a file on
-another filesystem is copied instead. A cut appears whole or not at all: it is built in a
-hidden directory beside the others and renamed into place.
+another filesystem is copied instead. The research log's records are copied, as each stood
+when the cut was taken, so that a cut's wiki with external facts lints and dreams against the
+answers it was written from (`Cut.facts`). Its `last-id` is left out: nothing writes to a
+cut's log. The cut's log is real content, the owner's alone, and no VM is given it.
+
+A cut appears whole or not at all: it is built in a hidden directory beside the others and
+renamed into place.
 """
 
 from __future__ import annotations
@@ -31,10 +37,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pa_core.errors import PaError
 from pa_core.l0 import episode_ref
+from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.run import CURSOR_FIELD, VERSION_FIELD, last_run_fields
 from pa_home.config import DataRoot
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.git_wiki import GitWikiRepository, git_environ
+from pa_home.research_log import FilesystemResearchLog
 
 CUTS = "cuts"
 """The directory of cuts in a data root."""
@@ -70,6 +78,9 @@ class CutManifest(BaseModel):
     """The wiki's commit, or None when the data root had no wiki."""
     status: bool
     """Whether it holds a status file."""
+    research_log: bool = False
+    """Whether it holds the research log: False for a data root without one, and for a cut
+    taken before cuts carried it."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +112,27 @@ class Cut:
         """The status file, or None when the cut holds none."""
         return DataRoot(self.path).status if self.manifest.status else None
 
+    @property
+    def research_log(self) -> Path | None:
+        """The research log's directory, or None when the cut holds no log."""
+        return DataRoot(self.path).research_log if self.manifest.research_log else None
+
+    def facts(self) -> ExternalFacts:
+        """What the cut's research log says each fact line in its wiki is: what lint holds the
+        cut's wiki to. Empty when it holds no log.
+
+        Raises CutError when the manifest names a log the directory lacks, as in a VM's copy
+        of the cut, which is pushed without it: lint there would hold its fact lines to none.
+        """
+        if self.research_log is None:
+            return NO_FACTS
+        if not self.research_log.is_dir():
+            raise CutError(
+                f"the cut {self.name}'s research log was left behind (no VM is given it), so "
+                "its wiki's fact lines can't be held to it here"
+            )
+        return ExternalFacts.of(FilesystemResearchLog(self.research_log).records())
+
     def episode_ids(self) -> set[str]:
         """The ids of every episode in the cut."""
         return {path.stem for path in (self.l0 / "episodes").glob("*/*/*.json")}
@@ -108,8 +140,8 @@ class Cut:
 
 def take_cut(data_root: DataRoot, *, now: datetime) -> Cut:
     """Cut the data root's store at `now`: every episode captured by then, the wiki at its last
-    commit, and the status file. Hold the data root's lock around it, so no job writes the
-    store while it's cut."""
+    commit, the status file, and every research log record sent by then. Hold the data root's
+    lock around it, so no job writes the store while it's cut."""
     name = now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     cuts = data_root.path / CUTS
     target = cuts / name
@@ -126,7 +158,10 @@ def take_cut(data_root: DataRoot, *, now: datetime) -> Cut:
         if status:
             laid.status.parent.mkdir(parents=True)
             shutil.copy2(data_root.status, laid.status)
-        manifest = CutManifest(as_of=now, episodes=episodes, wiki=wiki, status=status)
+        research_log = _cut_research_log(data_root.research_log, laid.research_log, now)
+        manifest = CutManifest(
+            as_of=now, episodes=episodes, wiki=wiki, status=status, research_log=research_log
+        )
         (building / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n")
         building.rename(target)
     except BaseException:
@@ -159,6 +194,22 @@ def _cut_l0(l0: Path, target: Path, as_of: datetime) -> int:
             _link(l0 / ref, target / ref)
         count += 1
     return count
+
+
+def _cut_research_log(log: Path, target: Path, as_of: datetime) -> bool:
+    """Copy every record of the research log in `log` sent by `as_of` into `target`, made
+    owner-only; returns whether there was a log to copy."""
+    if not log.is_dir():
+        return False
+    # Real content, as the data root's own log is.
+    target.mkdir(mode=0o700)
+    for lookup in FilesystemResearchLog(log).records():
+        if lookup.sent_at > as_of:
+            continue
+        # Copied, not linked: the log is small, and the cut's record stays as it was whatever
+        # becomes of the log's.
+        shutil.copy2(log / f"{lookup.id}.json", target / f"{lookup.id}.json")
+    return True
 
 
 def _link(source: Path, target: Path) -> None:

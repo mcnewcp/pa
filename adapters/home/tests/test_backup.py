@@ -1,15 +1,17 @@
 import json
 import shutil
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 
+from pa_core.librarian.research_log import Lookup, Outcome, Source
 from pa_core.status import JobStatus, read_status
 from pa_home.cli import main
 from pa_home.config import DataRoot
 from pa_home.lock import data_root_lock
+from pa_home.research_log import FilesystemResearchLog
 
 
 @pytest.fixture
@@ -166,6 +168,52 @@ def test_a_restore_reproduces_a_diagnosis_s_private_directory(
 
     assert sorted(p.name for p in restored.iterdir()) == ["diagnoses", "l0"]
     assert files_under(restored / "diagnoses" / diagnosis.name) == kept
+
+
+def populate_research_log(data_root: Path) -> Path:
+    """A research log of two lookups, one answered and one that failed, with the last id it
+    gave beside them."""
+    log = FilesystemResearchLog(DataRoot(data_root).research_log)
+    sent_at = datetime(2026, 10, 1, 8, tzinfo=UTC)
+    log.write(
+        Lookup(
+            id="W1",
+            question="What time is check-in at North Shore Lodge in Duluth?",
+            sent_at=sent_at,
+            outcome=Outcome.ANSWERED,
+            answer="Check-in at North Shore Lodge is at 4 pm.",
+            retrieved=date(2026, 10, 1),
+            sources=(Source(title="North Shore Lodge", url="https://lodge.example.com/"),),
+        )
+    )
+    log.write(
+        Lookup(
+            id="W2",
+            question="Does North Shore Lodge in Duluth have guest parking?",
+            sent_at=sent_at,
+            outcome=Outcome.FAILED,
+            failure="the session timed out",
+        )
+    )
+    return log.root
+
+
+@requires_restic
+def test_a_restore_reproduces_the_research_log_with_the_last_id_it_gave(
+    data_root: Path, restic_repository: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    populate(data_root, monkeypatch)
+    log = populate_research_log(data_root)
+    kept = files_under(log)
+    assert sorted(kept) == ["W1.json", "W2.json", "last-id"]
+
+    assert main(["backup"]) == 0
+    restored = restore_latest(tmp_path / "restored")
+
+    assert sorted(p.name for p in restored.iterdir()) == ["l0", "research-log"]
+    assert files_under(restored / "research-log") == kept
+    # Restored as it was kept: the owner's alone.
+    assert (restored / "research-log").stat().st_mode & 0o777 == 0o700
 
 
 @requires_restic

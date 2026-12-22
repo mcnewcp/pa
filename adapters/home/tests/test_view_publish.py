@@ -105,8 +105,9 @@ def files_in(folder: Path) -> dict[str, str]:
 
 def wiki_files_in(view: Path) -> dict[str, str]:
     """Every file under the view's folder that a publish takes from the wiki: all but the
-    action items page."""
-    return {name: text for name, text in files_in(view).items() if name != "action-items.md"}
+    action items page and the lookups page."""
+    generated = ("action-items.md", "lookups.md")
+    return {name: text for name, text in files_in(view).items() if name not in generated}
 
 
 def stamps(folder: Path) -> dict[str, tuple[int, int]]:
@@ -126,7 +127,8 @@ def test_a_capture_cycle_publishes_the_wiki_and_a_second_cycle_writes_nothing(
     assert main(["capture"]) == 0
 
     assert wiki_files_in(view) == as_published(WIKI)
-    assert "capture: view: wrote 6, removed 0" in capsys.readouterr().out
+    # The wiki's five files, and the action items and lookups pages.
+    assert "capture: view: wrote 7, removed 0" in capsys.readouterr().out
     written = stamps(view)
 
     assert main(["capture"]) == 0
@@ -151,6 +153,7 @@ def test_what_a_publish_writes_is_the_devbox_users_alone_as_the_rest_of_the_copy
     )
     assert {name: mode for name, mode in modes.items() if name not in WIKI} == {
         "action-items.md": 0o600,
+        "lookups.md": 0o600,
         "days": 0o700,
         "people": 0o700,
         "topics": 0o700,
@@ -570,7 +573,7 @@ def test_pa_view_publish_publishes_once_by_hand(
     assert main(["view", "publish"]) == 0
 
     assert wiki_files_in(view) == as_published(WIKI)
-    assert capsys.readouterr().out == "view publish: wrote 6, removed 0\n"
+    assert capsys.readouterr().out == "view publish: wrote 7, removed 0\n"
     assert view_status(data_root).last_published is not None
     # It publishes and does nothing else: no cycle ran.
     assert not (data_root / "l0").exists()

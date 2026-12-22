@@ -98,7 +98,7 @@ def run_print(
 
 
 def run_print_stream(
-    executable: str,
+    executable: str | Sequence[str],
     args: list[str],
     *,
     prompt: str,

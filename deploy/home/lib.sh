@@ -2,13 +2,15 @@
 # The names are used by the scripts that source this; sudo incus means the binary.
 # shellcheck shell=bash disable=SC2034,SC2032,SC2033
 
-# The devbox runs two VMs: the assistant's (pa-home) and the librarian's (pa-librarian). PA_VM,
-# PA_PROFILE, PA_BRIDGE, PA_ACL and PA_USER name the one a script works on: the assistant's,
-# unless the script takes --vm and is given another (take_vm_option).
+# The devbox runs three VMs: the assistant's (pa-home), the librarian's (pa-librarian), and the
+# research worker's (pa-research), which holds nothing of the store. PA_VM, PA_PROFILE, PA_BRIDGE,
+# PA_ACL and PA_USER name the one a script works on: the assistant's, unless the script takes --vm
+# and is given another (take_vm_option).
 #
-# Both VMs are fenced alike (#91, docs/research/assistant-fences-spike.md): no Tailscale, a bridge
-# of their own with no DNS (its dnsmasq serves DHCP only), and an Incus ACL on the NIC that lets
-# out TCP 443 to the Anthropic API's published inbound range and drops everything else, both ways.
+# Every VM is fenced alike (#91, docs/research/assistant-fences-spike.md): no Tailscale, a bridge
+# with no DNS (its dnsmasq serves DHCP only), the assistant's of its own and the librarian's shared
+# with the research worker, and an Incus ACL on the NIC that lets out TCP 443 to the Anthropic
+# API's published inbound range and drops everything else, both ways.
 # PA_ASSISTANT_VM can name another VM, for a throwaway rebuild beside the live one.
 PA_LIVE_ASSISTANT_VM=pa-home
 PA_ASSISTANT_VM=${PA_ASSISTANT_VM:-$PA_LIVE_ASSISTANT_VM}
@@ -74,6 +76,25 @@ PA_LIB_VM_MANAGED_SETTINGS=/etc/claude-code/managed-settings.json
 # The setup token the librarian's sessions run on (claude setup-token). It stays on the devbox,
 # mode 0600, and reaches each session through stdin, never the VM's disk or a command line.
 PA_LIBRARIAN_TOKEN=$HOME/.config/pa/librarian.token
+# The PA's own configuration on the devbox: its tokens, passwords and settings, never shared.
+PA_CONFIG_DIR=$HOME/.config/pa
+
+# The research worker's VM (spec #184, docs/research/search-only-spike.md): built by the
+# librarian VM's recipe, its own instance on the librarian's bridge behind the librarian's ACL,
+# started for the research step and stopped after it (research-sandbox.sh). Nothing is shared
+# into it but the rendered worker project, read-only, for a step. Its managed settings leave its
+# sessions web search alone.
+PA_RESEARCH_VM=pa-research
+PA_RESEARCH_PROFILE=pa-research
+PA_RESEARCH_USER=research
+# Its Claude Code, pinned apart from the librarian's: every fact of the spike was seen on this
+# release, and the search tool's input differed on a later one. A bump re-runs the worker's check.
+PA_RESEARCH_CLAUDE_VERSION=2.1.304
+# The setup token the worker's sessions run on, as the librarian's reach theirs. The worker
+# shares the librarian's: a second token on the account was refused in the spike, and was never
+# shown to work. Point this at a token of the worker's own once one is. The setup wizard sets it
+# for a session on a token it's trying, before the token takes its place.
+PA_RESEARCH_TOKEN=${PA_RESEARCH_TOKEN:-$PA_LIBRARIAN_TOKEN}
 
 # Gmail's capture (gmail.sh): the OAuth client from the owner's own Cloud project (a Desktop app
 # client, published "In production" and unverified) and the read-only token `pa gmail auth`
@@ -114,6 +135,15 @@ PA_EVALS=$PA_DATA_ROOT/evals
 # lock on the directory itself while it runs, so one diagnosis runs at a time. The nightly backup
 # takes it whole.
 PA_DIAGNOSES=$PA_DATA_ROOT/diagnoses
+# The research log (DataRoot.research_log): every lookup sent to the web, with what came back.
+# Real content, mode 0700, files 0600, and shared with no VM (check-store.sh): neither the
+# librarian nor the assistant reads a lookup's sources or what it searched. The nightly backup
+# takes it whole, and a cut takes a copy (research-log/ in the cut), which stays on the devbox
+# too (push_cut).
+PA_RESEARCH_LOG=$PA_DATA_ROOT/research-log
+# Where a failed librarian run, dreaming run or research recording keeps its whole error
+# (DataRoot.run_errors): it quotes pages and lint findings, so it's real content, files 0600.
+PA_RUN_ERRORS=$PA_DATA_ROOT/run-errors
 # Where a diagnosis's checked findings are released for a development session to read
 # (pa_home.config.load_released_directory): outside this checkout and the data root. A leading
 # ~/ is the home directory, as that reads it.
@@ -203,6 +233,11 @@ PA_NIGHTLY_AT=03:00
 # many days apart its runs are. Weekly since dreaming went live (#153); 0 turns the step off.
 # `librarian.sh dream` runs one by hand either way.
 PA_DREAMING_INTERVAL_DAYS=7
+# The research step (#184, #222), a step of the nightly job: the most questions it sends the
+# research worker a night. 0 turns lookups off: it sends nothing and records nothing, and the
+# status says lookups are off. Off while asking goes live (#232), until the owner has read on
+# the lookups page every question that would be sent and approved turning them on.
+PA_QUESTIONS_PER_NIGHT=0
 
 # Where the VM sees the store: L0, the wiki and the status read-only, and its own inbox directory,
 # its only way back.
@@ -325,12 +360,21 @@ PA_LIB_VM_PROJECT=/srv/pa/librarian
 PA_LIB_VM_WIKI=/srv/pa/wiki
 PA_LIB_DEVICES=(lib-l0 lib-project lib-wiki)
 
+# Where the research worker's VM sees the rendered worker project (research-sandbox.sh start):
+# read-only, its sessions' working directory, and its only share, added for a step and removed
+# after it.
+PA_RESEARCH_VM_PROJECT=/srv/pa/research
+PA_RESEARCH_DEVICE=research-project
+
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$DEPLOY_DIR/../.." && pwd)
+# The research worker's project, which the research step renders by copying it whole
+# (pa_home.research_project): research-sandbox.sh shares nothing into the worker's VM but a copy.
+PA_RESEARCH_WORKER_PROJECT=$REPO_DIR/research-worker
 # The `pa` the schedules run (capture.sh, nightly.sh): this checkout's venv's (uv sync makes it).
 PA_BIN=${PA_BIN:-$REPO_DIR/.venv/bin/pa}
-# The `pa-eval` diagnose.sh runs on the devbox (a wiki's history, the release check): this
-# checkout's venv's too.
+# The `pa-eval` diagnose.sh and run-evals.sh run on the devbox (a wiki's history, the release
+# check, a cut's wiki held to its research log): this checkout's venv's too.
 PA_EVAL_BIN=${PA_EVAL_BIN:-$REPO_DIR/.venv/bin/pa-eval}
 # diagnose.sh's exit codes beside 0 (released) and 1 (it couldn't run, or its session changed the
 # chat inbox): the release check refused the diagnosis (`pa-eval release`'s own code for it,
@@ -345,6 +389,8 @@ PA_DIAGNOSIS_REVISIONS=2
 PA_DIAGNOSIS_NOTES=check-notes.md
 # The librarian VM's managed settings, as the repo has them.
 PA_LIBRARIAN_MANAGED_SETTINGS=$DEPLOY_DIR/librarian/managed-settings.json
+# The research worker VM's managed settings, as the repo has them.
+PA_RESEARCH_MANAGED_SETTINGS=$DEPLOY_DIR/research/managed-settings.json
 # The assistant VM's managed settings and the sandbox's AppArmor profile, as the repo has them.
 PA_ASSISTANT_MANAGED_SETTINGS=$DEPLOY_DIR/managed-settings.json
 PA_BWRAP_PROFILE=$DEPLOY_DIR/apparmor/pa-bwrap
@@ -358,7 +404,7 @@ PA_ACL_FILE=$DEPLOY_DIR/egress-acl.json
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# select_vm assistant|librarian points PA_VM, PA_PROFILE, PA_BRIDGE and PA_USER at that VM, and
+# select_vm assistant|librarian|research points PA_VM, PA_PROFILE, PA_BRIDGE and PA_USER at that VM, and
 # PA_VM_PROFILE_FILE at its Incus profile.
 select_vm() {
   case $1 in
@@ -372,7 +418,13 @@ select_vm() {
       PA_USER=$PA_LIBRARIAN_USER PA_VM_PROFILE_FILE=$DEPLOY_DIR/librarian/profile.yaml
       PA_ACL=$PA_LIBRARIAN_ACL PA_ACL_FILE=$DEPLOY_DIR/librarian/egress-acl.json
       ;;
-    *) die "no VM named $1: --vm takes assistant or librarian" ;;
+    research)
+      # The librarian's bridge and ACL: the same address rule, and no new firewall work.
+      PA_VM=$PA_RESEARCH_VM PA_PROFILE=$PA_RESEARCH_PROFILE PA_BRIDGE=$PA_LIBRARIAN_BRIDGE
+      PA_USER=$PA_RESEARCH_USER PA_VM_PROFILE_FILE=$DEPLOY_DIR/research/profile.yaml
+      PA_ACL=$PA_LIBRARIAN_ACL PA_ACL_FILE=$DEPLOY_DIR/librarian/egress-acl.json
+      ;;
+    *) die "no VM named $1: --vm takes assistant, librarian or research" ;;
   esac
   PA_VM_ROLE=$1
 }
@@ -382,7 +434,7 @@ select_vm() {
 take_vm_option() {
   local vm=assistant
   case ${1:-} in
-    --vm) vm=${2:?--vm takes assistant or librarian}; shift 2 ;;
+    --vm) vm=${2:?--vm takes assistant, librarian or research}; shift 2 ;;
     --vm=*) vm=${1#--vm=}; shift ;;
   esac
   select_vm "$vm"
@@ -444,6 +496,7 @@ cut_name() {
 # push_cut DIR pushes the cut in DIR to $PA_VM_EVAL_CUTS/<name> in the VM, unless it's there
 # already. A cut never changes, so the VM's copy is kept and reused. It's unpacked beside the
 # others and moved into place whole, so a push that stopped part way is never taken for the cut.
+# The cut's research log stays behind: no VM is given the log.
 push_cut() {
   local name vm_cut partial
   name=$(cut_name "$1")
@@ -452,7 +505,7 @@ push_cut() {
     log "the cut $name is already in the VM: reusing $vm_cut"
   else
     partial=$PA_VM_EVAL_CUTS/.$name.partial
-    tar -C "$1" -cf - . |
+    tar -C "$1" --exclude="./${PA_RESEARCH_LOG##*/}" -cf - . |
       incus exec "$PA_VM" -- runuser -l "$PA_USER" -c \
         "rm -rf $partial && mkdir -p $partial && $PA_VM_UNTAR -C $partial -xf - &&
           mv -T $partial $vm_cut"
@@ -604,23 +657,29 @@ store_share_problems() { share_problems "${PA_SHARES[@]}"; }
 # share_problems SHARE... reads a VM as `incus query /1.0/instances/<vm>` prints it, and prints
 # each way its host directories differ from the SHAREs (DEVICE|SOURCE|PATH|READONLY, as in
 # PA_SHARES), one per line: a share that's missing, at another path, or writable when it should
-# be read-only, and any other host directory shared. It prints nothing when they match.
+# be read-only, and any other host directory shared, the SHARE's own a second time included. A
+# SOURCE may hold the separator itself. It prints nothing when they match.
 share_problems() {
   python3 -c '
 import json, sys
 expected = {}
 for share in sys.argv[1:]:
-    _, source, path, readonly = share.split("|")
-    expected[source] = (path, readonly == "true")
-devices = json.load(sys.stdin)["expanded_devices"].values()
+    name, rest = share.split("|", 1)
+    source, path, readonly = rest.rsplit("|", 2)
+    expected[source] = (name, path, readonly == "true")
+devices = json.load(sys.stdin)["expanded_devices"]
+# Each device that shares a host path, by its name: a path shared twice is two of them.
 shared = {
-    d["source"]: d for d in devices if d.get("type") == "disk" and d.get("source", "").startswith("/")
+    name: d
+    for name, d in devices.items()
+    if d.get("type") == "disk" and d.get("source", "").startswith("/")
 }
-for source, (path, readonly) in expected.items():
-    device = shared.pop(source, None)
-    if device is None:
+for source, (name, path, readonly) in expected.items():
+    sharing = [n for n, d in shared.items() if d["source"] == source]
+    if not sharing:
         print(f"{source} isn'"'"'t shared")
         continue
+    device = shared.pop(name if name in sharing else sharing[0])
     at = device.get("path")
     if at != path:
         print(f"{source} is shared at {at}, not {path}")
@@ -629,8 +688,8 @@ for source, (path, readonly) in expected.items():
         print(f"{source} is shared writable")
     if not readonly and is_readonly:
         print(f"{source} is shared read-only")
-for source, device in shared.items():
-    at = device.get("path")
+for device in shared.values():
+    source, at = device["source"], device.get("path")
     print(f"{source} is shared too, at {at}")
 ' "$@"
 }
@@ -873,6 +932,21 @@ job_environment() {
 # directory in it, or a directory holding it. It prints nothing when no VM is.
 vault_share_problems() { shared_into_vms "$PA_VAULT" "$PA_VAULT_SYNC_CONFIG"; }
 
+# research_log_share_problems reads every VM as `incus query /1.0/instances?recursion=1` prints
+# them, and prints each VM shared the research log or a cut's copy of it, one per line: shared
+# it, a file or directory in it, or a directory holding it. It prints nothing when no VM is.
+research_log_share_problems() {
+  local logs=("$PA_RESEARCH_LOG") log
+  for log in "$PA_DATA_ROOT"/cuts/*/"${PA_RESEARCH_LOG##*/}"; do
+    if [[ -d $log ]]; then logs+=("$log"); fi
+  done
+  shared_into_vms "${logs[@]}"
+}
+
+# path_inside PATH DIRECTORY: PATH is DIRECTORY or under it, both as realpath gives them (absolute,
+# with no trailing slash but /'s own). Every path is inside /.
+path_inside() { [[ $2 == / || $1 == "$2" || $1 == "$2"/* ]]; }
+
 # shared_into_vms PATH... reads every VM as `incus query /1.0/instances?recursion=1` prints them,
 # and prints each VM shared a PATH, a directory in it, or a directory holding it, one per line.
 shared_into_vms() {
@@ -1032,6 +1106,15 @@ sys.exit(0 if spec(json.load(sys.stdin)) != spec(json.load(open(sys.argv[1]))) e
 # vm_running: the selected VM is running.
 vm_running() { [[ $(incus list "^$PA_VM\$" -c s -f csv 2>/dev/null) == RUNNING ]]; }
 
+# vm_shares VM DEVICE PROJECT: VM's device DEVICE shares the directory PROJECT. A sandbox's start
+# that failed or was cut short once it shared a caller's own project left the VM half up, and the
+# caller's to stop; a start refused since a run or a step has the VM shares that one's, or
+# nothing.
+vm_shares() {
+  [[ -d $3 && $(incus config device get "$1" "$2" source </dev/null 2>/dev/null) == \
+    "$(realpath -- "$3")" ]]
+}
+
 # snapshot_vm PREFIX takes a snapshot of the selected VM named PREFIX-<UTC time>.
 snapshot_vm() {
   local snapshot
@@ -1111,6 +1194,30 @@ claude_code_binary() {
   printf '%s\n' "$binary"
 }
 
+# install_fenced_claude VERSION SETTINGS installs Claude Code VERSION and the managed settings
+# SETTINGS (the repo's file) in the selected VM, the librarian's or the research worker's, which
+# never reach the download host. The devbox fetches and verifies the release first
+# (claude_code_binary), before the VM is so much as started; then the binary goes to
+# PA_LIB_VM_CLAUDE and the settings to PA_LIB_VM_MANAGED_SETTINGS, both root's, so the VM's user
+# can't replace either. A stopped VM is started for this and stopped after.
+install_fenced_claude() {
+  local version=$1 settings=$2 binary installed
+  binary=$(claude_code_binary "$version")
+
+  vm_running || { incus start "$PA_VM"; _pa_started_vm=1; }
+  trap '[[ ${_pa_started_vm:-} ]] && incus stop "$PA_VM"' EXIT
+  wait_for_agent
+
+  incus file push --quiet --uid 0 --gid 0 --mode 0755 "$binary" "$PA_VM$PA_LIB_VM_CLAUDE"
+  incus exec "$PA_VM" -- mkdir -p "$(dirname "$PA_LIB_VM_MANAGED_SETTINGS")"
+  incus file push --quiet --uid 0 --gid 0 --mode 0644 "$settings" \
+    "$PA_VM$PA_LIB_VM_MANAGED_SETTINGS"
+
+  installed=$(incus exec "$PA_VM" -- runuser -u "$PA_USER" -- "$PA_LIB_VM_CLAUDE" --version)
+  [[ $installed == "$version "* ]] || die "$PA_VM runs Claude Code $installed, not $version"
+  log "$PA_VM runs Claude Code $installed, with the managed settings"
+}
+
 # _claude_code_verified VERSION CACHE BINARY: the manifest in CACHE is signed by Anthropic's key
 # and names VERSION, and BINARY is the one it names. It says why not on stderr.
 _claude_code_verified() {
@@ -1143,6 +1250,37 @@ PY
 
 # PA_LIBRARIAN_TOOLS: the only tools a librarian session may have, whatever its flags.
 PA_LIBRARIAN_TOOLS=(Edit Glob Grep Read Write)
+# PA_RESEARCH_TOOLS: the only tools a research worker's session may have, whatever its flags:
+# what its managed settings allow (check-research.sh checks they agree). With --json-schema, as
+# the research step runs it, a session has StructuredOutput beside them, the answer's channel.
+PA_RESEARCH_TOOLS=(WebSearch)
+
+# managed_allowed_tools SETTINGS prints the tools the managed settings file SETTINGS allows
+# (permissions.allow), sorted, on one line.
+managed_allowed_tools() {
+  python3 -I -c '
+import json, sys
+print(" ".join(sorted(json.load(open(sys.argv[1]))["permissions"]["allow"])))
+' "$1"
+}
+
+# session_reply reads what `claude -p --output-format stream-json --verbose` printed for a
+# session, and prints its last result's text, or nothing.
+session_reply() {
+  python3 -I -c '
+import json, sys
+reply = None
+for line in sys.stdin:
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if isinstance(event, dict) and event.get("type") == "result":
+        reply = event.get("result")
+if isinstance(reply, str):
+    print(reply)
+'
+}
 
 # session_fence_problems [TOOL...] reads what `claude -p --output-format stream-json --verbose`
 # printed for a session in a VM, and prints each way the session got past its fences, one per
