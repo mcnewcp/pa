@@ -35,7 +35,7 @@ from collections.abc import Sequence
 from datetime import tzinfo
 from pathlib import PurePosixPath
 
-from pa_core.librarian.lookups import AskedQuestion, questions_to_send, waiting_questions
+from pa_core.librarian.lookups import AskedQuestion, questions_to_send, waiting_lines
 from pa_core.librarian.research_log import Lookup, Outcome, ResearchLogError
 from pa_core.librarian.wiki import LOOKUPS
 
@@ -125,11 +125,11 @@ _SENT = (
 
 
 def _waiting(asked: Sequence[AskedQuestion]) -> list[str]:
-    """The Waiting section's lines: each question waiting (`waiting_questions`, a re-check
+    """The Waiting section's lines: each question waiting (`waiting_lines`, a re-check
     of a fact included), with the day it was first asked and the pages that ask it, in the
     order the research step sends them, then those out of form. Each line starts with the
     host's own label, so no question starts its Markdown."""
-    waiting = waiting_questions(asked)
+    waiting = waiting_lines(asked)
     if not waiting:
         return ["No question is waiting."]
     sending = questions_to_send(waiting, len(waiting))

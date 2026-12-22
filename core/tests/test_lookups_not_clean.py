@@ -23,7 +23,7 @@ from pa_core.librarian.lookups import (
     recording,
     settled,
     waiting_count,
-    waiting_questions,
+    waiting_lines,
 )
 from pa_core.librarian.lookups import (
     questions_to_send as to_send,
@@ -86,8 +86,8 @@ def test_a_question_marked_no_answer_waits_neither_in_the_status_nor_for_the_cap
     marked = asked(no_answer=ASKED + timedelta(days=1))
     lines = [marked, asked(POOL, POOL_PAGE)]
 
-    assert waiting_questions(lines) == [asked(POOL, POOL_PAGE)]
-    assert waiting_count(lines) == len(waiting_questions(lines)) == 1
+    assert waiting_lines(lines) == [asked(POOL, POOL_PAGE)]
+    assert waiting_count(lines) == len(waiting_lines(lines)) == 1
 
 
 def test_an_answer_the_log_retrieved_within_the_window_is_used_without_sending():

@@ -94,7 +94,7 @@ from pa_core.librarian.lookups import (
     QuestionCaps,
     asked_questions,
     cap_problems,
-    waiting_questions,
+    waiting_lines,
 )
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
@@ -561,7 +561,7 @@ def _consolidate(
             {page.slug: page.path for page in pages(tree)},
             runner.paths,
             retired=read_retired(tree),
-            waiting=len(waiting_questions(asked)),
+            waiting=len(waiting_lines(asked)),
             question_caps=question_caps,
         )
         + "\n"

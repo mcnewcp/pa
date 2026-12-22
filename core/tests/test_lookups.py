@@ -22,6 +22,8 @@ from pa_core.librarian.lookups import (
     new_questions,
     question_problems,
     questions_to_send,
+    waiting_count,
+    waiting_lines,
 )
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.wiki import NO_ANSWER_FORMAT, Question, parse_question
@@ -529,3 +531,14 @@ def test_a_run_that_asks_nothing_new_passes_whatever_is_waiting():
     found = [line("topics/a.md", n, f"Is pool {n} open in winter?", 1) for n in range(1, 6)]
 
     assert cap_problems(found, found[1:], QuestionCaps(new=5, waiting=3)) == []
+
+
+def test_a_question_asked_on_two_pages_takes_two_of_the_room_and_waits_as_one_question():
+    """The caps count lines (`QuestionCaps`); the status counts questions (`waiting_count`)."""
+    both = [line("topics/kim-wedding.md", 20, LODGE, 9), line("orgs/lodge.md", 15, LODGE, 9)]
+
+    [(where, problem)] = cap_problems([], both, QuestionCaps(new=1, waiting=15))
+
+    assert where.path == "orgs/lodge.md"
+    assert problem.startswith("this run asks 2 new questions, more than the 1 a run may ask")
+    assert len(waiting_lines(both)) == 2 and waiting_count(both) == 1

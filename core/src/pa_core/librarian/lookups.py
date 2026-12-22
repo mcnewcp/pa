@@ -224,15 +224,20 @@ def _as_word(match: re.Match[str]) -> str:
 @dataclass(frozen=True)
 class QuestionCaps:
     """How much the librarian may ask the web, so that a first night doesn't put a question on
-    every page and the wiki never holds more waiting questions than the owner can review."""
+    every page and the wiki never holds more waiting questions than the owner can review.
+
+    Both count question lines (`waiting_lines`), not the questions they ask: a question asked
+    on two pages is two lines, and takes two of each cap, though the status counts it once
+    (`waiting_count`) and the research step sends it once."""
 
     new: int = 5
-    """The most questions one run may ask."""
+    """The most question lines one run may write."""
     waiting: int = 15
-    """The most questions that may wait in the wiki at once: a run asks none past it."""
+    """The most question lines that may wait in the wiki at once: a run asks none past it."""
 
     def room(self, waiting_now: int) -> int:
-        """How many questions a run may ask when `waiting_now` are waiting already."""
+        """How many question lines a run may write when `waiting_now` lines are waiting
+        already."""
         return max(0, min(self.new, self.waiting - waiting_now))
 
 
@@ -256,7 +261,7 @@ class AskedQuestion:
 
 def asked_questions(tree: Path) -> list[AskedQuestion]:
     """Every well-formed question line in the wiki at `tree`, by page and then by line: those
-    waiting to be sent, and those marked `no answer` (`waiting_questions` tells them apart). A
+    waiting to be sent, and those marked `no answer` (`waiting_lines` tells them apart). A
     malformed one is lint's error, and counts once it is put right."""
     asked: list[AskedQuestion] = []
     for page in pages(tree):
@@ -269,9 +274,11 @@ def asked_questions(tree: Path) -> list[AskedQuestion]:
     return asked
 
 
-def waiting_questions(asked: Sequence[AskedQuestion]) -> list[AskedQuestion]:
-    """The questions of `asked` waiting to be sent: all but those marked `no answer`, which
-    aren't sent again as they stand. The cap on waiting questions counts these."""
+def waiting_lines(asked: Sequence[AskedQuestion]) -> list[AskedQuestion]:
+    """The question lines of `asked` waiting to be sent: all but those marked `no answer`,
+    which aren't sent again as they stand. The caps count these lines, so a question asked on
+    two pages takes two of the room (`QuestionCaps`); the status counts the questions they ask
+    (`waiting_count`)."""
     return [line for line in asked if line.question.no_answer is None]
 
 
@@ -330,11 +337,11 @@ def cap_problems(
     passes whatever is waiting: rewording and removing are always allowed, so a cap lowered
     below what is waiting fails no run that adds nothing.
 
-    Only questions waiting to be sent count (`waiting_questions`), on both sides: a line marked
+    Only questions waiting to be sent count (`waiting_lines`), on both sides: a line marked
     `no answer` waits for nothing, so it takes no room, and asking its question anew, in other
     words, is a new question.
     """
-    as_found, left = waiting_questions(as_found), waiting_questions(left)
+    as_found, left = waiting_lines(as_found), waiting_lines(left)
     asked = new_questions(as_found, left)
     room = caps.room(len(as_found))
     if len(asked) <= room:

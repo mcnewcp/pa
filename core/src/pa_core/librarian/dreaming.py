@@ -122,7 +122,7 @@ from pa_core.librarian.lookups import (
     QuestionCaps,
     asked_questions,
     cap_problems,
-    waiting_questions,
+    waiting_lines,
 )
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
@@ -636,7 +636,7 @@ def _dream(
         dreaming_prompt(
             offered,
             runner.paths,
-            room=question_room(len(waiting_questions(asked)), question_caps),
+            room=question_room(len(waiting_lines(asked)), question_caps),
         )
         + "\n"
         + proposals_prompt(as_found, caps, runner.paths)
