@@ -17,6 +17,9 @@ from pa_core.librarian.lint import LintReport, Thresholds, lint
 from pa_core.librarian.lookups import (
     QUESTION_LIMIT,
     AskedQuestion,
+    QuestionCaps,
+    cap_problems,
+    new_questions,
     question_problems,
     questions_to_send,
 )
@@ -439,3 +442,90 @@ def test_a_question_asked_on_two_pages_is_sent_once_as_asked_by_its_earliest_lin
     assert sending.waiting == (pool,)
     assert sending.refused == (outside,)
     assert questions_to_send([asked("topics/a.md", 1, pool, 1)], 0).waiting == (pool,)
+
+
+# What a session asked, and the room it had (#218): through `new_questions` and `cap_problems`,
+# from the wiki's question lines as a session found them to those it left.
+
+LODGE = "Does North Shore Lodge in Duluth have guest parking?"
+POOL = "Is the Elm Street pool open in winter?"
+
+
+def line(
+    path: str, number: int, question: str, day: int, *, no_answer: int | None = None
+) -> AskedQuestion:
+    marked = None if no_answer is None else date(2027, 3, no_answer)
+    return AskedQuestion(path, number, Question(question, date(2027, 3, day), ("e1",), marked))
+
+
+def asked(found: list[AskedQuestion], left: list[AskedQuestion]) -> list[tuple[str, str]]:
+    """The new questions, by page and question."""
+    return [(new.path, new.question.question) for new in new_questions(found, left)]
+
+
+def test_a_question_reworded_where_it_stands_keeping_its_date_is_the_same_question():
+    found = [line("topics/kim-wedding.md", 20, LODGE, 9)]
+    left = [line("topics/kim-wedding.md", 20, "Is there guest parking at North Shore Lodge?", 9)]
+
+    assert asked(found, left) == []
+
+
+def test_a_question_line_carried_unchanged_to_another_page_is_the_same_question():
+    found = [line("people/dana.md", 14, LODGE, 9)]
+    left = [line("people/dana-whitfield.md", 22, LODGE, 9)]
+
+    assert asked(found, left) == []
+
+
+@pytest.mark.parametrize(
+    "left",
+    [
+        line("topics/kim-wedding.md", 20, LODGE, 12),
+        line("orgs/north-shore-lodge.md", 15, "Is there parking at North Shore Lodge?", 9),
+        line("topics/kim-wedding.md", 21, POOL, 12),
+    ],
+    ids=["given another asked date", "reworded on another page", "another question"],
+)
+def test_any_other_question_line_is_a_new_question(left: AskedQuestion):
+    found = [line("topics/kim-wedding.md", 20, LODGE, 9)]
+
+    assert asked(found, [left]) == [(left.path, left.question.question)]
+
+
+def test_a_question_marked_no_answer_asked_again_in_other_words_is_new_and_takes_the_room():
+    found = [line("topics/kim-wedding.md", 20, LODGE, 9, no_answer=12)]
+    left = [line("topics/kim-wedding.md", 20, "Is there parking at North Shore Lodge?", 9)]
+
+    [(where, problem)] = cap_problems(found, left, QuestionCaps(new=0, waiting=15))
+
+    assert (where.path, where.line) == ("topics/kim-wedding.md", 20)
+    assert problem.startswith("this run asks 1 new questions, more than the 0 a run may ask")
+
+
+def test_asking_within_the_room_passes_and_past_it_names_the_cap_and_every_new_question():
+    found = [line("topics/a.md", n, f"Is pool {n} open in winter?", 1) for n in range(1, 4)]
+    two = [line("topics/b.md", n, f"Is lake {n} open in winter?", 9) for n in (1, 2)]
+    caps = QuestionCaps(new=5, waiting=5)
+
+    assert cap_problems(found, [*found, *two], caps) == []
+    [(where, problem)] = cap_problems(found, [*found, *two, line("topics/b.md", 3, POOL, 9)], caps)
+    # Reported at the first new question past the room.
+    assert (where.path, where.line) == ("topics/b.md", 3)
+    assert problem.startswith("6 questions would be waiting, more than the 5 that may wait")
+    assert "topics/b.md:1, topics/b.md:2, topics/b.md:3" in problem
+
+
+def test_removing_a_question_makes_no_room_in_the_same_run():
+    found = [line("topics/a.md", n, f"Is pool {n} open in winter?", 1) for n in range(1, 6)]
+    left = [*found[1:], line("topics/b.md", 1, POOL, 9)]
+
+    [(where, problem)] = cap_problems(found, left, QuestionCaps(new=5, waiting=5))
+
+    assert where.path == "topics/b.md"
+    assert "a question removed makes no room until the next run" in problem
+
+
+def test_a_run_that_asks_nothing_new_passes_whatever_is_waiting():
+    found = [line("topics/a.md", n, f"Is pool {n} open in winter?", 1) for n in range(1, 6)]
+
+    assert cap_problems(found, found[1:], QuestionCaps(new=5, waiting=3)) == []
