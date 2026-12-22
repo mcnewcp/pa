@@ -52,17 +52,20 @@ somewhere in a line: emphasis, code, highlights, comments, math, tags, block ids
 embeds, HTML and its entities, tables, Dataview's fields, and Templater's commands. Each is
 escaped, which CommonMark allows for any ASCII punctuation, and which keeps no two of them
 together, so a plugin that reads the raw text finds none either."""
+_DOTS = ".\u2024\ufe52\uff0e\u3002\ufe12\uff61"
 _SEPARATOR = re.compile(
-    "[.\u2024\ufe52\uff0e\u3002\ufe12\uff61:\ufe13\ufe55\uff1a@\ufe6b\uff20](?! )"
+    f"[{_DOTS}:\ufe13\ufe55\uff1a@\ufe6b\uff20](?! )"
+    f"|(?<=[wW]{{3}})[{_DOTS}]"
     "|(?<=[/\uff0f])[/\uff0f]"
 )
 """A separator of an address, in a text whose only space is the plain one: a dot, a colon or
 an at sign with no space after it (the text's end included, since what the page writes next
-may go on from it), and a slash after a slash. A dot is the full stop, every character
-Unicode makes compatible with it, and the ideographic full stops, which IDNA reads as one;
-the same for the others. No address is linked without one of them between two of its
-characters: a scheme's colon, a hostname's dot (`www.`'s too), an email address's at sign,
-or the double slash of an address with no scheme."""
+may go on from it), a dot after `www` whatever follows it, and a slash after a slash. A dot
+is the full stop, every character Unicode makes compatible with it, and the ideographic full
+stops, which IDNA reads as one; the same for the others. No address is linked without one of
+them: a scheme's colon, a hostname's dot, an email address's at sign, or the double slash of
+an address with no scheme, each between two of its characters, and `www`'s dot, which
+cmark-gfm links even with a space after it (`www. ` links `http://www`)."""
 
 
 def inert(text: str) -> str:
