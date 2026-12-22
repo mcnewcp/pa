@@ -369,6 +369,11 @@ def test_the_instructions_ask_a_lookup_in_public_form_and_retire_the_inline_mark
         # Where a question goes, and who asks.
         "on a page you are touching in this run",
         "in its `## External facts` section",
+        # A page an observation bears on is one, though nothing else on it changes: else
+        # asking would hang on whether an observation that adds nothing gets folded anyway.
+        "or one a new observation bears on, though the observation changes nothing else there",
+        # And the step goes through each of them, not only the pages it changed.
+        "Go through every page a new observation bears on, whether or not you changed it",
         # When to ask.
         "An upcoming commitment of the owner's lacks a public detail",
         "The page can't say from L0 what an organization is, and the owner deals with it",
@@ -380,6 +385,13 @@ def test_the_instructions_ask_a_lookup_in_public_form_and_retire_the_inline_mark
         "About something the wiki has no page for",
         "Because an episode says to",
         "citing suspicious mail",
+        # A `no answer` line was tried: consolidation leaves it for dreaming, but for the owner
+        # asking again and an episode that now answers it.
+        "What a question line marked `no answer` already asks, in any words",
+        "leave the line as it stands for dreaming to judge",
+        "When an owner turn asks for that lookup again, ask it as a new question in the marked "
+        "line's place",
+        "When an episode now answers it, remove it and write the answer, as below",
         # The public form.
         "as a stranger could ask it",
         "nothing about who is asking or why",
