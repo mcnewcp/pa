@@ -632,8 +632,15 @@ pause
 
 # ── L6 ────────────────────────────────────────────────────────────────────
 stage "The librarian's setup token"
-if [[ -f $PA_LIBRARIAN_TOKEN && $(stat -c %a "$PA_LIBRARIAN_TOKEN") == 600 ]]; then
+if private_file "$PA_LIBRARIAN_TOKEN"; then
   ok "the setup token is saved at $PA_LIBRARIAN_TOKEN"
+elif [[ -e $PA_LIBRARIAN_TOKEN || -L $PA_LIBRARIAN_TOKEN ]]; then
+  # A token file the stage didn't write is never written over or deleted: the research worker
+  # may share it. Nothing of it is printed.
+  bad "$PA_LIBRARIAN_TOKEN isn't a file only you can read. Tighten it:"
+  bad "  chmod 600 $PA_LIBRARIAN_TOKEN"
+  bad "or move it away to save a new one, then re-run setup-wizard.sh --librarian"
+  exit 1
 else
   say "The librarian runs on your subscription with a setup token, which can only make model"
   say "requests. It stays on the devbox, mode 0600, and reaches each session through stdin."
@@ -644,9 +651,28 @@ else
   token=""
   while IFS= read -rs line && [[ -n $line ]]; do token+=$line; done
   token=$(tr -d '[:space:]' <<<"$token")
-  [[ $token == sk-ant-oat01-* ]] || { printf '  %s✗ that isn'"'"'t a setup token%s\n' "$RED" "$RESET"; exit 1; }
+  if ! why=$(token_problem "$token"); then
+    bad "$why"
+    exit 1
+  fi
+  # Written to a file of its own, made private beside its place, then linked into the place: a
+  # link, unlike a move, never takes the place of a file that came to be there meanwhile.
+  # However the step ends, Ctrl-C too, nothing else of it is left.
+  trap end_token_step EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   mkdir -p "$(dirname "$PA_LIBRARIAN_TOKEN")"
-  (umask 077 && printf '%s\n' "$token" >"$PA_LIBRARIAN_TOKEN")
+  TRIAL_TOKEN=$(mktemp "$(dirname "$PA_LIBRARIAN_TOKEN")/.librarian-token.XXXXXX")
+  printf '%s\n' "$token" >"$TRIAL_TOKEN"
+  unset token
+  if ! ln -- "$TRIAL_TOKEN" "$PA_LIBRARIAN_TOKEN" 2>/dev/null; then
+    bad "$PA_LIBRARIAN_TOKEN came to be there while the token was saved: it is left as it is,"
+    bad "and the token wasn't kept. Re-run setup-wizard.sh --librarian"
+    exit 1
+  fi
+  end_token_step
+  trap - EXIT INT TERM HUP
   ok "saved at $PA_LIBRARIAN_TOKEN, mode 0600"
 fi
 pause
@@ -724,8 +750,8 @@ end_research_trial() {
   TRIAL_STARTED="" TRIAL_WORK=""
 }
 
-# end_token_step ends the token step however it ends, Ctrl-C too: the trial, and the file of the
-# token on trial (which, kept, is linked into its place by then).
+# end_token_step ends a token step however it ends, Ctrl-C too: the trial, if one is under way,
+# and the file of the token on trial (which, kept, is linked into its place by then).
 end_token_step() {
   end_research_trial
   [[ -z $TRIAL_TOKEN ]] || rm -f "$TRIAL_TOKEN"
@@ -814,8 +840,8 @@ elif [[ -e $PA_RESEARCH_TOKEN || -L $PA_RESEARCH_TOKEN ]]; then
   # the worker shares, is the nightly job's too. Nothing of it is printed.
   if [[ $PA_RESEARCH_TOKEN == "$PA_LIBRARIAN_TOKEN" ]]; then
     bad "the worker shares the librarian's setup token, at $PA_RESEARCH_TOKEN, and it isn't a file"
-    bad "only you can read: tighten it (chmod 600 $PA_RESEARCH_TOKEN), or save the librarian's"
-    bad "token again (setup-wizard.sh --librarian), then re-run setup-wizard.sh --research"
+    bad "only you can read: tighten it (chmod 600 $PA_RESEARCH_TOKEN), or move it away and save"
+    bad "the librarian's token again (setup-wizard.sh --librarian), then re-run setup-wizard.sh --research"
   else
     bad "$PA_RESEARCH_TOKEN isn't a file only you can read: tighten it (chmod 600"
     bad "$PA_RESEARCH_TOKEN), or move it away to save a new one, then re-run setup-wizard.sh --research"
