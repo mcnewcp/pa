@@ -1204,10 +1204,9 @@ def test_a_research_step_whose_commit_fails_names_the_error_and_not_what_git_sai
 
 
 def _moment_of(at: datetime) -> str:
-    """`at` as `pa status` shows a time: in the owner's time zone, to the minute."""
-    from pa_home.cli import _moment
-
-    return _moment(at, CHICAGO)
+    """`at` as `pa status` shows a time: in the owner's time zone, to the minute, with the
+    zone's abbreviation (`2026-12-21 03:10 CST`)."""
+    return at.astimezone(CHICAGO).strftime("%Y-%m-%d %H:%M %Z")
 
 
 def test_a_research_step_without_its_configuration_is_recorded_and_the_backup_still_runs(
