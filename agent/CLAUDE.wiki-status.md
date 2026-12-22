@@ -72,7 +72,8 @@ ask it: how many it `sent`, how many were `answered`, how many got no answer (`n
 how many `failed` and are sent again the next night, how many it left `waiting` past the cap,
 how many it `refused` as out of form, and how many the research log settled with no new
 search (`from_log`). Beside them are how many fact lines it recorded (`facts`), how many
-worker sessions it ran (`sessions`) and what they cost (`cost_usd`, in US dollars). `research.last_failure`, if there is one, says when a step last failed and why.
+worker sessions it ran (`sessions`) and what they cost (`cost_usd`, in US dollars).
+`research.last_failure`, if there is one, says when a step last failed and why.
 `wiki.questions_waiting` is how many questions wait on the wiki's pages.
 
 When the owner asks whether lookups are working, or how the last one went, report it from
