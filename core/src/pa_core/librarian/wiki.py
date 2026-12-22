@@ -192,9 +192,9 @@ underscore, a digit, or a letter past ASCII is one too, as `snake_case.py` and `
 A proposal's text holds none (lint), and neither does a lookup's question (`lookups.py`): one
 check for both, so neither can let through what the other refuses."""
 NEEDS_LOOKUP = re.compile(r"\[needs lookup\b", re.IGNORECASE)
-"""A lookup's marker, `[needs lookup: …]`, well-formed or not. It stands only at the start of a
-question line, in a page's External facts section: the inline marker, written where outside
-information was missing, is retired."""
+"""A question line's token, `[needs lookup: …]`, well-formed or not. It stands only at the
+start of a question line, in a page's External facts section: the inline form, written where
+outside information was missing, is retired."""
 
 _OBSERVATION = re.compile(
     rf"- (?P<text>\S.*?) (?P<citations>{CITATION.pattern}(?: {CITATION.pattern})*)"

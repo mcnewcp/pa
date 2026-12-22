@@ -20,9 +20,9 @@ An error fails the run. The rules so far:
   `retired`, `own-tasks`), which a link by that name goes to, or for a page the host
   generates in the wiki view and the wiki never holds: the action items page
   (`action-items`) and the lookups page (`lookups`).
-- **Lookups.** A lookup's marker, `[needs lookup: …]`, stands only at the start of a question
-  line in a page's External facts section. Anywhere else it is an error, in a day log too, so
-  observation can't ask: the inline marker is retired.
+- **Lookups.** A question line's token, `[needs lookup: …]`, stands only at the start of a
+  question line in a page's External facts section. Anywhere else it is an error, in a day log
+  too, so observation can't ask: the inline form is retired.
 - **External facts.** A lookup's citation, `[web:…]`, stands only at the end of a fact line in
   a page's External facts section: anywhere else, a day log included, it is an error, so web
   text never reaches the rest of the wiki. Each fact line is the research log's exactly

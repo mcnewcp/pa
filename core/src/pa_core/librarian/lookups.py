@@ -436,9 +436,9 @@ _MARKUP = (
     ),
 )
 """What Markdown or Obsidian gives meaning to, which plain words don't need, so that web text
-can't forge a citation, a link, a tag, a marker, or markup on a page: each kind with what an
-answer is told it holds. Round brackets are plain words, as in a question. A dollar sign before
-a digit is a price: no math opens or closes there."""
+can't forge a citation, a link, a tag, a question line's token, or markup on a page: each kind
+with what an answer is told it holds. Round brackets are plain words, as in a question. A dollar
+sign before a digit is a price: no math opens or closes there."""
 
 
 def answer_problems(answer: Answer) -> list[str]:
