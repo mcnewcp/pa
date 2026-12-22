@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 
+from pa_core.librarian.lookups import ANSWER_SCHEMA
+
 DEPLOY = Path(__file__).resolve().parents[1]
 LIB = DEPLOY / "lib.sh"
 CHECK = DEPLOY / "check-research.sh"
@@ -115,10 +117,11 @@ os.execv(os.environ["GENERIC_INCUS"], [os.environ["GENERIC_INCUS"], *argv])
 
 UV = """\
 #!/bin/bash
-# uv run ... pa research-project render DIR, or uv run ... python -c CODE.
+# uv run ... pa research-project render DIR, or uv run --quiet --project DIR python -c CODE,
+# which runs in this checkout's Python, as it is.
 case "$*" in
   *research-project\\ render*) mkdir -p "${@: -1}" && cp "$WORKER_PROJECT"/* "${@: -1}" ;;
-  *ANSWER_SCHEMA*) echo '{"type": "object"}' ;;
+  *" python -c "*) exec "$PYTHON" "${@:6}" ;;
   *) exit 2 ;;
 esac
 """
@@ -145,6 +148,7 @@ class Check:
             "GENERIC_INCUS": str(generic),
             "EXTRA_DEVICES": str(stand_ins.root / "extra.json"),
             "WORKER_PROJECT": str(WORKER_PROJECT),
+            "PYTHON": sys.executable,
         }
         token = stand_ins.home / ".config" / "pa" / "librarian.token"
         token.parent.mkdir(parents=True)
@@ -269,7 +273,42 @@ def test_the_sessions_go_through_the_sandbox_with_the_token_on_stdin(check: Chec
     assert not [c for c in check.stand_ins.calls if TOKEN in c.line]
     [step] = [c for c in sessions if "--json-schema" in c.argv]
     assert "--no-session-persistence" in step.argv
-    assert step.argv[step.argv.index("--json-schema") + 1] == '{"type": "object"}'
+    assert step.argv[step.argv.index("--json-schema") + 1] == json.dumps(ANSWER_SCHEMA)
+
+
+def flag(argv: list[str], name: str) -> str | None:
+    """The value of the last `name` in `argv`, as Claude Code reads it; None without one."""
+    values = [argv[i + 1] for i, word in enumerate(argv[:-1]) if word == name]
+    return values[-1] if values else None
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        ({}, ("claude-haiku-5-5", None, "8")),
+        (
+            {"PA_RESEARCH_MODEL": "claude-sonnet-5-5", "PA_RESEARCH_EFFORT": "low",
+             "PA_RESEARCH_MAX_TURNS": "6"},
+            ("claude-sonnet-5-5", "low", "6"),
+        ),
+    ],
+    ids=["the defaults", "configured"],
+)  # fmt: skip
+def test_the_session_with_the_steps_flags_has_every_flag_the_step_gives_its_sessions(
+    check: Check, environment: dict[str, str], expected: tuple[str, str | None, str]
+):
+    """Its model, effort and turns too, read as the step reads them, so the check can't drift
+    from the step."""
+    check.env.update(environment)
+
+    check.run()
+
+    [step] = [c for c in check.stand_ins.of("incus") if "--json-schema" in c.argv]
+    assert (
+        flag(step.argv, "--model"),
+        flag(step.argv, "--effort"),
+        flag(step.argv, "--max-turns"),
+    ) == expected
 
 
 def test_each_failure_is_recorded_and_the_check_carries_on(check: Check):

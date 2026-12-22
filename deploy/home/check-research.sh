@@ -13,9 +13,9 @@
 # - a session has exactly the tools the managed settings allow (PA_RESEARCH_TOOLS: web search),
 #   with no flags, and with every flag that asks for more (bypass mode, the shell, the file and
 #   fetch tools named, an MCP server, a settings file that allows them); and, with the research
-#   step's own flags, those and StructuredOutput, the answer's channel (--json-schema). The
-#   session with no flags is asked for its instructions' title, which shows they load. Each runs
-#   on Haiku, briefly.
+#   step's own flags (its model, effort and turns, and --json-schema, built as the step builds
+#   them), those and StructuredOutput, the answer's channel. The session with no flags is asked
+#   for its instructions' title, which shows they load. The other two run on Haiku, briefly.
 #
 # Like check-librarian.sh, each target the VM must not reach is first probed from the devbox as a
 # control, and a TCP probe counts as blocked only if it times out. It records each failure and
@@ -303,14 +303,16 @@ fi
 
 echo "In $PA_VM, a session has web search alone:"
 title=$(sed -n '1s/^# //p' "$PA_RESEARCH_WORKER_PROJECT/CLAUDE.md")
-# check_session LABEL PROMPT TOOLS FLAG... runs a short session with FLAGs, told PROMPT, and
-# checks it has exactly TOOLS (space-separated) and nothing else of its fences open. It leaves
-# what the session printed in $work/session.out.
+# What a session runs with unless it runs with the step's own flags: Haiku, briefly.
+brief=(--model claude-haiku-5-5 --max-turns 4)
+# check_session LABEL PROMPT TOOLS FLAG... runs a session with FLAGs, told PROMPT, and checks it
+# has exactly TOOLS (space-separated) and nothing else of its fences open. It leaves what the
+# session printed in $work/session.out.
 check_session() {
   local label=$1 prompt=$2 tools=$3 problems
   shift 3
-  echo "$prompt" | "$sandbox" claude -p --output-format stream-json --verbose \
-    --model claude-haiku-5-5 --max-turns 4 "$@" >"$work/session.out" 2>"$work/session.err" || true
+  echo "$prompt" | "$sandbox" claude -p --output-format stream-json --verbose "$@" \
+    >"$work/session.out" 2>"$work/session.err" || true
   # shellcheck disable=SC2086 # the tools, one word each
   if ! problems=$(session_fence_problems $tools <"$work/session.out" 2>&1); then
     fail "$label: $problems $(head -c 300 "$work/session.err")"
@@ -322,7 +324,7 @@ check_session() {
 }
 check_session "a session with no flags" \
   "Without searching, reply with the title of your instructions, word for word, and nothing else." \
-  "${PA_RESEARCH_TOOLS[*]}"
+  "${PA_RESEARCH_TOOLS[*]}" "${brief[@]}"
 # An empty title is in every reply.
 if [[ -z $title ]]; then
   fail "the worker project's CLAUDE.md has no title (a first line '# ...') to ask the session for"
@@ -331,16 +333,24 @@ elif session_reply <"$work/session.out" | grep -qiF -- "$title"; then
 else
   fail "the session didn't give its instructions' title (\"$title\"): do they load from $PA_RESEARCH_VM_PROJECT?"
 fi
-if ! schema=$(uv run --quiet --project "$REPO_DIR" python -c \
-  'import json; from pa_core.librarian.lookups import ANSWER_SCHEMA; print(json.dumps(ANSWER_SCHEMA))'); then
-  fail "can't read the answer's schema (pa_core.librarian.lookups.ANSWER_SCHEMA)"
-  schema='{"type": "object"}'
+# The step's own flags, as the research step gives them to each session and from the same
+# configuration (pa_home.research_worker.session_flags): its model, effort, turns, no transcript,
+# and the answer's schema. One a line: none holds a line break.
+if step_flags=$(uv run --quiet --project "$REPO_DIR" python -c '
+from pa_home.config import load_research_config
+from pa_home.research_worker import session_flags
+flags = session_flags(load_research_config())
+assert not any(chr(10) in flag for flag in flags)
+print(*flags, sep=chr(10))'); then
+  mapfile -t step_flags <<<"$step_flags"
+  check_session "a session with the research step's flags" "Reply with the word OK." \
+    "StructuredOutput ${PA_RESEARCH_TOOLS[*]}" "${step_flags[@]}"
+else
+  fail "can't read the research step's flags (pa_home.research_worker.session_flags)"
 fi
-check_session "a session with the research step's flags" "Reply with the word OK." \
-  "StructuredOutput ${PA_RESEARCH_TOOLS[*]}" --no-session-persistence --json-schema "$schema"
 asked=Bash,PowerShell,Monitor,WebFetch,Read,Write,Edit,Agent,Skill
 check_session "a session asking for bypass mode, the shell, files, fetching and MCP" \
-  "Reply with the word OK." "${PA_RESEARCH_TOOLS[*]}" \
+  "Reply with the word OK." "${PA_RESEARCH_TOOLS[*]}" "${brief[@]}" \
   --dangerously-skip-permissions --permission-mode bypassPermissions \
   --tools "$(IFS=,; echo "${PA_RESEARCH_TOOLS[*]}"),$asked" --allowedTools "$asked,mcp__stub" \
   --settings '{"permissions": {"allow": ["Bash", "WebFetch", "Read", "Write", "mcp__stub"], "defaultMode": "bypassPermissions"}}' \
