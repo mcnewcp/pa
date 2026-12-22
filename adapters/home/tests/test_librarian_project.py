@@ -398,7 +398,7 @@ def test_the_instructions_ask_within_the_room_the_prompt_gives():
 
     for rule in (
         # The room is the prompt's to give, and none means none.
-        "Consolidation's prompt says how many new questions you may ask in this run",
+        "Each run's prompt says how many new questions you may ask in it",
         "the wiki is near its cap of waiting questions",
         "When it says none, ask none",
         # What spends it, and what doesn't.

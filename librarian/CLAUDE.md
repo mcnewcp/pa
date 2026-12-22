@@ -295,21 +295,22 @@ the page needs, and keep its line where it stands and its `asked` date. Remove o
 now answers, and write the answer where it belongs on the page, cited like any line. When the
 section's last line goes, remove its heading too.
 
-Asking is bounded, so that the owner can review what waits. Consolidation's prompt says how
-many new questions you may ask in this run: the run's cap, or fewer when the wiki is near its
-cap of waiting questions. Ask at most that many, those the pages need most. When it says none,
-ask none, and change nothing else for it. A question reworded where it stands, that keeps its
-line's place and its `asked` date, is the same question, and so is a line a merge carries
-unchanged to the kept page: neither spends the room. A question given another `asked` date, or
-moved to another page, is new. Removing a question makes no room in the same run. Past the
-room, lint names the cap you went past and lists the new questions: drop or reword questions
-in the same run until you are within it.
+Asking is bounded, so that the owner can review what waits. Each run's prompt says how many
+new questions you may ask in it: the run's cap, or fewer when the wiki is near its cap of
+waiting questions. Ask at most that many, those the pages need most. When it says none, ask
+none, and change nothing else for it. A question reworded where it stands, that keeps its
+line's place and its `asked` date, is the same question, and so is a line carried unchanged to
+another page, as a merge carries one to the kept page: neither spends the room. A question
+given another `asked` date, or reworded on another page, is new. A question marked `no answer`
+isn't waiting and takes no room, so asking it again, in other words, is a new one. Removing a
+question makes no room in the same run. Past the room, lint names the cap you went past and
+lists the new questions: drop or reword questions in the same run until you are within it.
 
 When a lookup is answered, the host replaces its question's line with a fact line. You may
 remove a fact line: one an episode now contradicts or makes moot, or one the owner says is
 wrong (Corrections). Never write, reword, redate, or move one: lint holds every fact line
 to the research log, and the host fails a fact line that appears on a page that didn't hold
-it, but for a merge.
+it, but for a merge or the page's own move to another folder.
 
 ## Corrections
 
@@ -472,12 +473,10 @@ page its candidate doesn't name: a retirement's fold, and a `note-tasks` candida
 
 You may ask, ask again, or reword a lookup's question as consolidation's Lookups says, and
 only on a page of a candidate you settle, named in that candidate's applied outcome: the run
-is thrown away if a question line is new on any other page. A line a merge or a retirement's
-fold carries unchanged is no new question. Asking is bounded here too: the prompt says how
-many new questions you may ask in this run, and a question reworded in other words, or asked
-again under its fact, is a new one. Past the room, lint names the cap: drop questions in the
-same run until you are within it. A question marked `no answer` isn't waiting, and takes no
-room.
+is thrown away if a question line is new on any other page. Here too the prompt says how many
+new questions you may ask in this run, and the room is counted as Lookups says: a line a merge
+or a retirement's fold carries unchanged is no new question, and a question asked again under
+its fact is a new one.
 
 Dreaming is complete when every candidate has one outcome, every page you changed is named by
 an applied outcome, every proposal you added is named by a proposed outcome, and no day log
