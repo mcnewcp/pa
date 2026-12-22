@@ -14,11 +14,12 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
 job_environment
-# Its own sandboxes, backup repository and password file: a librarian or research worker command
-# or restic variables from the environment could run claude elsewhere, or point the backup
-# elsewhere.
-unset PA_LIBRARIAN_COMMAND PA_RESEARCH_COMMAND RESTIC_PASSWORD RESTIC_PASSWORD_COMMAND \
-  RESTIC_REPOSITORY_FILE
+# Its own sandboxes, token, backup repository and password file: a librarian or research worker
+# command, a worker's token (which lib.sh takes from the environment for the setup wizard's
+# trial), or restic variables from the environment could run claude elsewhere or on another
+# account, or point the backup elsewhere.
+unset PA_LIBRARIAN_COMMAND PA_RESEARCH_COMMAND PA_RESEARCH_TOKEN RESTIC_PASSWORD \
+  RESTIC_PASSWORD_COMMAND RESTIC_REPOSITORY_FILE
 export PA_LIBRARIAN_SANDBOX=$DEPLOY_DIR/librarian-sandbox.sh
 export PA_RESEARCH_SANDBOX=$DEPLOY_DIR/research-sandbox.sh
 # How often the job dreams, and how many questions its research step sends, are the

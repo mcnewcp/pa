@@ -570,11 +570,13 @@ def test_the_capture_job_collects_gmail_once_its_token_is_saved(
 def test_the_nightly_job_runs_with_its_own_sandbox_and_backup_repository(
     home: Path, instance: dict[str, str]
 ):
-    """Never a librarian or research worker command or restic variables from the environment,
-    which could run claude elsewhere or point the backup elsewhere."""
+    """Never a librarian or research worker command, a research worker's token, or restic
+    variables from the environment, which could run claude elsewhere or on another account,
+    or point the backup elsewhere."""
     elsewhere = {
         "PA_LIBRARIAN_COMMAND": "claude",
         "PA_RESEARCH_COMMAND": "claude",
+        "PA_RESEARCH_TOKEN": "/elsewhere/research.token",
         "RESTIC_PASSWORD": "hunter2",
         "RESTIC_REPOSITORY": "/elsewhere",
         "RESTIC_PASSWORD_COMMAND": "cat /elsewhere",
@@ -592,7 +594,9 @@ def test_the_nightly_job_runs_with_its_own_sandbox_and_backup_repository(
     assert env["PA_RESEARCH_SANDBOX"] == str(DEPLOY / "research-sandbox.sh")
     assert env["RESTIC_REPOSITORY"] == value("PA_BACKUP_REPOSITORY", home)
     assert env["RESTIC_PASSWORD_FILE"] == value("PA_BACKUP_PASSWORD_FILE", home)
-    for name in ("PA_LIBRARIAN_COMMAND", "PA_RESEARCH_COMMAND", "RESTIC_PASSWORD"):
+    for name in ("PA_LIBRARIAN_COMMAND", "PA_RESEARCH_COMMAND", "PA_RESEARCH_TOKEN"):
+        assert name not in env
+    for name in ("RESTIC_PASSWORD",):
         assert name not in env
     assert "RESTIC_PASSWORD_COMMAND" not in env
     assert "RESTIC_REPOSITORY_FILE" not in env
