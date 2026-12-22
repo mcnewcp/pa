@@ -76,6 +76,7 @@ file: both proposals files, the pages, the retired slugs, and the owner.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -275,8 +276,7 @@ def lint(
     proposal the session resolved stands until the host files it (`wiki.file_proposals`),
     before the run's last lint, which fails one as every other lint does.
     """
-    files: list[WikiFile] = []
-    errors = list(_layout(tree, files))
+    errors, files = _layout(tree)
     for file in files:
         for rule in _RULES:
             errors.extend(rule(file, l0))
@@ -306,11 +306,9 @@ def external_fact_findings(tree: Path, facts: ExternalFacts) -> tuple[Finding, .
     For a wiki whose other rules were held when it was written, perhaps by another version's
     lint, such as a cut's: what holds it to the research log it was written from.
     """
-    files: list[WikiFile] = []
-    for _ in _layout(tree, files):
-        pass
+    _, files = _layout(tree)
     found = pages(tree)
-    misplaced = [finding for file in files for finding in _misplaced_web_citations(file)]
+    misplaced = [finding for file in files for finding in _web_citations(file)]
     malformed = [
         finding
         for page in found
@@ -326,8 +324,14 @@ _NOT_IN_LAYOUT = (
 )
 
 
-def _layout(tree: Path, files: list[WikiFile]) -> Iterator[Finding]:
-    """Findings about anything outside the layout; the files inside it go into `files`."""
+def _layout(tree: Path) -> tuple[list[Finding], list[WikiFile]]:
+    """Findings about anything outside the layout, and the files inside it."""
+    files: list[WikiFile] = []
+    return list(_walk(tree, files)), files
+
+
+def _walk(tree: Path, files: list[WikiFile]) -> Iterator[Finding]:
+    """`_layout`'s findings, putting the files inside the layout into `files`."""
     for entry in sorted(tree.iterdir()):
         if entry.name in (INDEX, *ROOT_FILES) and entry.is_file() and not entry.is_symlink():
             yield from _read(entry, entry.name, files)
@@ -587,63 +591,50 @@ def _malformed_fact(path: str, number: int, line: str) -> Finding | None:
 
 
 def _markers(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
-    """A lookup's marker, `[needs lookup: …]`, stands only at the start of a question line, in
-    a page's External facts section, which `_pages` checks: anywhere else, a day log
+    """A lookup's question token, `[needs lookup: …]`, stands only at the start of a question
+    line, in a page's External facts section, which `_pages` checks: anywhere else, a day log
     included, it is an error. The index is the host's, and shows a page's summary as it is."""
-    if file.path == INDEX:
-        return
-    asking = _question_lines(file)
-    for number, line in enumerate(file.lines, start=1):
-        if number in asking or not NEEDS_LOOKUP.search(line):
-            continue
-        if file.is_day_log:
-            yield Finding(
-                file.path,
-                "a question in a day log: a day log holds only observations; a question goes "
-                f"on its page, in `## {EXTERNAL_FACTS}`, and only consolidation asks one",
-                number,
-            )
-        else:
-            yield Finding(
-                file.path,
-                "a `[needs lookup: …]` outside a question line: a question goes on a line of "
-                f"its own in its page's `## {EXTERNAL_FACTS}` section, last on the page, as "
-                f"`{QUESTION_FORMAT}`, and nowhere else",
-                number,
-            )
+    return _outside_external_facts(
+        file,
+        NEEDS_LOOKUP,
+        in_a_day_log="a question in a day log: a day log holds only observations; a question "
+        f"goes on its page, in `## {EXTERNAL_FACTS}`, and only consolidation asks one",
+        elsewhere="a `[needs lookup: …]` outside a question line: a question goes on a line of "
+        f"its own in its page's `## {EXTERNAL_FACTS}` section, last on the page, as "
+        f"`{QUESTION_FORMAT}`, and nowhere else",
+    )
 
 
-def _web_citations(file: WikiFile, l0: L0Metadata) -> Iterator[Finding]:
+def _web_citations(file: WikiFile, l0: L0Metadata | None = None) -> Iterator[Finding]:
     """A lookup's citation, `[web:…]`, stands only at the end of a fact line, in a page's
     External facts section, which `_pages` checks: anywhere else, a day log included, it is an
     error, so web text never reaches the rest of the wiki. The index is the host's, and shows
     a page's summary as it is."""
-    return _misplaced_web_citations(file)
+    return _outside_external_facts(
+        file,
+        WEB_CITATION,
+        in_a_day_log="a `[web:…]` in a day log: a day log holds only observations of episodes; "
+        f"what a lookup found stands on its page, in `## {EXTERNAL_FACTS}`, as the host wrote "
+        "it",
+        elsewhere="a `[web:…]` outside a fact line: what a lookup found stands only on the fact "
+        f"line the host wrote, in its page's `## {EXTERNAL_FACTS}` section, and never rests "
+        "anything else on the page; remove the citation",
+    )
 
 
-def _misplaced_web_citations(file: WikiFile) -> Iterator[Finding]:
+def _outside_external_facts(
+    file: WikiFile, pattern: re.Pattern[str], *, in_a_day_log: str, elsewhere: str
+) -> Iterator[Finding]:
+    """Each line of `file` outside a page's External facts section that holds `pattern`, as
+    the finding `in_a_day_log` says in a day log, and `elsewhere` says anywhere else. The
+    index is the host's, and isn't checked."""
     if file.path == INDEX:
         return
-    section = _question_lines(file)
+    inside = _external_fact_lines(file)
     for number, line in enumerate(file.lines, start=1):
-        if number in section or not WEB_CITATION.search(line):
+        if number in inside or not pattern.search(line):
             continue
-        if file.is_day_log:
-            yield Finding(
-                file.path,
-                "a `[web:…]` in a day log: a day log holds only observations of episodes; what "
-                f"a lookup found stands on its page, in `## {EXTERNAL_FACTS}`, as the host wrote "
-                "it",
-                number,
-            )
-        else:
-            yield Finding(
-                file.path,
-                "a `[web:…]` outside a fact line: what a lookup found stands only on the fact "
-                f"line the host wrote, in its page's `## {EXTERNAL_FACTS}` section, and never "
-                "rests anything else on the page; remove the citation",
-                number,
-            )
+        yield Finding(file.path, in_a_day_log if file.is_day_log else elsewhere, number)
 
 
 def _held_to_the_log(found: Iterable[Page], facts: ExternalFacts) -> Iterator[Finding]:
@@ -719,7 +710,7 @@ def _unanswered(found: Iterable[Page]) -> Iterator[Finding]:
             )
 
 
-def _question_lines(file: WikiFile) -> set[int]:
+def _external_fact_lines(file: WikiFile) -> set[int]:
     """The numbers of the lines in a page's External facts section: none for a file that
     isn't a page, or a page whose frontmatter can't be read."""
     if file.path.partition("/")[0] not in PAGE_TYPES:
