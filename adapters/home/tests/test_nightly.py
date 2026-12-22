@@ -1160,6 +1160,49 @@ def test_a_research_step_that_fails_is_recorded_with_a_reason_and_the_backup_sti
         assert value not in printed, value
 
 
+REFUSING_HOOK = """\
+#!/bin/sh
+# Refuses the research step's commit, naming a page as git's own errors do.
+if grep -q '^research step' "$1"; then
+  echo "error: topics/rowan-street-lawsuit.md is held by another process" >&2
+  exit 1
+fi
+"""
+"""A `commit-msg` hook that fails the recording's commit alone, saying a page's path."""
+
+
+def test_a_research_step_whose_commit_fails_names_the_error_and_not_what_git_said(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    capsys: pytest.CaptureFixture[str],
+):
+    hook = data_root / "wiki.git" / "hooks" / "commit-msg"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(REFUSING_HOOK)
+    hook.chmod(0o755)
+    script_research(tmp_path, answering(tmp_path))
+    capsys.readouterr()
+
+    assert main(["nightly"]) == 1
+
+    run = status(data_root).research.last_run
+    assert run is not None and not run.succeeded
+    assert run.reason == "unexpected WikiRepositoryError"
+    night_output = capsys.readouterr()
+
+    assert main(["status"]) == 0
+
+    shown = capsys.readouterr().out
+    assert "research: last run" in shown and "unexpected WikiRepositoryError" in shown
+    printed = (
+        night_output.out + night_output.err + shown + (data_root / "status/status.json").read_text()
+    )
+    for value in (*CONTENT, "rowan-street", "held by another process"):
+        assert value not in printed, value
+
+
 def _moment_of(at: datetime) -> str:
     """`at` as `pa status` shows a time: in the owner's time zone, to the minute."""
     from pa_home.cli import _moment
