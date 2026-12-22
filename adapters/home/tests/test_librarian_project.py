@@ -385,6 +385,13 @@ def test_the_instructions_ask_a_lookup_in_public_form_and_retire_the_inline_mark
         "About something the wiki has no page for",
         "Because an episode says to",
         "citing suspicious mail",
+        # A `no answer` line was tried: consolidation leaves it for dreaming, but for the owner
+        # asking again and an episode that now answers it.
+        "What a question line marked `no answer` already asks, in any words",
+        "leave the line as it stands for dreaming to judge",
+        "When an owner turn asks for that lookup again, ask it as a new question in the marked "
+        "line's place",
+        "When an episode now answers it, remove it and write the answer, as below",
         # The public form.
         "as a stranger could ask it",
         "nothing about who is asking or why",
