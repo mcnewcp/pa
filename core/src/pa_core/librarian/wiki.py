@@ -188,6 +188,9 @@ Nothing around an address hides it: no part looks for a word's edge, since an ap
 may count only ASCII as a word's characters (GFM links `www.` after `é` or `_`), or any letter.
 A hostname's labels are any word characters, so one in another script or against an
 underscore, a digit, or a letter past ASCII is one too, as `snake_case.py` and `naïve.js` are.
+A last part is taken by the two letters or more it starts with, whatever follows, so a name
+whose last part runs on into a digit or an underscore is refused too (`file.tar2`,
+`model.gpt4`), and so is `www.` inside a word (`awww.ok`).
 
 A proposal's text holds none (lint), and neither does a lookup's question (`lookups.py`): one
 check for both, so neither can let through what the other refuses."""
