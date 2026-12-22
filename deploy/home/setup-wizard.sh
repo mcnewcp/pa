@@ -717,7 +717,7 @@ TRIAL_TOKEN="" TRIAL_WORK="" TRIAL_STARTED=""
 # research step has the VM leaves it as it is. It deletes the trial's project. Safe to run again.
 end_research_trial() {
   if [[ -n $TRIAL_STARTED ]] ||
-    { [[ -n $TRIAL_WORK ]] && research_vm_shares "$TRIAL_WORK/project"; }; then
+    { [[ -n $TRIAL_WORK ]] && vm_shares "$PA_RESEARCH_VM" "$PA_RESEARCH_DEVICE" "$TRIAL_WORK/project"; }; then
     "$DEPLOY_DIR/research-sandbox.sh" stop </dev/null >/dev/null 2>&1 || true
   fi
   [[ -z $TRIAL_WORK ]] || rm -rf "$TRIAL_WORK"

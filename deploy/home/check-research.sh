@@ -116,7 +116,7 @@ markers=()
 # and the librarian's once the check started it.
 worker_started="" librarian_started=""
 # shellcheck disable=SC2329 # run by the trap
-ours() { [[ -n $worker_started ]] || { [[ -n ${project:-} ]] && research_vm_shares "$project"; }; }
+ours() { [[ -n $worker_started ]] || { [[ -n ${project:-} ]] && vm_shares "$PA_VM" "$PA_RESEARCH_DEVICE" "$project"; }; }
 # shellcheck disable=SC2329 # run by the trap
 cleanup() {
   if ours; then "$sandbox" stop || true; fi

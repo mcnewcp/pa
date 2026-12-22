@@ -1106,13 +1106,13 @@ sys.exit(0 if spec(json.load(sys.stdin)) != spec(json.load(open(sys.argv[1]))) e
 # vm_running: the selected VM is running.
 vm_running() { [[ $(incus list "^$PA_VM\$" -c s -f csv 2>/dev/null) == RUNNING ]]; }
 
-# research_vm_shares PROJECT: the research worker's VM is shared the directory PROJECT as its
-# project. A start of research-sandbox.sh that failed or was cut short once it shared PROJECT
-# left the VM half up, and its caller's to stop; one refused since a step had the VM shares the
-# step's project, or nothing.
-research_vm_shares() {
-  [[ -d $1 && $(incus config device get "$PA_RESEARCH_VM" "$PA_RESEARCH_DEVICE" source \
-    </dev/null 2>/dev/null) == "$(realpath -- "$1")" ]]
+# vm_shares VM DEVICE PROJECT: VM's device DEVICE shares the directory PROJECT. A sandbox's start
+# that failed or was cut short once it shared a caller's own project left the VM half up, and the
+# caller's to stop; a start refused since a run or a step has the VM shares that one's, or
+# nothing.
+vm_shares() {
+  [[ -d $3 && $(incus config device get "$1" "$2" source </dev/null 2>/dev/null) == \
+    "$(realpath -- "$3")" ]]
 }
 
 # snapshot_vm PREFIX takes a snapshot of the selected VM named PREFIX-<UTC time>.
