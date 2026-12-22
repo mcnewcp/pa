@@ -349,7 +349,7 @@ Its fences:
 - **Auth** is a setup token (`claude setup-token`) at `~/.config/pa/librarian.token` on the devbox, mode 0600. It can only make model requests.
 - **Mounts**: L0 and the project read-only, enforced on the devbox, and the wiki writable. Nothing else is shared, the wiki's git directory never. The project is the sessions' working directory, and no writable directory is it or above it.
 
-`check-librarian.sh` starts the VM as a run does and checks every fence from inside it. That includes two short sessions on Haiku, one with no flags and one with every flag that tries to reopen a tool (bypass mode, the shell and web tools named, an MCP server). Each must have exactly the five file tools. The wizard runs it.
+`check-librarian.sh` starts the VM as a run does and checks every fence from inside it. That includes two short sessions on Haiku, one with no flags and one with every flag that tries to reopen a tool (bypass mode, the shell and web tools named, an MCP server). Each must have exactly the five file tools. A ping probe fails if the VM has no `ping`. The wizard runs it. It refuses to start while the nightly job runs, and stops the VM only if it started it: a VM running already is a librarian run's, and the check fails, since the sandbox won't start it, and leaves it as it is. It doesn't test that this VM and the research worker's can't reach each other: `check-research.sh` does ([Its check](#its-check)), and runs alone too.
 
 The research worker's VM is built by this recipe ([The research worker's VM](#the-research-workers-vm)), behind this VM's bridge and ACL.
 
@@ -484,10 +484,10 @@ Its fences:
 
 `setup-wizard.sh --research`, once the librarian's VM is set up (a plain run of the wizard runs it after the librarian's stages). It is one stage, and each step checks its result and is skipped when it is done:
 
-1. The librarian's bridge and the firewall must be there; the stage stops if not.
+1. The nightly job mustn't be running, and the librarian's bridge and the firewall must be there; the stage stops if not.
 2. The VM: `create-vm.sh --vm research`, unless `pa-research` exists.
 3. Claude Code: `update.sh --vm research`, unless the VM already runs the pin with the repo's managed settings. The stage starts the VM to look, and stops it again.
-4. The setup token: nothing to do while `PA_RESEARCH_TOKEN` is saved, mode 0600, as the librarian's is. Otherwise it asks for one (`claude setup-token`), refuses a paste with any character a setup token can't hold (only letters, digits, `-` and `_` after `sk-ant-oat01-`), saves it, and tries it at once in a one-turn session in the VM, on Haiku. A token that session can't run on is deleted again, so a bad one fails here and not on the first night.
+4. The setup token: nothing to do while `PA_RESEARCH_TOKEN` is saved, mode 0600, as the librarian's is. A token file there at any other mode stops the stage, which never writes over or deletes a token file it finds: the worker shares the librarian's, and the nightly job runs on it. The stage names the file and the fix, `chmod 600` on it or the librarian's token stage again (`setup-wizard.sh --librarian`), and prints nothing of what the file holds. With no file there, it asks for one (`claude setup-token`) and refuses a paste with any character a setup token can't hold (only letters, digits, `-` and `_` after `sk-ant-oat01-`). It writes the token to a new file, private from the start, beside its place, and tries it at once in a one-turn session in the VM, on Haiku. Only a token that session runs on takes its place, and never over a file that has come to be there meanwhile. Any other ending, Ctrl-C included, deletes that new file and nothing else, so a bad token fails here and not on the first night. The token is never in a command's arguments or in what the stage prints.
 5. The check, `check-research.sh`. A failed check stops the stage.
 
 ### Its check
@@ -500,7 +500,9 @@ Its fences:
 - Claude Code is the pin, with the repo's managed settings, both root's, and the settings allow exactly `PA_RESEARCH_TOOLS` (`WebSearch`);
 - three short sessions on Haiku have exactly those tools: one with no flags, which is also asked for its instructions' title, to show they load; one with every flag that asks for more (bypass mode, the shell, the file and fetch tools, an MCP server, a settings file that allows them); and one with the research step's own flags, which has `StructuredOutput` beside them, the answer's channel (`--json-schema`). Any tool a new release adds fails it.
 
-It passes when every line is `PASS` (or a `skip`, for a control target the devbox can't reach either) and it exits 0; the wizard then says `every fence holds`. The sessions cost a few cents at most. Run it clear of the nightly job, since it starts both VMs, and again after a pin bump or a change to the managed settings or the ACL.
+It passes when every line is `PASS` (or a `skip`, for a control target the devbox can't reach either) and it exits 0; the wizard then says `every fence holds`. A ping probe fails if the VM has no `ping`, and the search for the data root's marker must find a control (the project's `CLAUDE.md`), so neither passes by being unable to look. The sessions cost a few cents at most. Run it again after a pin bump or a change to the managed settings or the ACL. It runs alone too, and it is the one check that the two VMs can't reach each other: `check-librarian.sh` doesn't test it.
+
+It starts both VMs, so it refuses to start while the nightly job runs. A worker's VM running already is a research step's (a nightly one, or `research.sh run`): the check fails at once and leaves it as it is. It stops only what it started, however it ends, with an error part-way or Ctrl-C too: the worker's VM once its own start succeeded, or once a start of its own failed after sharing the check's project, and the librarian's VM only if the check started it.
 
 ### Questions, external facts and the lookups page
 
