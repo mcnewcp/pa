@@ -42,7 +42,7 @@ the commit leaves the outcome in the log, and the next night records it without 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -119,15 +119,19 @@ class ResearchOutcome:
     @property
     def counts(self) -> dict[str, int]:
         """How many of the lookups sent came to each outcome, every outcome named."""
-        counted = Counter(str(lookup.outcome) for lookup in self.lookups)
-        return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
+        return _by_outcome(lookup.outcome for lookup in self.lookups)
 
     @property
     def question_counts(self) -> dict[str, int]:
         """How many of the questions sent the night left at each outcome, every outcome
         named."""
-        counted = Counter(self.questions.values())
-        return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
+        return _by_outcome(self.questions.values())
+
+
+def _by_outcome(outcomes: Iterable[Outcome]) -> dict[str, int]:
+    """How many of `outcomes` are each outcome a sent lookup can come to, every one named."""
+    counted = Counter(outcomes)
+    return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
 
 
 def run_research(
