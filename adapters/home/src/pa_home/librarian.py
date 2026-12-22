@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
@@ -86,6 +85,7 @@ from pa_home.librarian_project import (
     render_librarian_project,
 )
 from pa_home.research_log import FilesystemResearchLog
+from pa_home.sandbox import sandbox_command
 
 
 class ReplayTargetError(PaError):
@@ -634,23 +634,10 @@ def _sandbox(
 
 
 def _sandbox_command(sandbox: Sequence[str], *args: str) -> str:
-    command = [*sandbox, *args]
-    try:
-        # Its progress goes to stderr, which is the owner's terminal; only its answer is read,
-        # and it reads nothing.
-        completed = subprocess.run(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=False
-        )
-    except OSError as error:
-        raise LibrarianSandboxError(
-            f"Could not run the librarian's sandbox {command[0]!r}: {error}"
-        ) from error
-    if completed.returncode != 0:
-        raise LibrarianSandboxError(
-            f"The librarian's sandbox failed to {args[0]} (exit {completed.returncode}): "
-            f"{' '.join(command)}"
-        )
-    return completed.stdout
+    # Only its answer is read.
+    return sandbox_command(
+        sandbox, *args, whose="the librarian's", error=LibrarianSandboxError, answers=True
+    )
 
 
 def _seen(printed: str) -> _Seen:

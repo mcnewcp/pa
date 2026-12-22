@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -70,6 +69,7 @@ from pa_home.claude_cli import (
 )
 from pa_home.config import ResearchConfig
 from pa_home.research_project import render_research_project
+from pa_home.sandbox import sandbox_command
 
 
 class ResearchSandboxError(PaError):
@@ -137,22 +137,7 @@ class WorkerSandbox:
 
 
 def _sandbox_command(sandbox: Sequence[str], *args: str) -> None:
-    command = [*sandbox, *args]
-    try:
-        # Its progress goes to stderr, which is the owner's terminal; it reads nothing, and
-        # nothing it prints is kept.
-        completed = subprocess.run(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False
-        )
-    except OSError as error:
-        raise ResearchSandboxError(
-            f"Could not run the research worker's sandbox {command[0]!r}: {error}"
-        ) from error
-    if completed.returncode != 0:
-        raise ResearchSandboxError(
-            f"The research worker's sandbox failed to {args[0]} (exit {completed.returncode}): "
-            f"{' '.join(command)}"
-        )
+    sandbox_command(sandbox, *args, whose="the research worker's", error=ResearchSandboxError)
 
 
 @dataclass(frozen=True)
