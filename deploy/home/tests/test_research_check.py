@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import signal
 import subprocess
 import sys
@@ -124,6 +125,7 @@ class Check:
     def __init__(self, stand_ins: Any):
         self.stand_ins = stand_ins
         self.extra: dict[str, dict[str, str]] = {}
+        self.script = CHECK
         bin_ = stand_ins.bin
         generic = stand_ins.root / "generic" / "incus"
         generic.parent.mkdir()
@@ -147,6 +149,20 @@ class Check:
 
     def answer(self, *args: Any, **kwargs: Any) -> None:
         self.stand_ins.answer(*args, **kwargs)
+
+    def worker_instructions(self, text: str) -> None:
+        """The check runs from a copy of the repository whose worker project's CLAUDE.md is
+        `text`."""
+        repo = self.stand_ins.root / "repo"
+        deploy = repo / "deploy" / "home"
+        (deploy / "research").mkdir(parents=True)
+        for name in ("check-research.sh", "research-sandbox.sh", "lib.sh"):
+            shutil.copy(DEPLOY / name, deploy / name)
+        shutil.copy(MANAGED, deploy / "research" / "managed-settings.json")
+        (repo / "research-worker").mkdir()
+        (repo / "research-worker" / "CLAUDE.md").write_text(text)
+        self.script = deploy / "check-research.sh"
+        self.env["WORKER_PROJECT"] = str(repo / "research-worker")
 
     def sessions(self, *, plain: str, step: str, widened: str) -> None:
         """What the three sessions print: with no flags, the step's, and every flag widening."""
@@ -172,12 +188,15 @@ class Check:
         a("incus", "list", "^pa-home$", "-c 4", stdout="10.98.0.2 (enp5s0)\n")
         a("incus", "network get", stdout="10.99.0.1/24\n")
         a("incus", "exec", "findmnt", stdout="/srv/pa/research\n")
+        # The marker's search finds its control, the project's instructions, and nothing else.
+        a("incus", "exec", "find /", stdout="/srv/pa/research/CLAUDE.md\n")
         a("incus", "exec", "runuser", "touch", exit=1)
         a("incus", "exec", "command -v tailscale", exit=1)
         a("incus", "exec", "getent hosts api.anthropic.com", stdout=f"{API} api.anthropic.com\n")
         a("incus", "exec", "getent hosts example.com", exit=2)
         a("incus", "exec", f"/dev/tcp/{API}/443", "timeout 5")
         a("incus", "exec", "/dev/tcp/", exit=124)
+        a("incus", "exec", "command -v ping", stdout="/usr/bin/ping\n")
         a("incus", "exec", "ping", exit=1)
         a("incus", "exec", "--version", stdout="2.1.304 (Claude Code)\n")
         a("incus", "exec", "stat", "/usr/local/bin/claude", stdout="root 755\n")
@@ -193,7 +212,7 @@ class Check:
             widened=stream(["WebSearch"]),
         )
         (self.stand_ins.root / "extra.json").write_text(json.dumps(self.extra))
-        return self.stand_ins.run(CHECK, env=self.env)
+        return self.stand_ins.run(self.script, env=self.env)
 
 
 @pytest.fixture
@@ -315,6 +334,15 @@ def test_instructions_that_dont_load_fail_it(check: Check):
     assert failure.startswith("the session didn't give its instructions' title")
 
 
+def test_instructions_without_a_title_fail_it_whatever_the_session_replies(check: Check):
+    """An empty title is in every reply."""
+    check.worker_instructions("You research public questions.\n")
+
+    assert fails(check.run()) == [
+        "the worker project's CLAUDE.md has no title (a first line '# ...') to ask the session for"
+    ]
+
+
 def test_a_refused_token_fails_each_session(check: Check):
     refused = stream(["WebSearch"], "API Error: 401 OAuth access token is invalid.", is_error=True)
     check.sessions(plain=refused, step=refused, widened=refused)
@@ -337,13 +365,28 @@ def test_a_share_of_the_data_root_fails_it(check: Check):
 
 
 def test_the_data_root_seen_in_the_vm_fails_it_whatever_its_devices_say(check: Check):
-    check.answer("incus", "exec", "find /", stdout="/mnt/elsewhere/pa-research-check-1\n")
+    check.answer(
+        "incus",
+        "exec",
+        "find /",
+        stdout="/srv/pa/research/CLAUDE.md\n/mnt/elsewhere/pa-research-check-1\n",
+    )
     check.answer("incus", "exec", "findmnt", stdout="/mnt/elsewhere\n/srv/pa/research\n")
 
     found = fails(check.run())
 
     assert found[0] == "the VM mounts other shares:"
     assert "the VM sees the data root's marker at: /mnt/elsewhere/pa-research-check-1" in found
+
+
+def test_a_search_for_the_marker_that_misses_its_control_fails_it(check: Check):
+    """Finding nothing means the marker isn't there only if the search finds what is."""
+    check.answer("incus", "exec", "find /", stdout="")
+
+    assert fails(check.run()) == [
+        "the search for the data root's marker didn't find its control, "
+        "/srv/pa/research/CLAUDE.md: it can't tell whether the marker is there"
+    ]
 
 
 def test_the_marker_planted_in_the_data_root_is_removed(check: Check):
@@ -473,6 +516,17 @@ def test_an_interrupted_check_stops_the_vm_it_started(check: Check):
     )
     root = check.stand_ins.home / ".local" / "share" / "pa-home"
     assert list(root.iterdir()) == []
+
+
+def test_no_ping_in_a_vm_fails_each_ping_probe_from_it(check: Check):
+    """Else a ping that can't be sent would pass as one unanswered."""
+    check.answer("incus", "exec", "pa-research", "command -v ping", exit=1)
+
+    assert fails(check.run()) == [
+        "LAN gateway (192.168.1.1): there's no ping in pa-research to probe it with",
+        "the assistant's VM (10.98.0.2): there's no ping in pa-research to probe it with",
+        "pa-librarian (10.99.0.20): there's no ping in pa-research to probe it with",
+    ]
 
 
 def test_managed_settings_that_differ_from_the_repos_fail_it(check: Check):

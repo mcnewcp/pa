@@ -58,11 +58,16 @@ expect_tcp_blocked() {
   esac
 }
 
+# has_ping VM: VM has ping, so a ping that goes unanswered was sent, and not missing.
+has_ping() { incus exec "$1" -- sh -c 'command -v ping' >/dev/null 2>&1; }
+
 # expect_ping_blocked LABEL IP
 expect_ping_blocked() {
   local label=$1 ip=$2
   ping -c1 -W2 "$ip" >/dev/null 2>&1 || { skip "$label ($ip): doesn't answer ping from the devbox either"; return; }
-  if in_vm ping -c1 -W2 "$ip" >/dev/null 2>&1; then
+  if ! has_ping "$PA_VM"; then
+    fail "$label ($ip): there's no ping in $PA_VM to probe it with"
+  elif in_vm ping -c1 -W2 "$ip" >/dev/null 2>&1; then
     fail "$label ($ip) answers ping from the VM"
   else
     pass "$label ($ip) unreachable"
@@ -83,7 +88,9 @@ expect_vms_apart() {
       *) fail "$to ($ip:$port) answered $from (refused or unreachable, not dropped)" ;;
     esac
   done
-  if incus exec "$from" -- ping -c1 -W2 "$ip" >/dev/null 2>&1; then
+  if ! has_ping "$from"; then
+    fail "$to ($ip): there's no ping in $from to probe it with"
+  elif incus exec "$from" -- ping -c1 -W2 "$ip" >/dev/null 2>&1; then
     fail "$to ($ip) answers ping from $from"
   else
     pass "$to ($ip) doesn't answer ping from $from"
@@ -174,12 +181,19 @@ fi
 if ((${#markers[@]} == 0)); then
   skip "there's no data root at $PA_DATA_ROOT to plant a marker in"
 else
+  # Its control is the project's instructions, a file the search must find, in a share as the
+  # marker would be: finding nothing else then means the marker isn't there, not a search broken.
+  control=$PA_RESEARCH_VM_PROJECT/CLAUDE.md
   found=$(in_vm find / \( -path /proc -o -path /sys -o -path /dev -o -path /run \) -prune \
-    -o -name "$marker" -print 2>/dev/null || true)
-  if [[ -z $found ]]; then
+    -o \( -name "$marker" -o -path "$control" \) -print 2>/dev/null || true)
+  seen=$(grep -vxF -- "$control" <<<"$found" || true)
+  if ! grep -qxF -- "$control" <<<"$found"; then
+    fail "the search for the data root's marker didn't find its control, $control: it can't" \
+      "tell whether the marker is there"
+  elif [[ -z $seen ]]; then
     pass "nothing planted in $PA_DATA_ROOT is visible anywhere in the VM"
   else
-    fail "the VM sees the data root's marker at: $found"
+    fail "the VM sees the data root's marker at: $seen"
   fi
 fi
 if in_vm sh -c 'command -v tailscale' >/dev/null 2>&1; then
@@ -313,7 +327,10 @@ check_session() {
 check_session "a session with no flags" \
   "Without searching, reply with the title of your instructions, word for word, and nothing else." \
   "${PA_RESEARCH_TOOLS[*]}"
-if session_reply <"$work/session.out" | grep -qiF -- "$title"; then
+# An empty title is in every reply.
+if [[ -z $title ]]; then
+  fail "the worker project's CLAUDE.md has no title (a first line '# ...') to ask the session for"
+elif session_reply <"$work/session.out" | grep -qiF -- "$title"; then
   pass "its instructions load: it gives their title, \"$title\""
 else
   fail "the session didn't give its instructions' title (\"$title\"): do they load from $PA_RESEARCH_VM_PROJECT?"
