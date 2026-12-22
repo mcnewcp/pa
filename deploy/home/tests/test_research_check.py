@@ -77,8 +77,13 @@ def test_a_sessions_reply_is_its_last_results_text():
 # sandbox shared into it, and what `with_devices` adds.
 
 INCUS = """\
-import json, os, sys
+import json, os, signal, subprocess, sys
 argv = sys.argv[1:]
+if argv == ["start", "pa-librarian"] and os.environ.get("INTERRUPT_LIBRARIAN_START"):
+    # Ctrl-C reaches the check and the start it is waiting on, once the start is under way.
+    subprocess.run([os.environ["GENERIC_INCUS"], *argv])
+    os.kill(os.getppid(), signal.SIGINT)
+    os.kill(os.getpid(), signal.SIGINT)
 if argv[:5] == ["config", "device", "get", "pa-research", "research-project"]:
     # The project's share, as the last add left it, unless a remove took it off since.
     shares = [None]
@@ -516,6 +521,18 @@ def test_an_interrupted_check_stops_the_vm_it_started(check: Check):
     )
     root = check.stand_ins.home / ".local" / "share" / "pa-home"
     assert list(root.iterdir()) == []
+
+
+def test_a_check_interrupted_while_it_starts_the_librarians_vm_stops_that_vm_too(check: Check):
+    check.env["INTERRUPT_LIBRARIAN_START"] = "1"
+
+    result = check.run()
+
+    assert result.returncode == -signal.SIGINT
+    assert sorted(stopped(check)) == [
+        "incus stop pa-librarian",
+        "incus stop pa-research --timeout 60",
+    ]
 
 
 def test_no_ping_in_a_vm_fails_each_ping_probe_from_it(check: Check):

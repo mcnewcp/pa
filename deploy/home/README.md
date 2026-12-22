@@ -502,7 +502,7 @@ Its fences:
 
 It passes when every line is `PASS` (or a `skip`, for a control target the devbox can't reach either) and it exits 0; the wizard then says `every fence holds`. A ping probe fails if the VM has no `ping`, and the search for the data root's marker must find a control (the project's `CLAUDE.md`), so neither passes by being unable to look. The sessions cost a few cents at most. Run it again after a pin bump or a change to the managed settings or the ACL. It runs alone too, and it is the one check that the two VMs can't reach each other: `check-librarian.sh` doesn't test it.
 
-It starts both VMs, so it refuses to start while the nightly job runs. A worker's VM running already is a research step's (a nightly one, or `research.sh run`): the check fails at once and leaves it as it is. It stops only what it started, however it ends, with an error part-way or Ctrl-C too: the worker's VM once its own start succeeded, or once a start of its own failed after sharing the check's project, and the librarian's VM only if the check started it.
+It starts both VMs, so it refuses to start while the nightly job runs. A worker's VM running already is a research step's (a nightly one, or `research.sh run`): the check fails at once and leaves it as it is. It stops only what it started, however it ends, with an error part-way or Ctrl-C too: the worker's VM once its own start succeeded, or once a start of its own failed after sharing the check's project, and the librarian's VM only if the check set out to start it, a start cut short by Ctrl-C included.
 
 ### Questions, external facts and the lookups page
 

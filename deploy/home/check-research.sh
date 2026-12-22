@@ -113,7 +113,7 @@ markers=()
 # The check stops only what it started: the worker's VM once its own start succeeded, or once a
 # start of its own that failed or was cut short left the VM shared the check's project (so half
 # up, and the check's: a step's start that was refused shares the step's project, or nothing);
-# and the librarian's once the check started it.
+# and the librarian's once the check set out to start it, a start cut short or failed included.
 worker_started="" librarian_started=""
 # shellcheck disable=SC2329 # run by the trap
 ours() { [[ -n $worker_started ]] || { [[ -n ${project:-} ]] && vm_shares "$PA_VM" "$PA_RESEARCH_DEVICE" "$project"; }; }
@@ -248,9 +248,10 @@ fi
 
 echo "$PA_VM and $PA_LIBRARIAN_VM, on one bridge, can't reach each other:"
 if [[ $(incus list "^$PA_LIBRARIAN_VM\$" -c s -f csv 2>/dev/null) != RUNNING ]]; then
-  if incus start "$PA_LIBRARIAN_VM" >/dev/null 2>&1; then
-    librarian_started=yes
-  else
+  # Recorded before the start, so that the trap stops a VM a start cut short (Ctrl-C) or a
+  # start that failed part-way left up: the start is the check's own.
+  librarian_started=yes
+  if ! incus start "$PA_LIBRARIAN_VM" >/dev/null 2>&1; then
     fail "$PA_LIBRARIAN_VM wouldn't start (does it exist? setup-wizard.sh --librarian)"
   fi
 fi
