@@ -17,8 +17,10 @@ source "$(dirname "$0")/lib.sh"
 
 [[ $# == 1 && ($1 == run || $1 == log) ]] || die "usage: research.sh run | log"
 job_environment
-# Its own sandbox: a worker command from the environment could run claude elsewhere.
-unset PA_RESEARCH_COMMAND
+# Its own sandbox and token: a worker command from the environment could run claude elsewhere,
+# and a worker's token (which lib.sh takes from the environment for the setup wizard's trial)
+# on another account.
+unset PA_RESEARCH_COMMAND PA_RESEARCH_TOKEN
 export PA_RESEARCH_SANDBOX=$DEPLOY_DIR/research-sandbox.sh
 export PA_RESEARCH_QUESTIONS_PER_NIGHT=${PA_RESEARCH_QUESTIONS_PER_NIGHT:-$PA_QUESTIONS_PER_NIGHT}
 exec "$PA_BIN" research "$1"

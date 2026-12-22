@@ -33,7 +33,7 @@ class CandidateKind(StrEnum):
     or half a year old."""
     NEEDS_LOOKUP = "needs-lookup"
     """A question that got no answer: its line is marked `no answer`. A question waiting to be
-    sent is no candidate."""
+    sent is no candidate. The id is the spec's, and dreaming's memory stores it."""
     QUIET = "quiet"
     """An active page no observation has linked for a long time."""
     UNENGAGED = "unengaged"

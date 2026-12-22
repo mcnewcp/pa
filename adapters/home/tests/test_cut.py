@@ -260,6 +260,20 @@ def test_a_cut_loads_back_from_its_directory(data_root: DataRoot):
     assert loaded.name == "20261006T120000Z"
 
 
+def test_a_cut_taken_before_cuts_carried_the_research_log_loads_with_no_log(tmp_path: Path):
+    """A manifest from before #223 has no `research_log` key: its wiki is held to no log."""
+    (tmp_path / "cut.json").write_text(
+        '{"as_of": "2026-10-01T09:00:00Z", "episodes": 3, "status": true, '
+        '"wiki": {"commit": "' + "a" * 40 + '", "librarian_version": null, "cursor": null}}'
+    )
+
+    cut = load_cut(tmp_path)
+
+    assert cut.manifest.research_log is False
+    assert cut.research_log is None
+    assert cut.facts() == NO_FACTS
+
+
 def test_a_directory_without_a_manifest_isnt_a_cut(tmp_path: Path):
     with pytest.raises(CutError, match="isn't a cut"):
         load_cut(tmp_path)

@@ -34,6 +34,10 @@ case $name in
       echo "$(stat -c %a "$token") $(cat "$token")" >>"$TOKENS_SEEN"
       [[ ! -e $HOME/.config/pa/librarian.token ]] ||
         echo "the token's place was taken during the trial" >>"$STEPS"
+      if [[ -n ${TAKE_PLACE:-} ]]; then
+        # Another token is saved at the place while this one is tried.
+        printf 'sk-ant-oat01-saved-meanwhile\n' >"$HOME/.config/pa/librarian.token"
+      fi
       if [[ -n ${INTERRUPT:-} ]]; then
         # Ctrl-C reaches the wizard, the shell it reads the session's output in, and this.
         wizard=$(ps -o ppid= -p "$PPID" | tr -d ' ')
@@ -247,6 +251,24 @@ def test_an_interrupted_trial_stops_the_vm_it_started_and_keeps_no_token(stage: 
     assert stage.ran[-1] == "research-sandbox.sh stop"
     assert not stage.token.exists()
     assert list(stage.token.parent.iterdir()) == []
+
+
+def test_a_token_file_that_appears_at_its_place_during_the_trial_is_left_as_it_is(stage: Stage):
+    """The token tried takes its place by a link, which never replaces a file that came to
+    be there meanwhile: that file is kept, and the token tried is not."""
+    stage.vm_exists()
+    stage.claude_installed()
+    stage.env["TAKE_PLACE"] = "1"
+
+    result = stage.run(pasted=TOKEN + "\n")
+
+    assert result.returncode != 0
+    out = result.stdout + result.stderr
+    assert f"{stage.token} came to be there while the token was tried" in out
+    assert stage.token.read_text() == "sk-ant-oat01-saved-meanwhile\n"
+    assert list(stage.token.parent.iterdir()) == [stage.token]
+    assert TOKEN not in out
+    assert "check-research.sh " not in stage.ran
 
 
 @pytest.mark.parametrize("mode", [0o640, 0o644], ids=["0640", "0644"])

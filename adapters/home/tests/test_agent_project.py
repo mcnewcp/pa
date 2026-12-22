@@ -540,8 +540,8 @@ def test_with_a_wiki_a_request_for_a_lookup_is_restated_as_one_public_question_f
     assert "tonight" not in rule
     # The example is the schema's public form: the thing, its place, and its date.
     assert "What time does the Harvest 10K in Asheville start on 2027-04-17?" in rule
-    # A lookup may stand on a page of any type, as the schema allows.
-    assert "a page of the wiki, of any type" in rule
+    # A lookup may stand on a page of any type, as the schema allows, and nowhere else.
+    assert "A lookup goes on a person's, an organization's or a topic's page" in rule
     # With no page yet, it says so, and that a lookup waits for one: the librarian may make
     # the page from the same exchange.
     for value in ("no page yet it could belong to", "a lookup can be asked only once there is one"):

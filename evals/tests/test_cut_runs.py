@@ -377,7 +377,7 @@ def test_a_vms_copy_of_a_cut_whose_log_was_left_behind_takes_its_wiki_as_the_dev
         agent,
         ScriptedJudge({}),
         configuration=FILES_PLUS_WIKI,
-        wiki=cut_wiki(cut, held_on_the_devbox=True),
+        wiki=cut_wiki(cut, log_checked_elsewhere=True),
     )
 
     assert [question.evidence_recall for question in results.questions] == [1.0]

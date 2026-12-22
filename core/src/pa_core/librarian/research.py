@@ -42,7 +42,7 @@ the commit leaves the outcome in the log, and the next night records it without 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -80,12 +80,6 @@ from pa_core.librarian.session import (
 from pa_core.librarian.worker import ResearchWorker
 from pa_core.owner import Owner
 
-SENT_FIELD = "Research-Sent"
-"""The recording commit's field holding how many lookups the step sent."""
-RECORDED_FIELD = "Research-Recorded"
-"""The recording commit's field holding the ids of the lookups whose fact lines it wrote,
-tonight's and those the research log settled; left out when it wrote none."""
-
 
 @dataclass(frozen=True)
 class ResearchOutcome:
@@ -119,15 +113,19 @@ class ResearchOutcome:
     @property
     def counts(self) -> dict[str, int]:
         """How many of the lookups sent came to each outcome, every outcome named."""
-        counted = Counter(str(lookup.outcome) for lookup in self.lookups)
-        return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
+        return _by_outcome(lookup.outcome for lookup in self.lookups)
 
     @property
     def question_counts(self) -> dict[str, int]:
         """How many of the questions sent the night left at each outcome, every outcome
         named."""
-        counted = Counter(self.questions.values())
-        return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
+        return _by_outcome(self.questions.values())
+
+
+def _by_outcome(outcomes: Iterable[Outcome]) -> dict[str, int]:
+    """How many of `outcomes` are each outcome a sent lookup can come to, every one named."""
+    counted = Counter(outcomes)
+    return {str(outcome): counted[outcome] for outcome in Outcome if outcome != Outcome.SENT}
 
 
 def run_research(
@@ -289,7 +287,8 @@ def recording_message(
     fields: list[tuple[str, object]] = [
         *((key, carried[key]) for key in (CURSOR_FIELD, VERSION_FIELD) if key in carried),
         (RESEARCH_AT_FIELD, utc(now)),
-        (SENT_FIELD, len(lookups)),
+        # How many lookups the step sent, and how each came out.
+        ("Research-Sent", len(lookups)),
         ("Research-Answered", counted[Outcome.ANSWERED]),
         ("Research-No-Answer", counted[Outcome.NO_ANSWER]),
         ("Research-Failed", counted[Outcome.FAILED]),
@@ -298,7 +297,8 @@ def recording_message(
         ("Research-Dropped", recorded.dropped),
     ]
     if answered:
-        fields.append((RECORDED_FIELD, ", ".join(lookup.id for lookup in answered)))
+        # The lookups whose fact lines it wrote, tonight's and those the log settled.
+        fields.append(("Research-Recorded", ", ".join(lookup.id for lookup in answered)))
     summary = (
         f"research step: {recorded.facts} fact lines recorded from {len(answered)} lookups, "
         f"{recorded.no_answers} questions marked no answer"

@@ -133,9 +133,9 @@ marked ` · no answer <day>`, one that got no answer, on that day.
   and may ask it as a lookup, so your sentence has to stand on its own, with nothing about the
   owner or why they ask. Then say when to expect the answer: once a lookup is answered, the
   answer is on its page, the night it is asked at the earliest. Lookups wait their turn and
-  may find nothing, so promise it for no night. A lookup goes on a page of the wiki, of any
-  type: when there is no page yet it could belong to, say so, and that a lookup can be asked
-  only once there is one.
+  may find nothing, so promise it for no night. A lookup goes on a person's, an
+  organization's or a topic's page: when there is no page yet it could belong to, say so, and
+  that a lookup can be asked only once there is one.
 - **For a fact's sources, point the owner to their lookups page**, `[[lookups]]` in their
   copy of the wiki: under Sent, the heading that starts with its lookup's id (`W12`) gives the
   question as it was sent, what came back, and its sources. Under Waiting are the questions

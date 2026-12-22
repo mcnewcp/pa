@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -70,6 +69,7 @@ from pa_home.claude_cli import (
 )
 from pa_home.config import ResearchConfig
 from pa_home.research_project import render_research_project
+from pa_home.sandbox import sandbox_command
 
 
 class ResearchSandboxError(PaError):
@@ -137,22 +137,7 @@ class WorkerSandbox:
 
 
 def _sandbox_command(sandbox: Sequence[str], *args: str) -> None:
-    command = [*sandbox, *args]
-    try:
-        # Its progress goes to stderr, which is the owner's terminal; it reads nothing, and
-        # nothing it prints is kept.
-        completed = subprocess.run(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False
-        )
-    except OSError as error:
-        raise ResearchSandboxError(
-            f"Could not run the research worker's sandbox {command[0]!r}: {error}"
-        ) from error
-    if completed.returncode != 0:
-        raise ResearchSandboxError(
-            f"The research worker's sandbox failed to {args[0]} (exit {completed.returncode}): "
-            f"{' '.join(command)}"
-        )
+    sandbox_command(sandbox, *args, whose="the research worker's", error=ResearchSandboxError)
 
 
 @dataclass(frozen=True)
@@ -175,20 +160,10 @@ class ClaudeResearchWorker:
 
     def ask(self, question: str, day: date) -> WorkerReply | WorkerFailure:
         config = self.config
-        args = ["--model", config.model]
-        if config.effort:
-            args += ["--effort", config.effort]
-        args += [
-            "--max-turns",
-            str(config.max_turns),
-            "--no-session-persistence",
-            "--json-schema",
-            json.dumps(ANSWER_SCHEMA),
-        ]
         try:
             session = run_print_stream(
                 self.command,
-                args,
+                session_flags(config),
                 prompt=worker_prompt(question, day),
                 cwd=self.project,
                 timeout_seconds=config.timeout_seconds,
@@ -205,6 +180,23 @@ class ClaudeResearchWorker:
             # Its message may quote what the session said: none of it is kept.
             return WorkerFailure("the worker's session could not run or failed")
         return reply(session)
+
+
+def session_flags(config: ResearchConfig) -> list[str]:
+    """The flags each of a step's sessions runs with, as `config` says: its model, its effort
+    when one is configured, its turns, no transcript, and the answer's schema. The worker's
+    check (check-research.sh) runs a session with these too."""
+    flags = ["--model", config.model]
+    if config.effort:
+        flags += ["--effort", config.effort]
+    return [
+        *flags,
+        "--max-turns",
+        str(config.max_turns),
+        "--no-session-persistence",
+        "--json-schema",
+        json.dumps(ANSWER_SCHEMA),
+    ]
 
 
 def _environment(environ: Mapping[str, str]) -> dict[str, str]:

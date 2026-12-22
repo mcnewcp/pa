@@ -120,9 +120,7 @@ from pa_core.librarian.lint import (
 from pa_core.librarian.lookups import (
     QUESTION_CAPS,
     QuestionCaps,
-    asked_questions,
-    cap_problems,
-    waiting_questions,
+    waiting_lines,
 )
 from pa_core.librarian.metadata import L0Metadata
 from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
@@ -143,6 +141,7 @@ from pa_core.librarian.session import (
     Committed,
     LibrarianRunError,
     Linter,
+    LookupsBefore,
     Phase,
     Refused,
     SessionPaths,
@@ -155,18 +154,16 @@ from pa_core.librarian.session import (
     fields_paragraph,
     findings_text,
     in_pages,
+    lookup_findings,
     open_proposals_section,
-    placed_facts,
     remove_merged_pages,
     run_reporting_session,
     session_fields,
     tree_state,
     utc,
-    written_fact_findings,
 )
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
-    EXTERNAL_FACTS,
     INDEX,
     OPEN_LOOPS,
     ORGANIZATION,
@@ -523,9 +520,8 @@ def _dream(
     held to `l0`, for `owner` (`_closure_problems`), and the questions it asks to
     `question_caps` (`lookups.cap_problems`)."""
     before = tree_state(tree)
-    asked = asked_questions(tree)
     was = pages(tree)
-    facts_were = placed_facts(tree)
+    lookups_were = LookupsBefore.of(tree)
     loops_were = read_loops(tree)
     as_found = read_proposals(tree)
     retirements = _Retirements(tree, before, now.date())
@@ -624,19 +620,15 @@ def _dream(
         them right."""
         found = linter(tree)
         changed = answered_page_findings(before, tree_state(tree), instead=ONLY_ADDS)
-        written = written_fact_findings(facts_were, pages(tree))
-        capped = [
-            Finding(past.path, problem, past.line)
-            for past, problem in cap_problems(asked, asked_questions(tree), question_caps)
-        ]
-        return replace(found, errors=(*found.errors, *changed, *written, *capped))
+        lookups = lookup_findings(lookups_were, tree, question_caps)
+        return replace(found, errors=(*found.errors, *changed, *lookups))
 
     result, outcomes = run_reporting_session(
         Phase.DREAMING,
         dreaming_prompt(
             offered,
             runner.paths,
-            room=question_room(len(waiting_questions(asked)), question_caps),
+            room=question_room(len(waiting_lines(lookups_were.asked)), question_caps),
         )
         + "\n"
         + proposals_prompt(as_found, caps, runner.paths)
@@ -1214,8 +1206,7 @@ def _asked_elsewhere(
 def _external(page: Page) -> list[tuple[int, str]]:
     """The non-blank lines of `page`'s External facts section, each with its number on the
     page, in order."""
-    section = page.section(EXTERNAL_FACTS)
-    return list(section.lines) if section else []
+    return list(page.external_facts)
 
 
 def _line_at(lines: Sequence[tuple[int, str]], number: int) -> str | None:

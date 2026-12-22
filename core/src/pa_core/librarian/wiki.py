@@ -188,13 +188,16 @@ Nothing around an address hides it: no part looks for a word's edge, since an ap
 may count only ASCII as a word's characters (GFM links `www.` after `é` or `_`), or any letter.
 A hostname's labels are any word characters, so one in another script or against an
 underscore, a digit, or a letter past ASCII is one too, as `snake_case.py` and `naïve.js` are.
+A last part is taken by the two letters or more it starts with, whatever follows, so a name
+whose last part runs on into a digit or an underscore is refused too (`file.tar2`,
+`model.gpt4`), and so is `www.` inside a word (`awww.ok`).
 
 A proposal's text holds none (lint), and neither does a lookup's question (`lookups.py`): one
 check for both, so neither can let through what the other refuses."""
 NEEDS_LOOKUP = re.compile(r"\[needs lookup\b", re.IGNORECASE)
-"""A lookup's marker, `[needs lookup: …]`, well-formed or not. It stands only at the start of a
-question line, in a page's External facts section: the inline marker, written where outside
-information was missing, is retired."""
+"""A question line's token, `[needs lookup: …]`, well-formed or not. It stands only at the
+start of a question line, in a page's External facts section: the inline form, written where
+outside information was missing, is retired."""
 
 _OBSERVATION = re.compile(
     rf"- (?P<text>\S.*?) (?P<citations>{CITATION.pattern}(?: {CITATION.pattern})*)"
@@ -632,6 +635,18 @@ class Page:
 
     def section(self, name: str) -> Section | None:
         return next((s for s in self.sections if s.name == name), None)
+
+    @property
+    def external_facts(self) -> tuple[tuple[int, str], ...]:
+        """The non-blank lines of its External facts section, its question lines and fact
+        lines, each with its number on the page, in order. A page has one such section at
+        most, as lint holds it; one that has more has every one's lines here."""
+        return tuple(
+            numbered
+            for section in self.sections
+            if section.name == EXTERNAL_FACTS
+            for numbered in section.lines
+        )
 
     @property
     def decisions(self) -> list[Decision]:

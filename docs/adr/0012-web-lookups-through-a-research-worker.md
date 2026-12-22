@@ -42,3 +42,17 @@ The search-only spike ([findings](../research/search-only-spike.md), #216) ran f
 - **What a question means can't be checked mechanically.** The form catches addresses, numbers and structure; the fence on meaning is where a question can go, the cap, and the owner's review.
 - **Lookups belong to the live wiki alone.** They never run in a replay, an eval, or over a copy, so no eval wiki has seen the web.
 - **The research log is real content**, kept under the data root, backed up with L0, and shared with no VM.
+
+## Departures from the spec
+
+Where v0.14.3 does something other than #184's words, on purpose, and why:
+
+- **No per-session cap on searches** (story 37, "capped in turns, searches, and time"). The worker's managed settings set none: the spike found no setting for one and tried none ([findings](../research/search-only-spike.md), "Turns per session"), so whether Claude Code offers one is unestablished. The session's turn limit (`PA_RESEARCH_MAX_TURNS`, 8) is the only bound: at one search a call, as in the spike, 8 turns allow 6 searches.
+- **Disagreeing sources** (#226, "say not found when the results disagree"). The worker goes by the official source, the organization's own or the authority's, when one is among the results, and says it found nothing only when none settles it, as the spike recommended: there one site gave a race another date, and both models went rightly with its organizer.
+- **Questions on the lookups page aren't shown exactly as sent** (story 79). The page brackets every dot, colon and at sign that could join an address (`7[:]30`), and a dot after `www` whatever follows it, so no phone or chat app can make a link of a question or a source. `pa research log` shows each question exactly as sent.
+- **A recording is discarded only for lint errors it caused** (story 62, "a recording that leaves a lint error discarded whole"). An error the wiki already had when the step began stands, as in a dreaming run, so one bad line committed by another run doesn't stop every answer.
+- **A question line dated in the future can be sent on up to five nights.** Its failed nights count from any day until its asked date arrives, and from that date after, so a line dated two days ahead fails on five nights before it is marked no answer. Lint refuses such a line, so only a line that reached the wiki another way is sent so.
+- **Re-asks can exceed the night's session count** (against "at most 5 questions sent a night"). An answer out of form is asked for once more, as the spec says, in a second session for the same question, so a night at the cap of 5 may run up to 10 sessions, though it never sends more than 5 questions.
+- **The assistant promises no particular night** (story 88, "after tonight's run"). A lookup waits its turn behind the cap and may find nothing, so the assistant says the answer is on its page once a lookup is answered, the night it is asked at the earliest.
+- **The worker shares the librarian's setup token** (story 34, a token of its own). The spike found a second setup token on the account refused, and the spec allows the fallback. Revoking the token stops both.
+- **`pa research run` by hand isn't held to the deployment's cap** (#220, "0 is off, and the deployment sets it"). Unset, `PA_RESEARCH_QUESTIONS_PER_NIGHT` is 5, so the bare command sends up to 5. The nightly job always runs at the deployment's cap (`PA_QUESTIONS_PER_NIGHT` in `lib.sh`), and `research.sh run` holds a step by hand to it unless the caller sets the variable.

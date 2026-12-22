@@ -17,10 +17,9 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from pa_core.atomic import write_atomically
-from pa_core.errors import PaError
 from pa_core.librarian.lookups import asked_questions, waiting_count
 from pa_core.librarian.research import ResearchOutcome, run_research
-from pa_core.librarian.research_log import Lookup, Outcome
+from pa_core.librarian.research_log import Lookup, Outcome, ResearchLogError
 from pa_core.librarian.session import LibrarianRunError
 from pa_core.owner import Owner
 from pa_core.status import Failure, ResearchRun, read_status, write_status
@@ -37,6 +36,7 @@ from pa_home.config import (
 )
 from pa_home.filesystem_l0 import FilesystemL0
 from pa_home.git_wiki import GitWikiRepository
+from pa_home.lock import LockHeld
 from pa_home.research_log import FilesystemResearchLog
 from pa_home.research_worker import ResearchSandboxError, research_worker
 
@@ -166,13 +166,16 @@ def record_step_not_made(
 
 def failure_reason(error: Exception) -> str:
     """Why a research step failed, without content: a failed recording's error quotes pages
-    and lint findings, so it is named by where it failed alone."""
+    and lint findings, so it is named by where it failed alone, and only the errors whose
+    messages hold no content by construction are given as they are."""
     if isinstance(error, LibrarianRunError):
         return "the recording failed and was discarded; the research log keeps what came back"
     if isinstance(error, ResearchSandboxError):
         return "the research worker's sandbox could not be set up or taken down"
-    if isinstance(error, PaError):
-        # Configuration, the lock, and the research log say what is wrong without content.
+    if isinstance(error, ConfigError | LockHeld | ResearchLogError):
+        # Content-free by construction: configuration names variables and paths, the lock
+        # says it is held, and the research log names a record's id, file and field. Any other
+        # error (git's, for one, which quotes what it said about a page) is named by its type.
         return str(error)
     return job_failure_reason(error)
 

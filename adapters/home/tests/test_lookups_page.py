@@ -222,6 +222,8 @@ _AUTOLINK = re.compile(
     rf"|\S[{_ATS}]\S"
     # Two slashes: an address without a scheme (`//localhost`).
     rf"|[{_SLASHES}]{{2}}"
+    # `www` and a dot, whatever follows: cmark-gfm links `www. ` too.
+    rf"|[wW]{{3}}[{_DOTS}]"
 )
 
 
@@ -232,7 +234,8 @@ def links(text: str) -> list[str]:
     link's target, an autolink, or a wiki link that a publish didn't write to the view's
     folder. And what a linkifier could take for an address, read from the text as it's shown,
     since an app links what it shows (GFM links `www.` after an escaped `_`): any separator
-    of an address, a dot, a colon, an at sign or a double slash, that joins two characters.
+    of an address, a dot, a colon, an at sign or a double slash, that joins two characters,
+    and a dot after `www` whatever follows it.
     That is broader than any linkifier, whatever characters it counts as a word's, and needs
     no address to be well-formed: a separator shown `[.]` is the only one let through."""
     unescaped = r"(?<!\\)(?:\\\\)*"
@@ -292,6 +295,8 @@ def test_an_address_against_a_letter_an_app_counts_as_a_words_is_still_defanged(
 ADDRESSES = (
     "www.evil-tickets.com",
     "WWW.EVIL.EXAMPLE/path",
+    "www. evil-tickets",
+    "WWW\uff0e evil",
     "https://evil.example/a?b=c",
     "HTTP://EVIL.EXAMPLE",
     "http://localhost:8080/a",
@@ -973,3 +978,21 @@ def test_pa_research_log_says_when_the_log_is_empty(
     assert main(["research", "log"]) == 0
 
     assert capsys.readouterr().out == "the research log is empty\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_pa_research_log_reports_a_record_it_cant_open_as_an_error_with_no_traceback(
+    data_root: DataRoot, capsys: pytest.CaptureFixture[str]
+):
+    write_log(data_root, ANSWERED, NO_ANSWER)
+    (data_root.research_log / "W2.json").chmod(0)
+    try:
+        assert main(["research", "log"]) == 1
+    finally:
+        (data_root.research_log / "W2.json").chmod(0o600)
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == (
+        "pa: the research log can't be read (PermissionError: Permission denied)\n"
+    )

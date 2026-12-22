@@ -15,6 +15,7 @@ from pa_core.errors import PaError
 from pa_core.ingest import ingest
 from pa_core.inspection import FORMATS, format_for, inspect_structure
 from pa_core.librarian.replay import BATCH_DAYS, RUN_LOG, ReplayError
+from pa_core.librarian.research_log import ResearchLogError
 from pa_core.librarian.run import (
     RunOutcome,
 )
@@ -28,6 +29,7 @@ from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
 from pa_home.backup import back_up
 from pa_home.capture import CycleOutcome, capture_cycle
+from pa_home.capture import failure_reason as job_failure_reason
 from pa_home.collectors import Collector
 from pa_home.collectors.calendar import BackfillCount, CalendarCollector, count_for_backfill
 from pa_home.collectors.calendar_server import CalDavServer, CalendarServer
@@ -501,8 +503,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 _dream(data_root)
         elif args.command == "research" and args.research_command == "log":
-            records = research_log.FilesystemResearchLog(data_root.research_log).records()
-            print(research_log.printed(records, time_zone=load_time_zone()), end="")
+            _print_research_log(data_root)
         elif args.command == "research":
             _research(data_root)
         elif args.command == "librarian":
@@ -986,33 +987,53 @@ def _dream(data_root: DataRoot) -> None:
     print(f"librarian dream: {librarian.dreaming_report(outcome)}")
 
 
+def _print_research_log(data_root: DataRoot) -> None:
+    """Print the research log for the owner: real content, the owner's alone. A log the system
+    can't read is an error like the store's own, said by the system's description alone."""
+    try:
+        records = research_log.FilesystemResearchLog(data_root.research_log).records()
+    except OSError as error:
+        raise ResearchLogError(
+            f"the research log can't be read ({job_failure_reason(error)})"
+        ) from None
+    print(research_log.printed(records, time_zone=load_time_zone()), end="")
+
+
 def _research(data_root: DataRoot) -> None:
     """Run the research step over the data root's wiki, and print what it did: counts and
     ids, never a question, an answer, or a source. Refused, not skipped, while another job
-    holds the lock: a lookup by hand is asked for now."""
+    holds the lock: a lookup by hand is asked for now. The view is published after the step,
+    however it went, as the nightly job publishes it."""
     owner, time_zone = load_owner(), load_time_zone()
     librarian_config, config = load_librarian_config(), load_research_config()
     view = load_capture_config().view
     publish = None
     try:
         with data_root_lock(data_root):
-            outcome = research.run(
-                data_root,
-                owner=owner,
-                time_zone=time_zone,
-                librarian=librarian_config,
-                config=config,
-            )
-            if view is not None:
-                publish = publish_view(
-                    data_root, view, time_zone=time_zone, now=lambda: datetime.now(UTC)
+            try:
+                outcome = research.run(
+                    data_root,
+                    owner=owner,
+                    time_zone=time_zone,
+                    librarian=librarian_config,
+                    config=config,
                 )
+            finally:
+                if view is not None:
+                    # A failed publish is recorded and returned, never raised.
+                    publish = publish_view(
+                        data_root, view, time_zone=time_zone, now=lambda: datetime.now(UTC)
+                    )
     except LibrarianRunError as error:
+        _report_research_publish(publish)
         failed = _failed_run(error, data_root.run_errors / research.RESEARCH_ERROR)
         # The run's error quotes content, but its notes don't (pa_home.research_worker).
         for note in getattr(error, "__notes__", ()):
             failed.add_note(note)
         raise failed from None
+    except BaseException:
+        _report_research_publish(publish)
+        raise
     refused = f"; {outcome.refused} out of form, never sent" if outcome.refused else ""
     if config.questions_per_night == 0:
         print(
@@ -1029,6 +1050,10 @@ def _research(data_root: DataRoot) -> None:
             f"waiting{refused}; {outcome.from_log} settled from the log; {outcome.facts} fact "
             f"lines recorded, {outcome.marked} marked no answer; {committed}"
         )
+    _report_research_publish(publish)
+
+
+def _report_research_publish(publish: PublishOutcome | None) -> None:
     if publish is not None:
         _report_publish(publish, "research run: view")
 

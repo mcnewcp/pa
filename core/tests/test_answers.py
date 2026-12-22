@@ -9,6 +9,8 @@ counting out. Everything here is fictional.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from pa_core.librarian.lookups import (
@@ -227,6 +229,17 @@ def test_an_answer_with_no_search_behind_it_doesnt_count(
         problems = grounding_problems(answer, searches, billed=billed)
         assert problems, (answer, searches, billed)
         assert all("search" in problem for problem in problems)
+
+
+def test_an_answer_far_over_its_length_is_refused_for_length_at_once():
+    """A model that read the web can write 100,000 characters, which an address pattern run
+    over the whole text takes minutes on: the length is checked before any address."""
+    started = time.monotonic()
+
+    problems = answer_problems(found("a." * 50_000))
+
+    assert time.monotonic() - started < 5.0
+    assert any(problem.startswith("it is 100000 characters") for problem in problems), problems
 
 
 def test_an_answer_that_found_nothing_after_a_search_counts_as_no_answer():

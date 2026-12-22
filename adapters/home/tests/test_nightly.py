@@ -1160,11 +1160,53 @@ def test_a_research_step_that_fails_is_recorded_with_a_reason_and_the_backup_sti
         assert value not in printed, value
 
 
-def _moment_of(at: datetime) -> str:
-    """`at` as `pa status` shows a time: in the owner's time zone, to the minute."""
-    from pa_home.cli import _moment
+REFUSING_HOOK = """\
+#!/bin/sh
+# Refuses the research step's commit, naming a page as git's own errors do.
+if grep -q '^research step' "$1"; then
+  echo "error: topics/rowan-street-lawsuit.md is held by another process" >&2
+  exit 1
+fi
+"""
+"""A `commit-msg` hook that fails the recording's commit alone, saying a page's path."""
 
-    return _moment(at, CHICAGO)
+
+def test_a_research_step_whose_commit_fails_names_the_error_and_not_what_git_said(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    capsys: pytest.CaptureFixture[str],
+):
+    hook = data_root / "wiki.git" / "hooks" / "commit-msg"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(REFUSING_HOOK)
+    hook.chmod(0o755)
+    script_research(tmp_path, answering(tmp_path))
+    capsys.readouterr()
+
+    assert main(["nightly"]) == 1
+
+    run = status(data_root).research.last_run
+    assert run is not None and not run.succeeded
+    assert run.reason == "unexpected WikiRepositoryError"
+    night_output = capsys.readouterr()
+
+    assert main(["status"]) == 0
+
+    shown = capsys.readouterr().out
+    assert "research: last run" in shown and "unexpected WikiRepositoryError" in shown
+    printed = (
+        night_output.out + night_output.err + shown + (data_root / "status/status.json").read_text()
+    )
+    for value in (*CONTENT, "rowan-street", "held by another process"):
+        assert value not in printed, value
+
+
+def _moment_of(at: datetime) -> str:
+    """`at` as `pa status` shows a time: in the owner's time zone, to the minute, with the
+    zone's abbreviation (`2026-12-21 03:10 CST`)."""
+    return at.astimezone(CHICAGO).strftime("%Y-%m-%d %H:%M %Z")
 
 
 def test_a_research_step_without_its_configuration_is_recorded_and_the_backup_still_runs(
@@ -1221,6 +1263,34 @@ def test_pa_research_run_records_the_step_and_publishes_the_view(
     assert "research run: view: wrote" in out
     for value in CONTENT:
         assert value not in out, value
+
+
+def test_pa_research_run_that_fails_still_publishes_the_view(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """As the nightly job publishes after its research step however it went."""
+    view = name_view(vault, monkeypatch)
+    sandbox = tmp_path / "research-sandbox"
+    sandbox.write_text(f"#!{sys.executable}\n{FAILING_SANDBOX}")
+    sandbox.chmod(sandbox.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.delenv("PA_RESEARCH_COMMAND")
+    monkeypatch.setenv("PA_RESEARCH_SANDBOX", str(sandbox))
+    capsys.readouterr()
+
+    assert main(["research", "run"]) == 1
+
+    assert files_in(view)["topics/kitchen.md"] == kitchen(data_root)
+    recorded = status(data_root)
+    assert recorded.research.last_failure is not None
+    assert recorded.view.last_published is not None
+    output = capsys.readouterr()
+    assert "research run: view: wrote" in output.out
+    assert "pa: The research worker's sandbox failed to start" in output.err
 
 
 def test_pa_status_reads_a_status_written_before_the_research_step(

@@ -60,7 +60,6 @@ from typing import Any
 from pa_core.librarian.research_log import Lookup, Outcome, Search, Source
 from pa_core.librarian.wiki import (
     CITATION,
-    EXTERNAL_FACTS,
     LINK,
     WEB_ADDRESS,
     Fact,
@@ -174,11 +173,14 @@ def question_problems(question: str) -> list[str]:
             f"it is {len(question)} characters, more than the {QUESTION_LIMIT} a question may "
             "have: ask it in fewer words"
         )
-    for address in WEB_ADDRESS.finditer(question):
-        problems.append(
-            f"it holds a web or email address ({address[0]}): a question never holds an "
-            "address; ask by the name of what it is about"
-        )
+    else:
+        # Only within the limit: the address pattern takes time quadratic in the text's
+        # length, and a question over it is refused already.
+        for address in WEB_ADDRESS.finditer(question):
+            problems.append(
+                f"it holds a web or email address ({address[0]}): a question never holds an "
+                "address; ask by the name of what it is about"
+            )
     plain = question
     for link in LINK.finditer(question):
         problems.append(
@@ -221,15 +223,20 @@ def _as_word(match: re.Match[str]) -> str:
 @dataclass(frozen=True)
 class QuestionCaps:
     """How much the librarian may ask the web, so that a first night doesn't put a question on
-    every page and the wiki never holds more waiting questions than the owner can review."""
+    every page and the wiki never holds more waiting questions than the owner can review.
+
+    Both count question lines (`waiting_lines`), not the questions they ask: a question asked
+    on two pages is two lines, and takes two of each cap, though the status counts it once
+    (`waiting_count`) and the research step sends it once."""
 
     new: int = 5
-    """The most questions one run may ask."""
+    """The most question lines one run may write."""
     waiting: int = 15
-    """The most questions that may wait in the wiki at once: a run asks none past it."""
+    """The most question lines that may wait in the wiki at once: a run asks none past it."""
 
     def room(self, waiting_now: int) -> int:
-        """How many questions a run may ask when `waiting_now` are waiting already."""
+        """How many question lines a run may write when `waiting_now` lines are waiting
+        already."""
         return max(0, min(self.new, self.waiting - waiting_now))
 
 
@@ -253,12 +260,11 @@ class AskedQuestion:
 
 def asked_questions(tree: Path) -> list[AskedQuestion]:
     """Every well-formed question line in the wiki at `tree`, by page and then by line: those
-    waiting to be sent, and those marked `no answer` (`waiting_questions` tells them apart). A
+    waiting to be sent, and those marked `no answer` (`waiting_lines` tells them apart). A
     malformed one is lint's error, and counts once it is put right."""
     asked: list[AskedQuestion] = []
     for page in pages(tree):
-        section = page.section(EXTERNAL_FACTS)
-        lines = section.lines if section else ()
+        lines = page.external_facts
         facts = frozenset(fact.lookup for _, line in lines if (fact := parse_fact(line)))
         for number, line in lines:
             if (question := parse_question(line)) is not None:
@@ -266,9 +272,11 @@ def asked_questions(tree: Path) -> list[AskedQuestion]:
     return asked
 
 
-def waiting_questions(asked: Sequence[AskedQuestion]) -> list[AskedQuestion]:
-    """The questions of `asked` waiting to be sent: all but those marked `no answer`, which
-    aren't sent again as they stand. The cap on waiting questions counts these."""
+def waiting_lines(asked: Sequence[AskedQuestion]) -> list[AskedQuestion]:
+    """The question lines of `asked` waiting to be sent: all but those marked `no answer`,
+    which aren't sent again as they stand. The caps count these lines, so a question asked on
+    two pages takes two of the room (`QuestionCaps`); the status counts the questions they ask
+    (`waiting_count`)."""
     return [line for line in asked if line.question.no_answer is None]
 
 
@@ -327,11 +335,11 @@ def cap_problems(
     passes whatever is waiting: rewording and removing are always allowed, so a cap lowered
     below what is waiting fails no run that adds nothing.
 
-    Only questions waiting to be sent count (`waiting_questions`), on both sides: a line marked
+    Only questions waiting to be sent count (`waiting_lines`), on both sides: a line marked
     `no answer` waits for nothing, so it takes no room, and asking its question anew, in other
     words, is a new question.
     """
-    as_found, left = waiting_questions(as_found), waiting_questions(left)
+    as_found, left = waiting_lines(as_found), waiting_lines(left)
     asked = new_questions(as_found, left)
     room = caps.room(len(as_found))
     if len(asked) <= room:
@@ -428,9 +436,9 @@ _MARKUP = (
     ),
 )
 """What Markdown or Obsidian gives meaning to, which plain words don't need, so that web text
-can't forge a citation, a link, a tag, a marker, or markup on a page: each kind with what an
-answer is told it holds. Round brackets are plain words, as in a question. A dollar sign before
-a digit is a price: no math opens or closes there."""
+can't forge a citation, a link, a tag, a question line's token, or markup on a page: each kind
+with what an answer is told it holds. Round brackets are plain words, as in a question. A dollar
+sign before a digit is a price: no math opens or closes there."""
 
 
 def answer_problems(answer: Answer) -> list[str]:
@@ -461,7 +469,9 @@ def answer_problems(answer: Answer) -> list[str]:
             )
         if not text[0].isalnum():
             problems.append("it begins with something other than a letter or a digit")
-        if WEB_ADDRESS.search(text):
+        # Only within the limit: the address pattern takes time quadratic in the text's
+        # length, and an answer over it is refused already.
+        if len(text) <= ANSWER_LIMIT and WEB_ADDRESS.search(text):
             problems.append("it holds a web or email address: an answer names no website")
         problems += [f"it holds {what}" for pattern, what in _MARKUP if pattern.search(text)]
         if _SEPARATOR in text:

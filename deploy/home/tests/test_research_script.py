@@ -70,6 +70,17 @@ def test_a_worker_command_from_the_environment_is_never_used(stand_ins: Any, pa:
     assert "PA_RESEARCH_COMMAND" not in seen(pa)["env"]
 
 
+def test_a_worker_token_from_the_environment_is_never_used(stand_ins: Any, pa: dict[str, str]):
+    """The worker's sandbox reads its token's place from lib.sh, which takes one the setup
+    wizard sets for a token on trial: one inherited here would run the step on another
+    account."""
+    env = {**pa, "PA_RESEARCH_TOKEN": "/elsewhere/research.token"}
+
+    stand_ins.run(DEPLOY / "research.sh", "run", env=env)
+
+    assert "PA_RESEARCH_TOKEN" not in seen(pa)["env"]
+
+
 @pytest.mark.parametrize("args", [(), ("send",), ("run", "--now")])
 def test_anything_else_is_refused_with_the_usage(
     stand_ins: Any, pa: dict[str, str], args: tuple[str, ...]
