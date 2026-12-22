@@ -369,6 +369,9 @@ def test_the_instructions_ask_a_lookup_in_public_form_and_retire_the_inline_mark
         # Where a question goes, and who asks.
         "on a page you are touching in this run",
         "in its `## External facts` section",
+        # A page an observation bears on is one, though nothing else on it changes: else
+        # asking would hang on whether an observation that adds nothing gets folded anyway.
+        "or one a new observation bears on, though the observation changes nothing else there",
         # When to ask.
         "An upcoming commitment of the owner's lacks a public detail",
         "The page can't say from L0 what an organization is, and the owner deals with it",

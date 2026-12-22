@@ -242,7 +242,7 @@ and the identity table, and may give lint warnings and the batch's check-offs.
    drop what's been overtaken (the day logs keep the timeline). Update `summary`, `status`,
    and set `updated` to today's date.
 7. **Lookups.** Ask what a page you touched lacks from outside L0, as Lookups below
-   describes.
+   describes: a page a new observation bears on counts, though you changed nothing else on it.
 8. **Warnings.** Act on a lint warning only when it is about a page you touched this run; the
    rest wait for dreaming.
 9. **Proposals.** When a new observation is the owner's answer to an open proposal, apply the
@@ -258,11 +258,12 @@ log changed.
 ### Lookups
 
 A lookup is a public question for the web about a detail one of the owner's pages lacks. Ask
-one only on a page you are touching in this run, as a question line in its `## External
-facts` section, which comes last on the page (`wiki-schema.md`, External facts). The line
-cites the episodes that raise the question, and its `asked` date is this run's date. The host
-checks every question and asks the web for it later: the question is all that leaves, and
-what the web answers is never yours to write.
+one only on a page you are touching in this run: one you change, or one a new observation
+bears on, though the observation changes nothing else there. Write it as a question line in
+its `## External facts` section, which comes last on the page (`wiki-schema.md`, External
+facts). The line cites the episodes that raise the question, and its `asked` date is this
+run's date. The host checks every question and asks the web for it later: the question is all
+that leaves, and what the web answers is never yours to write.
 
 Ask when the page needs the detail and nothing in L0 gives it:
 
