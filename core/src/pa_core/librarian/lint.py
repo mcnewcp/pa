@@ -861,7 +861,9 @@ class _ProposalLines:
                 f"{PROPOSAL_TEXT_LIMIT} a proposal may have: ask one short question",
                 number,
             )
-        if url := WEB_ADDRESS.search(proposal.text):
+        # Only within the limit: the address pattern takes time quadratic in the text's
+        # length, and a text over it is refused already.
+        if proposal.length <= PROPOSAL_TEXT_LIMIT and (url := WEB_ADDRESS.search(proposal.text)):
             yield Finding(
                 path,
                 f"{name}'s text holds a URL ({url[0]}): a proposal is plain text, linking only "

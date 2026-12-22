@@ -174,11 +174,14 @@ def question_problems(question: str) -> list[str]:
             f"it is {len(question)} characters, more than the {QUESTION_LIMIT} a question may "
             "have: ask it in fewer words"
         )
-    for address in WEB_ADDRESS.finditer(question):
-        problems.append(
-            f"it holds a web or email address ({address[0]}): a question never holds an "
-            "address; ask by the name of what it is about"
-        )
+    else:
+        # Only within the limit: the address pattern takes time quadratic in the text's
+        # length, and a question over it is refused already.
+        for address in WEB_ADDRESS.finditer(question):
+            problems.append(
+                f"it holds a web or email address ({address[0]}): a question never holds an "
+                "address; ask by the name of what it is about"
+            )
     plain = question
     for link in LINK.finditer(question):
         problems.append(
@@ -461,7 +464,9 @@ def answer_problems(answer: Answer) -> list[str]:
             )
         if not text[0].isalnum():
             problems.append("it begins with something other than a letter or a digit")
-        if WEB_ADDRESS.search(text):
+        # Only within the limit: the address pattern takes time quadratic in the text's
+        # length, and an answer over it is refused already.
+        if len(text) <= ANSWER_LIMIT and WEB_ADDRESS.search(text):
             problems.append("it holds a web or email address: an answer names no website")
         problems += [f"it holds {what}" for pattern, what in _MARKUP if pattern.search(text)]
         if _SEPARATOR in text:

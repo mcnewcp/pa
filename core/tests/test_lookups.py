@@ -7,6 +7,7 @@ Everything here is fictional.
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from pathlib import Path
 
@@ -148,6 +149,23 @@ def test_a_date_sets_aside_only_its_own_digits():
     assert question_problems("Is lot 123 open on 2027-04-17 from 9 to 5?") == []
     # A string shaped like a date that names no real day is digits like any other.
     assert question_problems("What is order 2027-19-45 about?") != []
+
+
+LONG = "a." * 50_000
+"""100,000 characters that an address pattern run over the whole text takes minutes on: a
+model that read the web can write it, so the length is checked before any address."""
+QUICKLY = 5.0
+"""Seconds a check of `LONG` may take: generous, since it takes milliseconds checked by its
+length first, and over a minute otherwise."""
+
+
+def test_a_question_far_over_its_length_is_refused_for_length_at_once():
+    started = time.monotonic()
+
+    problems = question_problems(LONG)
+
+    assert time.monotonic() - started < QUICKLY
+    assert any(problem.startswith("it is 100000 characters") for problem in problems), problems
 
 
 # The question line and its section, through lint
@@ -371,6 +389,28 @@ def test_lint_reports_each_flaw_in_a_question_or_its_section_as_one_error(
     [error] = errors(linted(tmp_path, files))
 
     assert error.startswith(expected), error
+
+
+def test_lint_refuses_a_long_question_line_and_a_long_proposal_for_length_at_once(
+    tmp_path: Path,
+):
+    asked = f"- [needs lookup: {LONG}] · asked 2027-03-30 [ep:obsidian_1111111111111111]"
+    proposals = (
+        "# Proposals\n\n"
+        f"- [ ] P1 · question · {LONG} · proposed 2027-03-30 [ep:obsidian_1111111111111111]\n"
+    )
+    files = {
+        "topics/harvest-10k.md": asking(TOPIC_PAGE, asked),
+        "days/2027-03-30.md": DAY_LOG,
+        "proposals.md": proposals,
+    }
+    started = time.monotonic()
+
+    found = errors(linted(tmp_path, files))
+
+    assert time.monotonic() - started < 2 * QUICKLY
+    assert any("it is 100000 characters" in error for error in found), found
+    assert any("P1's text is" in error for error in found), found
 
 
 def test_a_question_asked_on_two_pages_is_sent_once_as_asked_by_its_earliest_line():
