@@ -15,6 +15,7 @@ from pa_core.errors import PaError
 from pa_core.ingest import ingest
 from pa_core.inspection import FORMATS, format_for, inspect_structure
 from pa_core.librarian.replay import BATCH_DAYS, RUN_LOG, ReplayError
+from pa_core.librarian.research_log import ResearchLogError
 from pa_core.librarian.run import (
     RunOutcome,
 )
@@ -28,6 +29,7 @@ from pa_home.agent_project import render_agent_project
 from pa_home.backfill_estimate import estimate_backfill, estimate_lines
 from pa_home.backup import back_up
 from pa_home.capture import CycleOutcome, capture_cycle
+from pa_home.capture import failure_reason as job_failure_reason
 from pa_home.collectors import Collector
 from pa_home.collectors.calendar import BackfillCount, CalendarCollector, count_for_backfill
 from pa_home.collectors.calendar_server import CalDavServer, CalendarServer
@@ -501,8 +503,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 _dream(data_root)
         elif args.command == "research" and args.research_command == "log":
-            records = research_log.FilesystemResearchLog(data_root.research_log).records()
-            print(research_log.printed(records, time_zone=load_time_zone()), end="")
+            _print_research_log(data_root)
         elif args.command == "research":
             _research(data_root)
         elif args.command == "librarian":
@@ -984,6 +985,18 @@ def _dream(data_root: DataRoot) -> None:
     except LibrarianRunError as error:
         raise _failed_run(error, data_root.run_errors / librarian.DREAMING_ERROR) from None
     print(f"librarian dream: {librarian.dreaming_report(outcome)}")
+
+
+def _print_research_log(data_root: DataRoot) -> None:
+    """Print the research log for the owner: real content, the owner's alone. A log the system
+    can't read is an error like the store's own, said by the system's description alone."""
+    try:
+        records = research_log.FilesystemResearchLog(data_root.research_log).records()
+    except OSError as error:
+        raise ResearchLogError(
+            f"the research log can't be read ({job_failure_reason(error)})"
+        ) from None
+    print(research_log.printed(records, time_zone=load_time_zone()), end="")
 
 
 def _research(data_root: DataRoot) -> None:

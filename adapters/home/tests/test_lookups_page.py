@@ -978,3 +978,21 @@ def test_pa_research_log_says_when_the_log_is_empty(
     assert main(["research", "log"]) == 0
 
     assert capsys.readouterr().out == "the research log is empty\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_pa_research_log_reports_a_record_it_cant_open_as_an_error_with_no_traceback(
+    data_root: DataRoot, capsys: pytest.CaptureFixture[str]
+):
+    write_log(data_root, ANSWERED, NO_ANSWER)
+    (data_root.research_log / "W2.json").chmod(0)
+    try:
+        assert main(["research", "log"]) == 1
+    finally:
+        (data_root.research_log / "W2.json").chmod(0o600)
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == (
+        "pa: the research log can't be read (PermissionError: Permission denied)\n"
+    )
