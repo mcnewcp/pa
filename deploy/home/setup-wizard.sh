@@ -708,28 +708,52 @@ token_problem() {
   fi
 }
 
-# try_research_token: a one-turn session in the research worker's VM, through its sandbox as the
-# research step runs one, on the token saved at PA_RESEARCH_TOKEN. It says why it failed.
+# What a token's trial has under way: the token on trial (the token step's), and the project
+# rendered for its session and whether its start of the VM succeeded (try_research_token's).
+TRIAL_TOKEN="" TRIAL_WORK="" TRIAL_STARTED=""
+
+# end_research_trial stops the worker's VM if the trial started it: its own start succeeded, or
+# failed once it had shared the trial's project, so left it half up. A start refused since a
+# research step has the VM leaves it as it is. It deletes the trial's project. Safe to run again.
+end_research_trial() {
+  if [[ -n $TRIAL_STARTED ]] ||
+    { [[ -n $TRIAL_WORK ]] && research_vm_shares "$TRIAL_WORK/project"; }; then
+    "$DEPLOY_DIR/research-sandbox.sh" stop </dev/null >/dev/null 2>&1 || true
+  fi
+  [[ -z $TRIAL_WORK ]] || rm -rf "$TRIAL_WORK"
+  TRIAL_STARTED="" TRIAL_WORK=""
+}
+
+# end_token_step ends the token step however it ends, Ctrl-C too: the trial, and the file of the
+# token on trial (which, kept, is linked into its place by then).
+end_token_step() {
+  end_research_trial
+  [[ -z $TRIAL_TOKEN ]] || rm -f "$TRIAL_TOKEN"
+  TRIAL_TOKEN=""
+}
+
+# try_research_token TOKEN_FILE: a one-turn session in the research worker's VM, through its
+# sandbox as the research step runs one, on the token in TOKEN_FILE. It says why it failed.
 try_research_token() {
-  local work status=0 output problems
-  work=$(mktemp -d)
-  if ! uv run --quiet --project "$REPO_DIR" pa research-project render "$work/project" >/dev/null; then
+  local status=0 output problems
+  TRIAL_WORK=$(mktemp -d)
+  if ! uv run --quiet --project "$REPO_DIR" pa research-project render "$TRIAL_WORK/project" >/dev/null; then
     bad "pa research-project render failed"
     status=1
-  elif ! "$DEPLOY_DIR/research-sandbox.sh" start "$work/project" </dev/null; then
+  elif ! "$DEPLOY_DIR/research-sandbox.sh" start "$TRIAL_WORK/project" </dev/null; then
     bad "the worker's VM wouldn't start (above)"
     status=1
   else
-    output=$(echo "Reply with the word OK." | "$DEPLOY_DIR/research-sandbox.sh" claude -p \
-      --output-format stream-json --verbose --model claude-haiku-5-5 --max-turns 4 2>&1) || true
+    TRIAL_STARTED=yes
+    output=$(echo "Reply with the word OK." | PA_RESEARCH_TOKEN=$1 "$DEPLOY_DIR/research-sandbox.sh" \
+      claude -p --output-format stream-json --verbose --model claude-haiku-5-5 --max-turns 4 2>&1) ||
+      true
     if ! problems=$(session_fence_problems "${PA_RESEARCH_TOOLS[@]}" <<<"$output" 2>&1); then
       bad "a session on the token failed: $problems"
       status=1
     fi
   fi
-  # A failed start may leave it half up: stop takes it down, and is safe at any time.
-  "$DEPLOY_DIR/research-sandbox.sh" stop </dev/null >/dev/null 2>&1 || true
-  rm -rf "$work"
+  end_research_trial
   return "$status"
 }
 
@@ -744,6 +768,12 @@ say "holds nothing of the store. Its sessions have web search alone, and each re
 say "it and stops it again. This builds it, installs Claude Code, sees to its setup token, and"
 say "checks its fences from inside it."
 printf '\n'
+# The nightly job's research step needs the worker's VM, and its librarian the librarian's: the
+# stage starts the one, and its check the other when it's stopped.
+if nightly_running; then
+  bad "the nightly job is running: re-run setup-wizard.sh --research once it's done"
+  exit 1
+fi
 if incus network show "$PA_LIBRARIAN_BRIDGE" >/dev/null 2>&1 &&
   systemctl is-enabled --quiet pa-vm-firewall.service; then
   ok "the librarian's bridge, $PA_LIBRARIAN_BRIDGE, and the firewall are in place"
@@ -779,6 +809,18 @@ if private_file "$PA_RESEARCH_TOKEN"; then
   else
     ok "the worker's setup token is saved at $PA_RESEARCH_TOKEN"
   fi
+elif [[ -e $PA_RESEARCH_TOKEN || -L $PA_RESEARCH_TOKEN ]]; then
+  # A token file the stage didn't write is never written over or deleted: the librarian's, which
+  # the worker shares, is the nightly job's too. Nothing of it is printed.
+  if [[ $PA_RESEARCH_TOKEN == "$PA_LIBRARIAN_TOKEN" ]]; then
+    bad "the worker shares the librarian's setup token, at $PA_RESEARCH_TOKEN, and it isn't a file"
+    bad "only you can read: tighten it (chmod 600 $PA_RESEARCH_TOKEN), or save the librarian's"
+    bad "token again (setup-wizard.sh --librarian), then re-run setup-wizard.sh --research"
+  else
+    bad "$PA_RESEARCH_TOKEN isn't a file only you can read: tighten it (chmod 600"
+    bad "$PA_RESEARCH_TOKEN), or move it away to save a new one, then re-run setup-wizard.sh --research"
+  fi
+  exit 1
 else
   say "The worker runs on your subscription with a setup token, which can only make model"
   say "requests. It stays on the devbox, mode 0600, and reaches each session through stdin."
@@ -793,15 +835,29 @@ else
     bad "$why"
     exit 1
   fi
+  # The token is tried from a file of its own, made private beside its place, and takes the
+  # place only once it works. However the step ends, Ctrl-C too, nothing else of it is left.
+  trap end_token_step EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   mkdir -p "$(dirname "$PA_RESEARCH_TOKEN")"
-  (umask 077 && printf '%s\n' "$token" >"$PA_RESEARCH_TOKEN")
+  TRIAL_TOKEN=$(mktemp "$(dirname "$PA_RESEARCH_TOKEN")/.research-token.XXXXXX")
+  printf '%s\n' "$token" >"$TRIAL_TOKEN"
   unset token
   note "Trying it at once, in a one-turn session in $PA_RESEARCH_VM, on Haiku."
-  if ! try_research_token; then
-    rm -f "$PA_RESEARCH_TOKEN"
+  if ! try_research_token "$TRIAL_TOKEN"; then
     bad "the token wasn't kept: make another with claude setup-token, then re-run setup-wizard.sh --research"
     exit 1
   fi
+  # A link, unlike a move, never takes the place of a file that came to be there meanwhile.
+  if ! ln -- "$TRIAL_TOKEN" "$PA_RESEARCH_TOKEN" 2>/dev/null; then
+    bad "$PA_RESEARCH_TOKEN came to be there while the token was tried: it is left as it is,"
+    bad "and the token wasn't kept. Re-run setup-wizard.sh --research"
+    exit 1
+  fi
+  end_token_step
+  trap - EXIT INT TERM HUP
   ok "the token works; saved at $PA_RESEARCH_TOKEN, mode 0600"
 fi
 

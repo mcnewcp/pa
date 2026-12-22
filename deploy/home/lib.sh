@@ -92,8 +92,9 @@ PA_RESEARCH_USER=research
 PA_RESEARCH_CLAUDE_VERSION=2.1.304
 # The setup token the worker's sessions run on, as the librarian's reach theirs. The worker
 # shares the librarian's: a second token on the account was refused in the spike, and was never
-# shown to work. Point this at a token of the worker's own once one is.
-PA_RESEARCH_TOKEN=$PA_LIBRARIAN_TOKEN
+# shown to work. Point this at a token of the worker's own once one is. The setup wizard sets it
+# for a session on a token it's trying, before the token takes its place.
+PA_RESEARCH_TOKEN=${PA_RESEARCH_TOKEN:-$PA_LIBRARIAN_TOKEN}
 
 # Gmail's capture (gmail.sh): the OAuth client from the owner's own Cloud project (a Desktop app
 # client, published "In production" and unverified) and the read-only token `pa gmail auth`
@@ -1104,6 +1105,15 @@ sys.exit(0 if spec(json.load(sys.stdin)) != spec(json.load(open(sys.argv[1]))) e
 
 # vm_running: the selected VM is running.
 vm_running() { [[ $(incus list "^$PA_VM\$" -c s -f csv 2>/dev/null) == RUNNING ]]; }
+
+# research_vm_shares PROJECT: the research worker's VM is shared the directory PROJECT as its
+# project. A start of research-sandbox.sh that failed or was cut short once it shared PROJECT
+# left the VM half up, and its caller's to stop; one refused since a step had the VM shares the
+# step's project, or nothing.
+research_vm_shares() {
+  [[ -d $1 && $(incus config device get "$PA_RESEARCH_VM" "$PA_RESEARCH_DEVICE" source \
+    </dev/null 2>/dev/null) == "$(realpath -- "$1")" ]]
+}
 
 # snapshot_vm PREFIX takes a snapshot of the selected VM named PREFIX-<UTC time>.
 snapshot_vm() {

@@ -26,9 +26,20 @@ name=${0##*/}
 case $name in
   check-research.sh) exit "${CHECK_EXIT:-0}" ;;
   research-sandbox.sh)
+    [[ $1 != start ]] || exit "${START_EXIT:-0}"
     if [[ $1 == claude ]]; then
       cat >/dev/null
-      cat "$HOME/.config/pa/librarian.token" >>"$TOKENS_SEEN"
+      # The token it runs on: PA_RESEARCH_TOKEN, as lib.sh has it.
+      token=${PA_RESEARCH_TOKEN:-$HOME/.config/pa/librarian.token}
+      echo "$(stat -c %a "$token") $(cat "$token")" >>"$TOKENS_SEEN"
+      [[ ! -e $HOME/.config/pa/librarian.token ]] ||
+        echo "the token's place was taken during the trial" >>"$STEPS"
+      if [[ -n ${INTERRUPT:-} ]]; then
+        # Ctrl-C reaches the wizard, the shell it reads the session's output in, and this.
+        wizard=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+        kill -INT "$wizard" "$PPID"
+        kill -INT $$
+      fi
       cat "$SESSION"
     fi ;;
 esac
@@ -150,9 +161,12 @@ def test_a_first_run_builds_the_vm_installs_claude_code_takes_the_token_and_chec
     ]
     assert stage.token.read_text() == TOKEN + "\n"
     assert oct(stage.token.stat().st_mode & 0o777) == "0o600"
-    # The token was tried as it was pasted, and is never printed.
-    assert stage.tokens_seen.read_text() == TOKEN + "\n"
+    # The token was tried as it was pasted, from a private file, before it took its place, and
+    # is never printed. Nothing else is left beside it.
+    assert stage.tokens_seen.read_text() == f"600 {TOKEN}\n"
     assert TOKEN not in result.stdout + result.stderr
+    assert list(stage.token.parent.iterdir()) == [stage.token]
+    assert not [c for c in stage.stand_ins.calls if TOKEN in c.line]
 
 
 def test_a_failed_check_stops_the_stage(stage: Stage):
@@ -201,8 +215,63 @@ def test_a_token_the_api_refuses_is_not_kept(stage: Stage):
     assert result.returncode != 0
     assert "401" in result.stdout
     assert not stage.token.exists()
+    assert list(stage.token.parent.iterdir()) == []
     assert stage.ran[-1] == "research-sandbox.sh stop"
     assert "check-research.sh " not in stage.ran
+
+
+def test_a_trial_whose_start_was_refused_leaves_the_vm_as_it_was(stage: Stage):
+    """A research step has the VM: the trial didn't start it, so doesn't stop it."""
+    stage.vm_exists()
+    stage.claude_installed()
+    stage.env["START_EXIT"] = "1"
+
+    result = stage.run(pasted=TOKEN + "\n")
+
+    assert result.returncode != 0
+    assert "the worker's VM wouldn't start" in result.stdout
+    assert stage.ran[-1].startswith("research-sandbox.sh start /")
+    assert "research-sandbox.sh stop" not in stage.ran
+    assert not stage.token.exists()
+    assert list(stage.token.parent.iterdir()) == []
+
+
+def test_an_interrupted_trial_stops_the_vm_it_started_and_keeps_no_token(stage: Stage):
+    stage.vm_exists()
+    stage.claude_installed()
+    stage.env["INTERRUPT"] = "1"
+
+    result = stage.run(pasted=TOKEN + "\n")
+
+    assert result.returncode == 130
+    assert stage.ran[-1] == "research-sandbox.sh stop"
+    assert not stage.token.exists()
+    assert list(stage.token.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o644], ids=["0640", "0644"])
+def test_the_librarians_token_not_private_is_left_as_it_is_and_stops_the_stage(
+    stage: Stage, mode: int
+):
+    """The worker shares it, and the nightly job's librarian runs on it: the stage never writes
+    over it or deletes it, whatever comes of a trial."""
+    stage.vm_exists()
+    stage.claude_installed()
+    stage.token_saved()
+    stage.token.chmod(mode)
+
+    result = stage.run(pasted=TOKEN + "\n")
+
+    assert result.returncode != 0
+    out = result.stdout + result.stderr
+    assert str(stage.token) in out
+    assert "chmod 600" in out
+    assert "setup-wizard.sh --librarian" in out
+    assert "the-librarians" not in out
+    assert stage.token.read_text() == "sk-ant-oat01-the-librarians\n"
+    assert stage.token.stat().st_mode & 0o777 == mode
+    assert list(stage.token.parent.iterdir()) == [stage.token]
+    assert not [step for step in stage.ran if step.startswith("research-sandbox.sh")]
 
 
 def test_claude_code_still_not_the_pin_after_the_install_stops_the_stage(stage: Stage):
@@ -224,3 +293,16 @@ def test_the_stage_needs_the_librarians_bridge_first(stage: Stage):
     assert result.returncode != 0
     assert "setup-wizard.sh --librarian" in result.stdout
     assert stage.ran == []
+
+
+def test_the_stage_refuses_to_start_while_the_nightly_job_runs(stage: Stage):
+    """Its research step has the worker's VM, and its librarian the librarian's."""
+    stage.done()
+    stage.stand_ins.answer("systemctl", "pa-nightly.service", "ActiveState", stdout="activating\n")
+
+    result = stage.run()
+
+    assert result.returncode != 0
+    assert "the nightly job is running" in result.stdout + result.stderr
+    assert stage.ran == []
+    assert not [c for c in stage.stand_ins.of("incus") if c.argv[:1] in (["start"], ["stop"])]
