@@ -164,7 +164,6 @@ from pa_core.librarian.session import (
 )
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
-    EXTERNAL_FACTS,
     INDEX,
     OPEN_LOOPS,
     ORGANIZATION,
@@ -1207,8 +1206,7 @@ def _asked_elsewhere(
 def _external(page: Page) -> list[tuple[int, str]]:
     """The non-blank lines of `page`'s External facts section, each with its number on the
     page, in order."""
-    section = page.section(EXTERNAL_FACTS)
-    return list(section.lines) if section else []
+    return list(page.external_facts)
 
 
 def _line_at(lines: Sequence[tuple[int, str]], number: int) -> str | None:

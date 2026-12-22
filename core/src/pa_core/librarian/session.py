@@ -38,7 +38,6 @@ from pa_core.librarian.lint import Finding, LintReport
 from pa_core.librarian.lookups import AskedQuestion, QuestionCaps, asked_questions, cap_problems
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
-    EXTERNAL_FACTS,
     OWN_TASKS,
     PAGE_FOLDERS,
     PROPOSALS,
@@ -437,9 +436,7 @@ def lookup_findings(before: LookupsBefore, tree: Path, caps: QuestionCaps) -> li
 
 def _facts(page: Page) -> list[tuple[int, str]]:
     """The fact lines of `page`, each as its line number and the lookup it cites."""
-    section = page.section(EXTERNAL_FACTS)
-    lines = section.lines if section else ()
-    return [(number, fact.lookup) for number, line in lines if (fact := parse_fact(line))]
+    return [(n, fact.lookup) for n, line in page.external_facts if (fact := parse_fact(line))]
 
 
 def written_fact_findings(before: PlacedFacts, after: Sequence[Page]) -> list[Finding]:

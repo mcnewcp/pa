@@ -634,6 +634,18 @@ class Page:
         return next((s for s in self.sections if s.name == name), None)
 
     @property
+    def external_facts(self) -> tuple[tuple[int, str], ...]:
+        """The non-blank lines of its External facts section, its question lines and fact
+        lines, each with its number on the page, in order. A page has one such section at
+        most, as lint holds it; one that has more has every one's lines here."""
+        return tuple(
+            numbered
+            for section in self.sections
+            if section.name == EXTERNAL_FACTS
+            for numbered in section.lines
+        )
+
+    @property
     def decisions(self) -> list[Decision]:
         """The well-formed lines of its Decisions section."""
         return [d for d in map(parse_decision, self._lines(DECISIONS)) if d is not None]

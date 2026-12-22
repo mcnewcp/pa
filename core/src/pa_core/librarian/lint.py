@@ -314,9 +314,7 @@ def external_fact_findings(tree: Path, facts: ExternalFacts) -> tuple[Finding, .
     malformed = [
         finding
         for page in found
-        for section in page.sections
-        if section.name == EXTERNAL_FACTS
-        for number, line in section.lines
+        for number, line in page.external_facts
         if (finding := _malformed_fact(page.path, number, line)) is not None
     ]
     return (*misplaced, *malformed, *_held_to_the_log(found, facts))
@@ -652,39 +650,36 @@ def _held_to_the_log(found: Iterable[Page], facts: ExternalFacts) -> Iterator[Fi
     """Each fact line is the research log's, exactly: its lookup's answer, as the host wrote
     it, and the day it was retrieved. So no session invents or rewords one."""
     for page in found:
-        for section in page.sections:
-            if section.name != EXTERNAL_FACTS:
+        for number, line in page.external_facts:
+            fact = parse_fact(line)
+            if fact is None:
                 continue
-            for number, line in section.lines:
-                fact = parse_fact(line)
-                if fact is None:
-                    continue
-                logged = facts.get(fact.lookup)
-                if logged is None:
-                    yield Finding(
-                        page.path,
-                        f"a fact line citing {fact.lookup}, which the research log holds no "
-                        "answer for: the host writes a fact line from the log alone, and no "
-                        "session writes one; remove it",
-                        number,
-                    )
-                    continue
-                if fact.answer != logged.answer:
-                    yield Finding(
-                        page.path,
-                        f"a fact line whose text isn't the research log's for {fact.lookup}: "
-                        "no session rewords a fact line; put it back exactly as "
-                        f"{logged.line!r}, or remove it",
-                        number,
-                    )
-                if fact.retrieved != logged.retrieved:
-                    yield Finding(
-                        page.path,
-                        f"a fact line whose date isn't the research log's for {fact.lookup}: "
-                        "no session redates a fact line; put it back exactly as "
-                        f"{logged.line!r}, or remove it",
-                        number,
-                    )
+            logged = facts.get(fact.lookup)
+            if logged is None:
+                yield Finding(
+                    page.path,
+                    f"a fact line citing {fact.lookup}, which the research log holds no "
+                    "answer for: the host writes a fact line from the log alone, and no "
+                    "session writes one; remove it",
+                    number,
+                )
+                continue
+            if fact.answer != logged.answer:
+                yield Finding(
+                    page.path,
+                    f"a fact line whose text isn't the research log's for {fact.lookup}: "
+                    "no session rewords a fact line; put it back exactly as "
+                    f"{logged.line!r}, or remove it",
+                    number,
+                )
+            if fact.retrieved != logged.retrieved:
+                yield Finding(
+                    page.path,
+                    f"a fact line whose date isn't the research log's for {fact.lookup}: "
+                    "no session redates a fact line; put it back exactly as "
+                    f"{logged.line!r}, or remove it",
+                    number,
+                )
 
 
 def _asked_later(found: Iterable[Page], today: date) -> Iterator[Finding]:
@@ -692,19 +687,16 @@ def _asked_later(found: Iterable[Page], today: date) -> Iterator[Finding]:
     wrong year, or an event's date copied, would leave its failed lookups uncounted. What is
     said holds the dates alone, so the finding stays the same when the host marks the line."""
     for page in found:
-        for section in page.sections:
-            if section.name != EXTERNAL_FACTS:
-                continue
-            for number, line in section.lines:
-                question = parse_question(line)
-                if question is not None and question.asked > today:
-                    yield Finding(
-                        page.path,
-                        f"a question line asked {question.asked.isoformat()}, a day after "
-                        f"today ({today.isoformat()}): its asked date is the day it was asked; "
-                        "write the day it was asked, or today's",
-                        number,
-                    )
+        for number, line in page.external_facts:
+            question = parse_question(line)
+            if question is not None and question.asked > today:
+                yield Finding(
+                    page.path,
+                    f"a question line asked {question.asked.isoformat()}, a day after "
+                    f"today ({today.isoformat()}): its asked date is the day it was asked; "
+                    "write the day it was asked, or today's",
+                    number,
+                )
 
 
 def _unanswered(found: Iterable[Page]) -> Iterator[Finding]:
@@ -712,8 +704,7 @@ def _unanswered(found: Iterable[Page]) -> Iterator[Finding]:
     last night, and it isn't sent again as it stands. A question waiting to be sent is no
     warning."""
     for page in found:
-        section = page.section(EXTERNAL_FACTS)
-        for number, line in section.lines if section else ():
+        for number, line in page.external_facts:
             question = parse_question(line)
             if question is None or question.no_answer is None:
                 continue
@@ -737,12 +728,7 @@ def _question_lines(file: WikiFile) -> set[int]:
         page = read_page(file.path, "\n".join(file.lines))
     except PageFormatError:
         return set()
-    return {
-        number
-        for section in page.sections
-        if section.name == EXTERNAL_FACTS
-        for number, _ in section.lines
-    }
+    return {number for number, _ in page.external_facts}
 
 
 def _malformed_loop(path: str, number: int, line: str) -> Finding:

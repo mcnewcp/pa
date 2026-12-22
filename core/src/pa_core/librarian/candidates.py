@@ -104,7 +104,6 @@ from pa_core.librarian.metadata import DailyNote, L0Metadata
 from pa_core.librarian.research_log import NO_FACTS, ExternalFacts
 from pa_core.librarian.wiki import (
     DAYS,
-    EXTERNAL_FACTS,
     ORGANIZATION,
     OWN_TASKS,
     PAGE_FOLDERS,
@@ -544,17 +543,17 @@ def _rechecks(
     today = thresholds.today
     near = today + timedelta(days=thresholds.fact_near_days)
     for page in pages:
-        section = page.section(EXTERNAL_FACTS)
-        if section is None:
+        lines = page.external_facts
+        if not lines:
             continue
-        asking = {q.question for _, line in section.lines if (q := parse_question(line))}
+        asking = {q.question for _, line in lines if (q := parse_question(line))}
         due = [
             (loop.placed_by, "~" if loop.due is None else "")
             for loop in page.loops
             if loop.is_open and loop.placed_by is not None and today <= loop.placed_by <= near
         ]
         logged = [day for day in linked.get(page.slug, ()) if today <= day <= near]
-        for number, line in section.lines:
+        for number, line in lines:
             fact = parse_fact(line)
             question = facts.question(fact.lookup) if fact else None
             if fact is None or question is None or question in asking:

@@ -60,7 +60,6 @@ from typing import Any
 from pa_core.librarian.research_log import Lookup, Outcome, Search, Source
 from pa_core.librarian.wiki import (
     CITATION,
-    EXTERNAL_FACTS,
     LINK,
     WEB_ADDRESS,
     Fact,
@@ -265,8 +264,7 @@ def asked_questions(tree: Path) -> list[AskedQuestion]:
     malformed one is lint's error, and counts once it is put right."""
     asked: list[AskedQuestion] = []
     for page in pages(tree):
-        section = page.section(EXTERNAL_FACTS)
-        lines = section.lines if section else ()
+        lines = page.external_facts
         facts = frozenset(fact.lookup for _, line in lines if (fact := parse_fact(line)))
         for number, line in lines:
             if (question := parse_question(line)) is not None:
