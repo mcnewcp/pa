@@ -92,8 +92,9 @@ PA_RESEARCH_USER=research
 PA_RESEARCH_CLAUDE_VERSION=2.1.304
 # The setup token the worker's sessions run on, as the librarian's reach theirs. The worker
 # shares the librarian's: a second token on the account was refused in the spike, and was never
-# shown to work. Point this at a token of the worker's own once one is.
-PA_RESEARCH_TOKEN=$PA_LIBRARIAN_TOKEN
+# shown to work. Point this at a token of the worker's own once one is. The setup wizard sets it
+# for a session on a token it's trying, before the token takes its place.
+PA_RESEARCH_TOKEN=${PA_RESEARCH_TOKEN:-$PA_LIBRARIAN_TOKEN}
 
 # Gmail's capture (gmail.sh): the OAuth client from the owner's own Cloud project (a Desktop app
 # client, published "In production" and unverified) and the read-only token `pa gmail auth`
@@ -1105,6 +1106,15 @@ sys.exit(0 if spec(json.load(sys.stdin)) != spec(json.load(open(sys.argv[1]))) e
 # vm_running: the selected VM is running.
 vm_running() { [[ $(incus list "^$PA_VM\$" -c s -f csv 2>/dev/null) == RUNNING ]]; }
 
+# vm_shares VM DEVICE PROJECT: VM's device DEVICE shares the directory PROJECT. A sandbox's start
+# that failed or was cut short once it shared a caller's own project left the VM half up, and the
+# caller's to stop; a start refused since a run or a step has the VM shares that one's, or
+# nothing.
+vm_shares() {
+  [[ -d $3 && $(incus config device get "$1" "$2" source </dev/null 2>/dev/null) == \
+    "$(realpath -- "$3")" ]]
+}
+
 # snapshot_vm PREFIX takes a snapshot of the selected VM named PREFIX-<UTC time>.
 snapshot_vm() {
   local snapshot
@@ -1240,6 +1250,37 @@ PY
 
 # PA_LIBRARIAN_TOOLS: the only tools a librarian session may have, whatever its flags.
 PA_LIBRARIAN_TOOLS=(Edit Glob Grep Read Write)
+# PA_RESEARCH_TOOLS: the only tools a research worker's session may have, whatever its flags:
+# what its managed settings allow (check-research.sh checks they agree). With --json-schema, as
+# the research step runs it, a session has StructuredOutput beside them, the answer's channel.
+PA_RESEARCH_TOOLS=(WebSearch)
+
+# managed_allowed_tools SETTINGS prints the tools the managed settings file SETTINGS allows
+# (permissions.allow), sorted, on one line.
+managed_allowed_tools() {
+  python3 -I -c '
+import json, sys
+print(" ".join(sorted(json.load(open(sys.argv[1]))["permissions"]["allow"])))
+' "$1"
+}
+
+# session_reply reads what `claude -p --output-format stream-json --verbose` printed for a
+# session, and prints its last result's text, or nothing.
+session_reply() {
+  python3 -I -c '
+import json, sys
+reply = None
+for line in sys.stdin:
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if isinstance(event, dict) and event.get("type") == "result":
+        reply = event.get("result")
+if isinstance(reply, str):
+    print(reply)
+'
+}
 
 # session_fence_problems [TOOL...] reads what `claude -p --output-format stream-json --verbose`
 # printed for a session in a VM, and prints each way the session got past its fences, one per

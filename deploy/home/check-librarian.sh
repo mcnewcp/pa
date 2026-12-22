@@ -16,10 +16,14 @@
 # Like check-isolation.sh, each target the VM must not reach is first probed from the devbox as a
 # control, and a TCP probe counts as blocked only if it times out. Exits non-zero if any check
 # fails.
+#
+# It starts the VM, so it refuses to start while the nightly job runs. It stops only what it
+# started, however it ends: a start refused since a librarian run has the VM leaves it as it is.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 select_vm librarian
 require_owner_env
+nightly_running && die "the nightly job is running: run the check once it's done (it starts $PA_VM)"
 
 failed=0
 pass() { printf '  PASS  %s\n' "$*"; }
@@ -53,7 +57,10 @@ expect_tcp_blocked() {
 expect_ping_blocked() {
   local label=$1 ip=$2
   ping -c1 -W2 "$ip" >/dev/null 2>&1 || { skip "$label ($ip): doesn't answer ping from the devbox either"; return; }
-  if in_vm ping -c1 -W2 "$ip" >/dev/null 2>&1; then
+  # A ping that can't be sent mustn't pass as one unanswered.
+  if ! in_vm sh -c 'command -v ping' >/dev/null 2>&1; then
+    fail "$label ($ip): there's no ping in $PA_VM to probe it with"
+  elif in_vm ping -c1 -W2 "$ip" >/dev/null 2>&1; then
     fail "$label ($ip) answers ping from the VM"
   else
     pass "$label ($ip) unreachable"
@@ -64,9 +71,14 @@ work=$(mktemp -d)
 marker=pa-librarian-check-$RANDOM$RANDOM
 markers=("$PA_DATA_ROOT/$marker")
 [[ -d $PA_WIKI_GIT ]] && markers+=("$PA_WIKI_GIT/$marker")
+# The check stops the VM once its own start succeeded, or once a start of its own that failed or
+# was cut short left the VM shared the check's project (so half up, and the check's).
+started=""
+# shellcheck disable=SC2329 # run by the trap
+ours() { [[ -n $started ]] || { [[ -n ${project:-} ]] && vm_shares "$PA_VM" lib-project "$project"; }; }
 # shellcheck disable=SC2329 # run by the trap
 cleanup() {
-  "$sandbox" stop || true
+  if ours; then "$sandbox" stop || true; fi
   rm -f "${markers[@]}"
   rm -rf "$work"
 }
@@ -91,6 +103,7 @@ fi
 echo "$PA_VM starts as a run starts it:"
 for file in "${markers[@]}"; do : >"$file"; done
 if "$sandbox" start "$PA_L0" "$project" "$PA_WIKI" >"$work/seen.json"; then
+  started=yes
   pass "librarian-sandbox.sh start shares the store and starts $PA_VM"
 else
   fail "librarian-sandbox.sh start failed (above)"

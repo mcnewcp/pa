@@ -19,6 +19,7 @@ GROUPS = {
     "owner_stages": "OWNER_STAGES",
     "assistant_stages": "ASSISTANT_STAGES",
     "librarian_stages": "LIBRARIAN_STAGES",
+    "research_stages": "RESEARCH_STAGES",
     "vault_stages": "VAULT_STAGES",
     "gmail_stages": "GMAIL_STAGES",
     "icloud_stages": "ICLOUD_STAGES",
@@ -131,8 +132,8 @@ def test_an_unknown_option_is_refused_with_the_usage():
 
     assert result.returncode == 2
     assert (
-        "usage: setup-wizard.sh [--owner | --go-live | --librarian | --vault | --gmail | "
-        "--icloud | --backup | --schedules | --view | --view-back]" in result.stderr
+        "usage: setup-wizard.sh [--owner | --go-live | --librarian | --research | --vault | "
+        "--gmail | --icloud | --backup | --schedules | --view | --view-back]" in result.stderr
     )
 
 
@@ -159,6 +160,7 @@ def test_a_plain_run_sets_up_gmail_and_icloud_after_the_data_root_and_before_the
         "owner_stages",  # the data root and its owner, which the shares and the dry runs need
         "assistant_stages",
         "librarian_stages",
+        "research_stages",  # its fence is the librarian's, and it shares the librarian's token
         "vault_stages",
         "gmail_stages",
         "icloud_stages",
