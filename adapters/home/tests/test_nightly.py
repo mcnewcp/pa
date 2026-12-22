@@ -1265,6 +1265,34 @@ def test_pa_research_run_records_the_step_and_publishes_the_view(
         assert value not in out, value
 
 
+def test_pa_research_run_that_fails_still_publishes_the_view(
+    data_root: Path,
+    vault: Path,
+    tmp_path: Path,
+    asking: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """As the nightly job publishes after its research step however it went."""
+    view = name_view(vault, monkeypatch)
+    sandbox = tmp_path / "research-sandbox"
+    sandbox.write_text(f"#!{sys.executable}\n{FAILING_SANDBOX}")
+    sandbox.chmod(sandbox.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.delenv("PA_RESEARCH_COMMAND")
+    monkeypatch.setenv("PA_RESEARCH_SANDBOX", str(sandbox))
+    capsys.readouterr()
+
+    assert main(["research", "run"]) == 1
+
+    assert files_in(view)["topics/kitchen.md"] == kitchen(data_root)
+    recorded = status(data_root)
+    assert recorded.research.last_failure is not None
+    assert recorded.view.last_published is not None
+    output = capsys.readouterr()
+    assert "research run: view: wrote" in output.out
+    assert "pa: The research worker's sandbox failed to start" in output.err
+
+
 def test_pa_status_reads_a_status_written_before_the_research_step(
     data_root: Path, capsys: pytest.CaptureFixture[str]
 ):
