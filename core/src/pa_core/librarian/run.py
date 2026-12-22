@@ -92,8 +92,6 @@ from pa_core.librarian.lint import Finding, LintReport, Thresholds, lint
 from pa_core.librarian.lookups import (
     QUESTION_CAPS,
     QuestionCaps,
-    asked_questions,
-    cap_problems,
     waiting_lines,
 )
 from pa_core.librarian.metadata import L0Metadata
@@ -103,6 +101,7 @@ from pa_core.librarian.session import (
     Committed,
     LibrarianRunError,
     Linter,
+    LookupsBefore,
     Phase,
     SessionPaths,
     SessionResult,
@@ -115,14 +114,13 @@ from pa_core.librarian.session import (
     finding_key,
     findings_text,
     in_pages,
+    lookup_findings,
     open_proposals_section,
-    placed_facts,
     remove_merged_pages,
     run_session,
     session_fields,
     tree_state,
     utc,
-    written_fact_findings,
 )
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
@@ -551,7 +549,7 @@ def _consolidate(
     report = linter(tree)
     as_found = read_proposals(tree)
     open_now = [proposal for proposal in as_found if proposal.is_open]
-    asked = asked_questions(tree)
+    lookups_were = LookupsBefore.of(tree)
     prompt = (
         consolidation_prompt(
             observations,
@@ -561,7 +559,7 @@ def _consolidate(
             {page.slug: page.path for page in pages(tree)},
             runner.paths,
             retired=read_retired(tree),
-            waiting=len(waiting_lines(asked)),
+            waiting=len(waiting_lines(lookups_were.asked)),
             question_caps=question_caps,
         )
         + "\n"
@@ -572,7 +570,7 @@ def _consolidate(
         + ("\n" + check_offs_prompt(check_offs, Phase.CONSOLIDATION) if check_offs else "")
         + ("\n" + errors_prompt(page_errors) if page_errors else "")
     )
-    before, logged, facts_were = tree_state(tree), day_logs(tree), placed_facts(tree)
+    before, logged = tree_state(tree), day_logs(tree)
     # Consolidation may not change day-log lines, nor a proposal but to resolve it, so it can't
     # fix the errors already in them: only those its own work leaves there.
     unfixable = {finding_key(e) for e in report.errors if not in_pages(e)}
@@ -635,12 +633,8 @@ def _consolidate(
         stale = _stale_answers(as_found, tree, earlier_exchanges)
         filed = answered_page_findings(before, tree_state(tree), instead=RESOLVED_IN_PLACE)
         unclosed = closure_findings(check_offs, tree)
-        capped = [
-            Finding(past.path, problem, past.line)
-            for past, problem in cap_problems(asked, asked_questions(tree), question_caps)
-        ]
-        written = written_fact_findings(facts_were, pages(tree))
-        return replace(found, errors=(*found.errors, *stale, *filed, *unclosed, *capped, *written))
+        lookups = lookup_findings(lookups_were, tree, question_caps)
+        return replace(found, errors=(*found.errors, *stale, *filed, *unclosed, *lookups))
 
     result = run_session(
         Phase.CONSOLIDATION,

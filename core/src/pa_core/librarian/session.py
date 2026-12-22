@@ -35,6 +35,7 @@ from typing import Protocol
 
 from pa_core.errors import PaError
 from pa_core.librarian.lint import Finding, LintReport
+from pa_core.librarian.lookups import AskedQuestion, QuestionCaps, asked_questions, cap_problems
 from pa_core.librarian.wiki import (
     ANSWERED_PROPOSALS,
     EXTERNAL_FACTS,
@@ -407,6 +408,31 @@ def placed_facts(tree: Path) -> PlacedFacts:
     """Where the fact lines of the wiki at `tree` stand: for each page, the lookups its fact
     lines cite."""
     return {page.path: Counter(lookup for _, lookup in _facts(page)) for page in pages(tree)}
+
+
+@dataclass(frozen=True)
+class LookupsBefore:
+    """The wiki's lookups as a session found them, for `lookup_findings` after it: its
+    question lines and where its fact lines stand."""
+
+    asked: list[AskedQuestion]
+    facts: PlacedFacts
+
+    @classmethod
+    def of(cls, tree: Path) -> LookupsBefore:
+        return cls(asked=asked_questions(tree), facts=placed_facts(tree))
+
+
+def lookup_findings(before: LookupsBefore, tree: Path, caps: QuestionCaps) -> list[Finding]:
+    """The host's checks of a session's lookups, from the wiki as it found them (`before`) to
+    the wiki at `tree` as it left them, as findings of the kind lint reports, for a phase to
+    add to its session's lint: each question it asked past its room (`lookups.cap_problems`,
+    reported at the first past it), and each fact line it wrote (`written_fact_findings`)."""
+    capped = [
+        Finding(past.path, problem, past.line)
+        for past, problem in cap_problems(before.asked, asked_questions(tree), caps)
+    ]
+    return [*capped, *written_fact_findings(before.facts, pages(tree))]
 
 
 def _facts(page: Page) -> list[tuple[int, str]]:
