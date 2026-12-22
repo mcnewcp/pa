@@ -241,8 +241,9 @@ and the identity table, and may give lint warnings and the batch's check-offs.
    now in a few lines, not how they got there: rewrite it rather than appending to it, and
    drop what's been overtaken (the day logs keep the timeline). Update `summary`, `status`,
    and set `updated` to today's date.
-7. **Lookups.** Ask what a page you touched lacks from outside L0, as Lookups below
-   describes: a page a new observation bears on counts, though you changed nothing else on it.
+7. **Lookups.** Go through every page a new observation bears on, whether or not you
+   changed it, and every other page you changed, and ask what each lacks from outside L0,
+   as Lookups below describes.
 8. **Warnings.** Act on a lint warning only when it is about a page you touched this run; the
    rest wait for dreaming.
 9. **Proposals.** When a new observation is the owner's answer to an open proposal, apply the

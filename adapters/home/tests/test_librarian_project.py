@@ -372,6 +372,8 @@ def test_the_instructions_ask_a_lookup_in_public_form_and_retire_the_inline_mark
         # A page an observation bears on is one, though nothing else on it changes: else
         # asking would hang on whether an observation that adds nothing gets folded anyway.
         "or one a new observation bears on, though the observation changes nothing else there",
+        # And the step goes through each of them, not only the pages it changed.
+        "Go through every page a new observation bears on, whether or not you changed it",
         # When to ask.
         "An upcoming commitment of the owner's lacks a public detail",
         "The page can't say from L0 what an organization is, and the owner deals with it",
