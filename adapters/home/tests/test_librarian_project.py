@@ -409,6 +409,11 @@ def test_the_instructions_ask_within_the_room_the_prompt_gives():
         "in the same run",
     ):
         assert rule in consolidation, rule
+    # A `no answer` line is dreaming's to reword, answer or remove; consolidation isn't told of
+    # it, lest it read as leave to ask the question again.
+    no_answer = "A question marked `no answer` isn't waiting and takes no room"
+    assert no_answer not in consolidation
+    assert no_answer in _section("Dreaming")
 
 
 def test_the_wiki_schema_gives_a_loops_due_date_as_given_or_estimated():

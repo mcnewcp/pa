@@ -301,10 +301,9 @@ waiting questions. Ask at most that many, those the pages need most. When it say
 none, and change nothing else for it. A question reworded where it stands, that keeps its
 line's place and its `asked` date, is the same question, and so is a line carried unchanged to
 another page, as a merge carries one to the kept page: neither spends the room. A question
-given another `asked` date, or reworded on another page, is new. A question marked `no answer`
-isn't waiting and takes no room, so asking it again, in other words, is a new one. Removing a
-question makes no room in the same run. Past the room, lint names the cap you went past and
-lists the new questions: drop or reword questions in the same run until you are within it.
+given another `asked` date, or reworded on another page, is new. Removing a question makes no
+room in the same run. Past the room, lint names the cap you went past and lists the new
+questions: drop or reword questions in the same run until you are within it.
 
 When a lookup is answered, the host replaces its question's line with a fact line. You may
 remove a fact line: one an episode now contradicts or makes moot, or one the owner says is
@@ -476,7 +475,8 @@ only on a page of a candidate you settle, named in that candidate's applied outc
 is thrown away if a question line is new on any other page. Here too the prompt says how many
 new questions you may ask in this run, and the room is counted as Lookups says: a line a merge
 or a retirement's fold carries unchanged is no new question, and a question asked again under
-its fact is a new one.
+its fact is a new one. A question marked `no answer` isn't waiting and takes no room, so asking
+it again, in other words, is a new one.
 
 Dreaming is complete when every candidate has one outcome, every page you changed is named by
 an applied outcome, every proposal you added is named by a proposed outcome, and no day log
