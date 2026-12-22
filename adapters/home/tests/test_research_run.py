@@ -1242,6 +1242,60 @@ def test_every_question_settles_and_stops_being_sent_within_its_bound(
     assert all("crashes" in behaviours[question] for question in stopped)
 
 
+@pytest.mark.parametrize(
+    "behaviours",
+    [("fails",), ("finds nothing",), ("answers out of form",), ("crashes",), ("fails", "answers")],
+    ids=lambda behaviours: ", then ".join(behaviours),
+)
+def test_a_question_asked_again_under_its_fact_settles_within_its_bound(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, behaviours: tuple[str, ...]
+):
+    """A re-check: the fact's own lookup doesn't settle the question asked again under it, so
+    it is sent, and within `FAILED_NIGHTS` nights it is answered, its new fact line replacing
+    the old, or marked no answer under the old fact, which stands."""
+    asked = ask(data_root, question_line(CHECK_IN))
+    replies(data_root, {CHECK_IN: answered(EARLIER)})
+    research_on(night(0))
+    old = fact(EARLIER, night(0), "W1")
+    edit(
+        data_root,
+        asked.replace(question_line(CHECK_IN), f"{old}\n{question_line(CHECK_IN, night(20))}"),
+    )
+    worker = Worker({CHECK_IN: behaviours})
+    monkeypatch.setattr(
+        research_step, "research_worker", lambda config: contextlib.nullcontext(worker)
+    )
+
+    for n in range(20, 20 + FAILED_NIGHTS + 1):
+        with contextlib.suppress(PowerCut):
+            research_on(night(n))
+
+    assert [
+        a for a in asked_questions(DataRoot(data_root).wiki) if a.question.no_answer is None
+    ] == []
+    external = [
+        line for line in committed(data_root).splitlines() if "[web:" in line or "[needs" in line
+    ]
+    if "answers" in behaviours:
+        [line] = external
+        recorded = parse_fact(line)
+        assert recorded is not None and recorded.lookup != "W1"
+        assert line.startswith(fact(FOUND, recorded.retrieved, recorded.lookup))
+    else:
+        assert external[0] == old
+        [question] = [parse_question(line) for line in external[1:]]
+        assert question is not None and question.no_answer is not None
+    by_night = list(worker.sessions.values())
+    assert len(by_night) <= FAILED_NIGHTS and max(by_night) <= 2, by_night
+    sent = worker.sessions.total()
+    for n in range(20 + FAILED_NIGHTS + 1, 20 + FAILED_NIGHTS + 4):
+        research_on(night(n))
+    assert worker.sessions.total() == sent
+    # The recordings kept the wiki to lint, but for the asked date, later than the clock's
+    # today, that lint here is told.
+    assert [e for e in lint_errors(data_root) if "a day after today" not in e] == []
+
+
 # The worker's sandbox (#226)
 
 
