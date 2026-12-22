@@ -344,8 +344,8 @@ def _run(args: argparse.Namespace) -> int:
         wiki = _own_or_dreamed(
             configuration,
             args.wiki,
-            own=lambda: cut_wiki(cut, held_on_the_devbox=True),
-            dreamed=lambda copy: dreamed_cut_wiki(cut, copy.resolve(), held_on_the_devbox=True),
+            own=lambda: cut_wiki(cut, log_checked_elsewhere=True),
+            dreamed=lambda copy: dreamed_cut_wiki(cut, copy.resolve(), log_checked_elsewhere=True),
         )
     else:
         over = {"corpus": args.corpus or frozen.DEFAULT_CORPUS}

@@ -113,16 +113,16 @@ UNNAMED_VERSION = "unnamed (the cut's wiki commit names none)"
 """The librarian version of a cut's wiki whose last commit names none, such as a seed."""
 
 
-def cut_wiki(cut: Cut, *, held_on_the_devbox: bool = False) -> EvalWiki:
+def cut_wiki(cut: Cut, *, log_checked_elsewhere: bool = False) -> EvalWiki:
     """The wiki a cut holds, as a files-plus-wiki run over the cut is given it, held to the
-    cut's research log (`_held_to_the_cuts_log`, which says what `held_on_the_devbox` is)."""
+    cut's research log (`_held_to_the_cuts_log`, which says what `log_checked_elsewhere` is)."""
     if cut.wiki is None or cut.manifest.wiki is None:
         raise EvalWikiError(f"the cut {cut.name} holds no wiki: the data root had none")
-    _held_to_the_cuts_log(cut, cut.wiki, held_on_the_devbox=held_on_the_devbox)
+    _held_to_the_cuts_log(cut, cut.wiki, log_checked_elsewhere=log_checked_elsewhere)
     return EvalWiki(cut.wiki, cut.manifest.wiki.librarian_version or UNNAMED_VERSION)
 
 
-def dreamed_cut_wiki(cut: Cut, directory: Path, *, held_on_the_devbox: bool = False) -> EvalWiki:
+def dreamed_cut_wiki(cut: Cut, directory: Path, *, log_checked_elsewhere: bool = False) -> EvalWiki:
     """The dreamed copy of `cut`'s wiki in `directory`, which a files-plus-wiki run over the
     cut is given in place of the cut's own: its tree, the librarian version the cut names, and
     the one that dreamed the copy, from its run log.
@@ -145,7 +145,7 @@ def dreamed_cut_wiki(cut: Cut, directory: Path, *, held_on_the_devbox: bool = Fa
         not_a_copy="it isn't a dreamed copy of the cut's wiki "
         f"(pa librarian dream DIR --cut {cut.path})",
     )
-    _held_to_the_cuts_log(cut, tree, held_on_the_devbox=held_on_the_devbox)
+    _held_to_the_cuts_log(cut, tree, log_checked_elsewhere=log_checked_elsewhere)
     return EvalWiki(tree, built_by or UNNAMED_VERSION, dreaming_version)
 
 
@@ -155,7 +155,7 @@ refused: lookups run over the live wiki alone, and the host writes each fact lin
 log."""
 
 
-def _held_to_the_cuts_log(cut: Cut, tree: Path, *, held_on_the_devbox: bool) -> None:
+def _held_to_the_cuts_log(cut: Cut, tree: Path, *, log_checked_elsewhere: bool) -> None:
     """Refuses the wiki at `tree`, the cut's own or a dreamed copy of it, unless each of its
     `[web:…]` stands at the end of a fact line the cut's research log gives exactly, by lint's
     rules for external facts alone (`HELD_TO_THE_CUTS_LOG`). Its other rules held when the
@@ -163,15 +163,16 @@ def _held_to_the_cuts_log(cut: Cut, tree: Path, *, held_on_the_devbox: bool) -> 
 
     Refused too when the cut's manifest names a research log the cut doesn't hold, since its
     fact lines can't be held to it then: so `pa-eval check-cut-wiki` fails on the devbox over
-    a cut whose log is gone. Only the scoring run in the VM (`pa-eval run`) passes
-    `held_on_the_devbox`: its copy of the cut is pushed without the log, after run-evals.sh had
-    `check-cut-wiki` hold the wiki to it on the devbox, so there a missing log leaves the wiki
-    as it is. A log the cut does hold is held to all the same.
+    a cut whose log is gone. `log_checked_elsewhere` says a missing log was held to already,
+    on the devbox, and leaves the wiki as it is: only the scoring run in the VM (`pa-eval run`)
+    passes it, since its copy of the cut is pushed without the log, after run-evals.sh had
+    `check-cut-wiki` hold the wiki to it on the devbox. A log the cut does hold is held to all
+    the same.
 
     A refusal says how many lines, and never which: a cut's wiki is real content.
     """
     if cut.research_log is not None and not cut.research_log.is_dir():
-        if held_on_the_devbox:
+        if log_checked_elsewhere:
             return
         citing = len(lines_citing_the_web(tree))
         lines = "1 line" if citing == 1 else f"{citing} lines"
